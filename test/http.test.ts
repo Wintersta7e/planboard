@@ -1,9 +1,11 @@
-import { readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import * as path from "node:path";
+import * as process from "node:process";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { createGameplanServer } from "../src/http.js";
+import { projectIdForPath, registerProject } from "../src/projects.js";
 import { formatJson } from "../src/store.js";
 import { abortMidRequest, listenOnEphemeralPort, rawRequest, tempDir } from "./helpers.js";
 
@@ -15,7 +17,29 @@ interface Harness {
   dir: string;
   filePath: string;
   port: number;
+  registryPath: string;
   url: string;
+}
+
+interface ProjectOverview {
+  id: string;
+  items: number;
+  missing: boolean;
+  name: string;
+  path: string;
+  sheets: number;
+}
+
+interface ProjectListBody {
+  activeId: string;
+  projects: ProjectOverview[];
+}
+
+interface ProjectCreateBody {
+  created: boolean;
+  id: string;
+  name: string;
+  path: string;
 }
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
@@ -23,7 +47,9 @@ const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 const startServer = async (): Promise<Harness> => {
   const dir = await tempDir();
   const filePath = path.join(dir, "gameplan.json");
+  const registryPath = path.join(dir, "registry", "projects.json");
   const created: string[] = [];
+  await registerProject(filePath, registryPath);
   const server = createGameplanServer({
     appHtml: APP_HTML,
     filePath,
@@ -31,10 +57,11 @@ const startServer = async (): Promise<Harness> => {
       created.push(createdPath);
     },
     projectName: "DemoGame",
+    registryPath,
   });
 
   const running = await listenOnEphemeralPort(server);
-  return { created, dir, filePath, ...running };
+  return { created, dir, filePath, registryPath, ...running };
 };
 
 const leftoverTmpFiles = async (dir: string): Promise<string[]> =>
@@ -46,6 +73,38 @@ const putBoard = async (url: string, body: string): Promise<Response> =>
     headers: { "Content-Type": "application/json" },
     method: "PUT",
   });
+
+const postProject = async (url: string, dir: string): Promise<Response> =>
+  fetch(`${url}/api/projects`, {
+    body: JSON.stringify({ dir }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+
+const putActiveProject = async (url: string, id: string): Promise<Response> =>
+  fetch(`${url}/api/projects/active`, {
+    body: JSON.stringify({ id }),
+    headers: { "Content-Type": "application/json" },
+    method: "PUT",
+  });
+
+/** Post a body the JSON.stringify-based helpers cannot express: a non-object, or a bad `dir`. */
+const postRawBody = async (url: string, body: string): Promise<Response> =>
+  fetch(`${url}/api/projects`, {
+    body,
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+
+const putActiveRawBody = async (url: string, body: string): Promise<Response> =>
+  fetch(`${url}/api/projects/active`, {
+    body,
+    headers: { "Content-Type": "application/json" },
+    method: "PUT",
+  });
+
+/** Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them. */
+const onPosix = it.skipIf(process.platform === "win32");
 
 /** HTTP/1.0 keeps the response unchunked, so the raw body is the body. Pass null to omit Host. */
 const rawGet = (target: string, host: string | null = "127.0.0.1"): string =>
@@ -313,6 +372,9 @@ describe("PUT /api/data", () => {
       [
         "PUT /api/data HTTP/1.1",
         "Host: 127.0.0.1",
+        // Without this the content-type guard answers 415 before the body is ever read, and this
+        // test would silently stop exercising the interrupted-write path it exists to cover.
+        "Content-Type: application/json",
         "Content-Length: 4096",
         "Connection: close",
         "",
@@ -324,6 +386,489 @@ describe("PUT /api/data", () => {
     expect(response.status).toBe(200);
     expect((await readFile(filePath)).equals(before)).toBe(true);
     await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+  });
+});
+
+describe("GET /api/projects", () => {
+  it("lists registered projects with counts and marks stale or unreadable entries missing", async () => {
+    const { filePath, registryPath, url } = await startServer();
+    await fetch(`${url}/api/data`);
+    const countedDir = path.join(path.dirname(filePath), "Counted");
+    const corruptDir = path.join(path.dirname(filePath), "Corrupt");
+    await mkdir(countedDir);
+    await mkdir(corruptDir);
+    const countedBoardPath = path.join(countedDir, "gameplan.json");
+    const corruptBoardPath = path.join(corruptDir, "gameplan.json");
+    const missingBoardPath = path.join(path.dirname(filePath), "Missing", "gameplan.json");
+    const countedBoard = {
+      project: "Counted",
+      sheets: [
+        { id: "s1", rows: [{ id: "r1" }, { id: "r2" }] },
+        { id: "s2", rows: [{ id: "r3" }] },
+        { id: "s3", rows: "not rows" },
+      ],
+      version: 1,
+    };
+    await writeFile(countedBoardPath, formatJson(countedBoard), "utf8");
+    await writeFile(corruptBoardPath, "{ nope", "utf8");
+    const counted = await registerProject(countedBoardPath, registryPath);
+    const corrupt = await registerProject(corruptBoardPath, registryPath);
+    const missing = await registerProject(missingBoardPath, registryPath);
+
+    const response = await fetch(`${url}/api/projects`);
+    const body = (await response.json()) as ProjectListBody;
+
+    expect(response.status).toBe(200);
+    expect(body.activeId).toBe(projectIdForPath(filePath));
+    expect(
+      body.projects.find((project) => project.id === projectIdForPath(filePath)),
+    ).toMatchObject({
+      items: 0,
+      missing: false,
+      sheets: 6,
+    });
+    expect(body.projects.find((project) => project.id === counted.id)).toEqual({
+      ...counted,
+      items: 3,
+      missing: false,
+      sheets: 3,
+    });
+    expect(body.projects.find((project) => project.id === corrupt.id)).toEqual({
+      ...corrupt,
+      items: 0,
+      missing: true,
+      sheets: 0,
+    });
+    expect(body.projects.find((project) => project.id === missing.id)).toEqual({
+      ...missing,
+      items: 0,
+      missing: true,
+      sheets: 0,
+    });
+  });
+
+  it("does not throw when the registry itself is corrupt", async () => {
+    const { registryPath, url } = await startServer();
+    await writeFile(registryPath, "{ nope", "utf8");
+
+    const response = await fetch(`${url}/api/projects`);
+    const body = (await response.json()) as ProjectListBody;
+
+    expect(response.status).toBe(200);
+    expect(body.projects).toEqual([]);
+  });
+
+  // Well-formed JSON that is not a board: the summary is a read of someone else's file, so it has
+  // to survive anything that happens to be sitting at that path.
+  it.each([
+    ["a top-level array", "[]"],
+    ["a top-level scalar", '"not a board"'],
+    ["an object with no sheets", '{"project":"x"}'],
+    ["an object whose sheets is not an array", '{"sheets":"nope"}'],
+  ])("marks %s as missing instead of throwing", async (_label, contents) => {
+    const { dir, registryPath, url } = await startServer();
+    const oddDir = path.join(dir, "Odd");
+    const oddBoardPath = path.join(oddDir, "gameplan.json");
+    await mkdir(oddDir);
+    await writeFile(oddBoardPath, contents, "utf8");
+    const odd = await registerProject(oddBoardPath, registryPath);
+
+    const response = await fetch(`${url}/api/projects`);
+    const body = (await response.json()) as ProjectListBody;
+
+    expect(response.status).toBe(200);
+    expect(body.projects.find((project) => project.id === odd.id)).toEqual({
+      ...odd,
+      items: 0,
+      missing: true,
+      sheets: 0,
+    });
+  });
+
+  it("counts only the sheets that actually carry rows", async () => {
+    const { dir, registryPath, url } = await startServer();
+    const raggedDir = path.join(dir, "Ragged");
+    const raggedBoardPath = path.join(raggedDir, "gameplan.json");
+    await mkdir(raggedDir);
+    await writeFile(
+      raggedBoardPath,
+      // A sheet that is not an object at all, one with no rows key, and one with real rows.
+      '{"sheets":["nope",{"id":"s1"},{"id":"s2","rows":[{"id":"r1"},{"id":"r2"}]}]}',
+      "utf8",
+    );
+    const ragged = await registerProject(raggedBoardPath, registryPath);
+
+    const response = await fetch(`${url}/api/projects`);
+    const body = (await response.json()) as ProjectListBody;
+
+    expect(body.projects.find((project) => project.id === ragged.id)).toEqual({
+      ...ragged,
+      items: 2,
+      missing: false,
+      sheets: 3,
+    });
+  });
+});
+
+describe("POST /api/projects", () => {
+  it("creates gameplan.json inside an existing directory and registers it", async () => {
+    const { dir, url } = await startServer();
+    const projectDir = path.join(dir, "New Game");
+    const boardPath = path.join(projectDir, "gameplan.json");
+    await mkdir(projectDir);
+
+    const response = await postProject(url, projectDir);
+    const body = (await response.json()) as ProjectCreateBody;
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      created: true,
+      id: projectIdForPath(boardPath),
+      name: "New Game",
+      path: boardPath,
+    });
+    expect(parseJson(await readFile(boardPath, "utf8"))).toMatchObject({
+      project: "New Game",
+      version: 1,
+    });
+    const projects = ((await (await fetch(`${url}/api/projects`)).json()) as ProjectListBody)
+      .projects;
+    expect(projects).toContainEqual({
+      id: body.id,
+      items: 0,
+      missing: false,
+      name: body.name,
+      path: body.path,
+      sheets: 6,
+    });
+  });
+
+  it("registers an existing gameplan.json without overwriting it", async () => {
+    const { dir, url } = await startServer();
+    const projectDir = path.join(dir, "Existing Game");
+    const boardPath = path.join(projectDir, "gameplan.json");
+    const existingBoard = {
+      project: "Hand Made",
+      sheets: [{ id: "s1", rows: [{ id: "r1" }] }],
+      version: 1,
+    };
+    await mkdir(projectDir);
+    await writeFile(boardPath, formatJson(existingBoard), "utf8");
+    const before = await readFile(boardPath);
+
+    const response = await postProject(url, projectDir);
+    const body = (await response.json()) as ProjectCreateBody;
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      created: false,
+      id: projectIdForPath(boardPath),
+      name: "Existing Game",
+      path: boardPath,
+    });
+    expect((await readFile(boardPath)).equals(before)).toBe(true);
+  });
+
+  it("rejects a nonexistent directory with 400", async () => {
+    const { dir, url } = await startServer();
+
+    const response = await postProject(url, path.join(dir, "missing"));
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  it("rejects a file path instead of a directory with 400", async () => {
+    const { dir, url } = await startServer();
+    const filePath = path.join(dir, "not-a-dir");
+    await writeFile(filePath, "x", "utf8");
+
+    const response = await postProject(url, filePath);
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  it("rejects a NUL byte in the directory path with 400", async () => {
+    const { dir, url } = await startServer();
+
+    const response = await postProject(url, `${dir}\0bad`);
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  it.each([
+    ["a body that is not an object", "[]"],
+    ["a dir that is not a string", '{"dir":42}'],
+    ["an empty dir", '{"dir":""}'],
+    ["no dir at all", "{}"],
+  ])("rejects %s with 400", async (_label, body) => {
+    const { url } = await startServer();
+
+    const response = await postRawBody(url, body);
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  it("rejects malformed JSON with 400", async () => {
+    const { url } = await startServer();
+
+    const response = await postRawBody(url, "{ nope");
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  // stat() fails with ENOTDIR, not ENOENT: the "does it exist?" probe has to answer 400 rather
+  // than let an unexpected errno escape as a 500.
+  it("rejects a directory nested inside a file with 400", async () => {
+    const { dir, url } = await startServer();
+    const filePath = path.join(dir, "a-file");
+    await writeFile(filePath, "x", "utf8");
+
+    const response = await postRawBody(url, JSON.stringify({ dir: path.join(filePath, "under") }));
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  // A planted symlink is the one way the exclusive create loses to a file stat() cannot see:
+  // stat() follows the dangling link and reports ENOENT, but O_EXCL still refuses it. The board
+  // must be registered as-is, and the link's target must never be written through.
+  onPosix("does not write through a symlink planted at gameplan.json", async () => {
+    const { dir, url } = await startServer();
+    const projectDir = path.join(dir, "Symlinked");
+    const boardPath = path.join(projectDir, "gameplan.json");
+    const target = path.join(dir, "elsewhere.json");
+    await mkdir(projectDir);
+    await symlink(target, boardPath);
+
+    const response = await postProject(url, projectDir);
+    const body = (await response.json()) as ProjectCreateBody;
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ created: false, name: "Symlinked", path: boardPath });
+    await expect(readFile(target, "utf8")).rejects.toThrow("ENOENT");
+  });
+
+  onPosix("rejects a directory it cannot write into with 400", async () => {
+    const { dir, url } = await startServer();
+    const projectDir = path.join(dir, "ReadOnly");
+    await mkdir(projectDir, { mode: 0o555 });
+    // Restore write access afterwards so the temp-dir cleanup can remove it.
+    onTestFinished(async () => {
+      await chmod(projectDir, 0o755);
+    });
+
+    const response = await postProject(url, projectDir);
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+});
+
+describe("PUT /api/projects/active", () => {
+  it("switches the active project and /api/data follows it", async () => {
+    const { dir, registryPath, url } = await startServer();
+    const projectDir = path.join(dir, "Second Game");
+    const boardPath = path.join(projectDir, "gameplan.json");
+    const secondBoard = {
+      project: "Second Game",
+      sheets: [{ id: "s1", rows: [{ id: "r1" }] }],
+      version: 1,
+    };
+    await mkdir(projectDir);
+    await writeFile(boardPath, formatJson(secondBoard), "utf8");
+    const second = await registerProject(boardPath, registryPath);
+
+    const response = await putActiveProject(url, second.id);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ activeId: second.id });
+    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(secondBoard);
+  });
+
+  it("rejects an unknown project id with 404", async () => {
+    const { url } = await startServer();
+
+    const response = await putActiveProject(url, "missing");
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "unknown project" });
+  });
+
+  it.each([
+    ["a body that is not an object", "[]"],
+    ["an id that is not a string", '{"id":42}'],
+    ["no id at all", "{}"],
+  ])("refuses to switch on %s and keeps the active board", async (_label, body) => {
+    const { filePath, url } = await startServer();
+    await putBoard(url, JSON.stringify(sampleBoard));
+
+    const response = await putActiveRawBody(url, body);
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "unknown project" });
+    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(formatJson(sampleBoard));
+  });
+
+  it("rejects malformed JSON with 400", async () => {
+    const { url } = await startServer();
+
+    const response = await putActiveRawBody(url, "{ nope");
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+});
+
+describe("mutating request guards", () => {
+  it("rejects text/plain on PUT /api/data with 415", async () => {
+    const { filePath, url } = await startServer();
+    await putBoard(url, JSON.stringify(sampleBoard));
+    const before = await readFile(filePath);
+
+    const response = await fetch(`${url}/api/data`, {
+      body: JSON.stringify({ project: "Pwned", sheets: [], version: 1 }),
+      headers: { "Content-Type": "text/plain" },
+      method: "PUT",
+    });
+
+    expect(response.status).toBe(415);
+    expect((await readFile(filePath)).equals(before)).toBe(true);
+  });
+
+  it("rejects text/plain on POST /api/projects with 415", async () => {
+    const { dir, url } = await startServer();
+    const projectDir = path.join(dir, "Blocked");
+    await mkdir(projectDir);
+
+    const response = await fetch(`${url}/api/projects`, {
+      body: JSON.stringify({ dir: projectDir }),
+      headers: { "Content-Type": "text/plain" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(415);
+    await expect(readFile(path.join(projectDir, "gameplan.json"), "utf8")).rejects.toThrow(
+      "ENOENT",
+    );
+  });
+
+  it("rejects text/plain on PUT /api/projects/active with 415", async () => {
+    const { url } = await startServer();
+    await putBoard(url, JSON.stringify(sampleBoard));
+
+    const response = await fetch(`${url}/api/projects/active`, {
+      body: JSON.stringify({ id: "anything" }),
+      headers: { "Content-Type": "text/plain" },
+      method: "PUT",
+    });
+
+    expect(response.status).toBe(415);
+    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+  });
+
+  // fetch() always attaches a Content-Type to a body, so the header can only go missing at this
+  // level. A mutating request that names no type at all must be refused just like a wrong one.
+  it("rejects a write that carries no Content-Type at all with 415", async () => {
+    const { filePath, port, url } = await startServer();
+    await putBoard(url, JSON.stringify(sampleBoard));
+    const before = await readFile(filePath);
+    const body = '{"project":"pwned","sheets":[],"version":1}';
+
+    const response = await rawRequest(
+      port,
+      [
+        "PUT /api/data HTTP/1.0",
+        "Host: 127.0.0.1",
+        `Content-Length: ${String(body.length)}`,
+        "",
+        body,
+      ].join("\r\n"),
+    );
+
+    expect(response.status).toBe(415);
+    expect((await readFile(filePath)).equals(before)).toBe(true);
+  });
+
+  it("accepts application/json with a charset suffix", async () => {
+    const { url } = await startServer();
+
+    const response = await fetch(`${url}/api/data`, {
+      body: JSON.stringify(sampleBoard),
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      method: "PUT",
+    });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("rejects a non-loopback Origin before project creation side effects", async () => {
+    const { dir, url } = await startServer();
+    const projectDir = path.join(dir, "Origin Blocked");
+    await mkdir(projectDir);
+
+    const response = await fetch(`${url}/api/projects`, {
+      body: JSON.stringify({ dir: projectDir }),
+      headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(403);
+    await expect(readFile(path.join(projectDir, "gameplan.json"), "utf8")).rejects.toThrow(
+      "ENOENT",
+    );
+  });
+
+  it("allows a loopback Origin", async () => {
+    const { port, url } = await startServer();
+
+    const response = await fetch(`${url}/api/data`, {
+      body: JSON.stringify(sampleBoard),
+      headers: {
+        "Content-Type": "application/json",
+        Origin: `http://127.0.0.1:${String(port)}`,
+      },
+      method: "PUT",
+    });
+
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses an Origin that is not a URL at all", async () => {
+    const { url } = await startServer();
+
+    const response = await fetch(`${url}/api/data`, {
+      headers: { Origin: "not a url" },
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.text()).resolves.toBe("forbidden");
+  });
+
+  // Node folds repeated Origin headers into one comma-joined value. That is not a parseable URL,
+  // so a caller cannot smuggle a loopback origin past the guard by sending a second one.
+  it("refuses a forged pair of Origin headers", async () => {
+    const { port } = await startServer();
+
+    const response = await rawRequest(
+      port,
+      [
+        "GET /api/data HTTP/1.0",
+        "Host: 127.0.0.1",
+        "Origin: http://evil.example",
+        `Origin: http://127.0.0.1:${String(port)}`,
+        "",
+        "",
+      ].join("\r\n"),
+    );
+
+    expect(response.status).toBe(403);
+    expect(response.body).toBe("forbidden");
   });
 });
 

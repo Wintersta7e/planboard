@@ -5,6 +5,7 @@ import * as path from "node:path";
 import * as process from "node:process";
 
 import { createGameplanServer } from "./http.js";
+import { registerProject } from "./projects.js";
 import { ensureBoardFile, resolveBoardPath } from "./store.js";
 
 export interface ParsedArgs {
@@ -19,6 +20,7 @@ export interface RunGameplanCliOptions {
   argv: readonly string[];
   cwd: string;
   openBrowser?: (url: string) => void;
+  registryPath?: string;
   stderr?: NodeJS.WritableStream;
   stdout?: NodeJS.WritableStream;
 }
@@ -169,6 +171,7 @@ const startGameplan = async (
       stdout.write(`created ${createdPath}\n`);
     },
     projectName,
+    registryPath: options.registryPath,
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -184,6 +187,8 @@ const startGameplan = async (
         if (created) {
           stdout.write(`created ${filePath}\n`);
         }
+
+        await registerProject(filePath, options.registryPath);
 
         const url = `http://127.0.0.1:${String(parsed.port)}`;
         stdout.write(`gameplan  ${url}\n`);

@@ -59,6 +59,7 @@ const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => 
     openBrowser: (url) => {
       opened.push(url);
     },
+    registryPath: path.join(cwd, ".gameplan-test-registry", "projects.json"),
     stderr: err.stream,
     stdout: out.stream,
   });
