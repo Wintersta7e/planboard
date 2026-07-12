@@ -1,0 +1,23 @@
+# Dependencies and package manager output
+node_modules/
+npm-debug.log*
+
+# Build/test output
+dist/
+coverage/
+*.tsbuildinfo
+
+# gameplan creates project-local data files in whatever directory it is launched from.
+gameplan.json
+gameplan.json.*
+
+# Single-file executables produced by the SEA build.
+*.exe
+dist/gameplan
+
+# Local editor/agent state
+.DS_Store
+.idea/
+.claude/
+.agents/
+.codex/
