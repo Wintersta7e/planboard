@@ -2453,32 +2453,7 @@
         return td;
       }
 
-      function renderTable(c, main) {
-        const s = c.s;
-
-        if (sel && Object.keys(sel).length) main.appendChild(bulkBar(c));
-
-        const panel = el("div", "panel");
-        const rows = sortRows(s, visible(s));
-
-        if (!rows.length) {
-          const e = el("div", "empty");
-          e.appendChild(el("i", null, "∅"));
-          e.appendChild(
-            el("p", null, needle() ? "nothing matches that filter" : "this sheet is empty"),
-          );
-          if (!needle()) {
-            const b = el("button", "primary", "+ add first row");
-            b.onclick = addRow;
-            e.appendChild(b);
-          }
-          panel.appendChild(e);
-          main.appendChild(panel);
-          main.appendChild(tableFoot(s));
-          return;
-        }
-
-        const table = el("table");
+      function tableHead(s) {
         const thead = el("thead");
         const hr = el("tr");
         hr.appendChild(el("th", "grip"));
@@ -2511,7 +2486,42 @@
         }
         hr.appendChild(el("th", "grip"));
         thead.appendChild(hr);
-        table.appendChild(thead);
+        return thead;
+      }
+
+      function renderTable(c, main) {
+        const s = c.s;
+
+        if (sel && Object.keys(sel).length) main.appendChild(bulkBar(c));
+
+        const panel = el("div", "panel");
+        const rows = sortRows(s, visible(s));
+
+        if (!rows.length) {
+          // Head first, even with nothing under it. The columns are the whole point of a sheet that
+          // has no rows yet -- a fresh one, or a duplicate taken as a template -- and hiding them
+          // behind the placeholder reads as "the columns are gone".
+          const head = el("table");
+          head.appendChild(tableHead(s));
+          panel.appendChild(head);
+          const e = el("div", "empty");
+          e.appendChild(el("i", null, "∅"));
+          e.appendChild(
+            el("p", null, needle() ? "nothing matches that filter" : "this sheet is empty"),
+          );
+          if (!needle()) {
+            const b = el("button", "primary", "+ add first row");
+            b.onclick = addRow;
+            e.appendChild(b);
+          }
+          panel.appendChild(e);
+          main.appendChild(panel);
+          main.appendChild(tableFoot(s));
+          return;
+        }
+
+        const table = el("table");
+        table.appendChild(tableHead(s));
 
         const tbody = el("tbody");
         const ids = rows.map((r) => r.id);
