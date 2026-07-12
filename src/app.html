@@ -1841,6 +1841,24 @@
         return { count, sheetId: first, title: `referenced by · ${names.join(", ")}` };
       };
 
+      // Rename in place: every ref cell pointing at `target` that held the old text now holds the
+      // new one. Links match by text, so without this a rename would silently strand its referrers.
+      const renameRefs = (target, from, to) => {
+        let moved = 0;
+        for (const other of DB.sheets) {
+          for (const c of other.columns) {
+            if (c.type !== "ref" || c.ref !== target.id) continue;
+            for (const row of other.rows) {
+              if (row[c.id] !== from) continue;
+              row[c.id] = to;
+              moved += 1;
+            }
+          }
+        }
+        if (moved) save();
+        return moved;
+      };
+
       // Which views this sheet's shape can support.
       const caps = () => {
         const s = sheet();
@@ -2211,12 +2229,22 @@
         i.setAttribute("aria-label", c.name);
         // Snapshot on focus, not per keystroke, so one typed edit is one undo step. The model
         // updates live but we do NOT re-render — that would eat the caret.
-        i.onfocus = snapshot;
+        let before = r[c.id] ?? "";
+        i.onfocus = () => {
+          snapshot();
+          before = i.value;
+        };
         i.oninput = () => {
           r[c.id] = i.value;
           save();
         };
-        i.onchange = render; // committed: refresh anything derived from this text
+        i.onchange = () => {
+          // A link stores the target's primary text, so renaming a row would strand every
+          // reference to it. Carry the rename across instead of leaving dangling links behind.
+          // Same undo step as the rename itself — the snapshot was taken on focus.
+          if (c === pt && before && i.value && before !== i.value) renameRefs(s, before, i.value);
+          render(); // committed: refresh anything derived from this text
+        };
         i.onkeydown = (e) => {
           if (e.key === "Enter") {
             e.preventDefault();
