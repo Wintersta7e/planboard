@@ -1,10 +1,11 @@
-export type CellType = "text" | "select" | "number" | "check";
+export type CellType = "text" | "select" | "number" | "check" | "ref";
 
 export interface Column {
   id: string;
   name: string;
   type: CellType;
   options?: string[];
+  ref?: string;
   w?: number;
 }
 

@@ -19,7 +19,7 @@ export const defaultTemplate = (projectName: string): GameplanFile => ({
           w: 110,
           options: ["idea", "spec'd", "building", "live", "dead"],
         },
-        { id: "f4", name: "Blocked by", type: "text", w: 200 },
+        { id: "f4", name: "Blocked by", type: "ref", ref: "features", w: 200 },
         { id: "f5", name: "Note", type: "text", w: 260 },
       ],
       rows: [],
@@ -54,7 +54,7 @@ export const defaultTemplate = (projectName: string): GameplanFile => ({
       id: "interactions",
       name: "Interactions",
       columns: [
-        { id: "i1", name: "Character", type: "text", w: 150 },
+        { id: "i1", name: "Character", type: "ref", ref: "characters", w: 150 },
         { id: "i2", name: "Action", type: "text", w: 150 },
         { id: "i3", name: "Requires", type: "text", w: 110 },
         { id: "i4", name: "Art", type: "check", w: 60 },
@@ -85,7 +85,7 @@ export const defaultTemplate = (projectName: string): GameplanFile => ({
       id: "schedules",
       name: "Schedules",
       columns: [
-        { id: "s1", name: "Character", type: "text", w: 150 },
+        { id: "s1", name: "Character", type: "ref", ref: "characters", w: 150 },
         { id: "s2", name: "Day", type: "select", w: 110, options: ["weekday", "weekend"] },
         { id: "s3", name: "Morning", type: "text", w: 140 },
         { id: "s4", name: "Noon", type: "text", w: 140 },
