@@ -15,6 +15,14 @@ gameplan.json.*
 *.exe
 dist/gameplan
 
+# Local working material. NEVER commit these: CLAUDE.md is local project instruction, and docs/
+# holds the design brief and handoff -- working material, not source, and not for a public repo.
+CLAUDE.md
+docs/
+
+# Scratch board used to try the tool out against real rows.
+demo-board/
+
 # Local editor/agent state
 .DS_Store
 .idea/

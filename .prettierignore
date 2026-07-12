@@ -1,6 +1,7 @@
 # Vendored, base64-encoded font subsets. Generated, not hand-written.
 src/fonts.css
 
-# Delivered design handoff: hand-authored prose and a standalone mock, not source we format.
-# Excluded from eslint for the same reason.
-docs/handoff/
+# Local working material, never committed (see .gitignore). It still sits in the working tree,
+# so the formatter has to be told to leave it alone.
+CLAUDE.md
+docs/

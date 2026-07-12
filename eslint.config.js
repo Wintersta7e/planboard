@@ -4,7 +4,9 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/coverage/**", "**/dist/**", "**/node_modules/**"],
+    // docs/ is local working material (never committed) and holds browser code from the design
+    // handoff. It lives in the working tree, so the linter has to be told to skip it.
+    ignores: ["**/coverage/**", "**/dist/**", "**/node_modules/**", "docs/**"],
   },
   {
     files: ["**/*.{js,mjs}"],
