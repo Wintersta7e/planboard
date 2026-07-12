@@ -1,0 +1,333 @@
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import * as path from "node:path";
+import * as process from "node:process";
+import { Writable } from "node:stream";
+
+import { describe, expect, it, onTestFinished } from "vitest";
+
+import {
+  currentBrowserPlatform,
+  detectBrowserOpener,
+  isWslProcVersion,
+  openBrowser,
+  parseArgs,
+  runGameplanCli,
+  UsageError,
+} from "../src/cli-runtime.js";
+import type { GameplanCliResult } from "../src/cli-runtime.js";
+import { busyPort, closeHttpServer, freePort, tempDir } from "./helpers.js";
+
+const APP_HTML = "<!doctype html><title>gameplan</title>";
+const SERVED_URL = "http://127.0.0.1:7777";
+
+const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
+
+interface Collector {
+  stream: Writable;
+  text: () => string;
+}
+
+const collector = (): Collector => {
+  const chunks: string[] = [];
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      chunks.push(chunk.toString("utf8"));
+      callback();
+    },
+  });
+
+  return { stream, text: () => chunks.join("") };
+};
+
+interface CliRun {
+  opened: string[];
+  result: GameplanCliResult;
+  /** Live, so output written after start-up (the onCreated hook) is visible too. */
+  stderr: () => string;
+  stdout: () => string;
+}
+
+const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => {
+  const out = collector();
+  const err = collector();
+  const opened: string[] = [];
+
+  const result = await runGameplanCli({
+    appHtml: APP_HTML,
+    argv,
+    cwd,
+    openBrowser: (url) => {
+      opened.push(url);
+    },
+    stderr: err.stream,
+    stdout: out.stream,
+  });
+
+  const { server } = result;
+  if (server !== null) {
+    onTestFinished(async () => {
+      await closeHttpServer(server);
+    });
+  }
+
+  return { opened, result, stderr: err.text, stdout: out.text };
+};
+
+describe("parseArgs", () => {
+  it("defaults to gameplan.json on port 7777 with the browser opened", () => {
+    expect(parseArgs([])).toEqual({
+      fileName: "gameplan.json",
+      help: false,
+      noOpen: false,
+      port: 7777,
+    });
+  });
+
+  it("reads --port, --file and --no-open in any order", () => {
+    expect(parseArgs(["--no-open", "--port", "8080", "--file", "plan/story.json"])).toEqual({
+      fileName: "plan/story.json",
+      help: false,
+      noOpen: true,
+      port: 8080,
+    });
+  });
+
+  it("accepts the lowest and highest valid ports", () => {
+    expect(parseArgs(["--port", "1"]).port).toBe(1);
+    expect(parseArgs(["--port", "65535"]).port).toBe(65535);
+  });
+
+  it.each(["--help", "-h"])("treats %s as help", (flag) => {
+    expect(parseArgs([flag]).help).toBe(true);
+  });
+
+  it("prints help rather than failing when help is mixed with junk", () => {
+    expect(parseArgs(["--help", "--port", "abc"]).help).toBe(true);
+  });
+
+  it.each(["abc", "", "0", "-1", "99999", "65536", "1e3", "0x10", "8080.5", " 8080 "])(
+    "rejects --port '%s' instead of falling back to the default",
+    (value) => {
+      expect(() => parseArgs(["--port", value])).toThrow(UsageError);
+      expect(() => parseArgs(["--port", value])).toThrow(`invalid --port value: ${value}`);
+    },
+  );
+
+  it.each<[string[], string]>([
+    [["--port"], "--port"],
+    [["--file"], "--file"],
+    [["--port", "--no-open"], "--port"],
+    [["--file", "--port", "8080"], "--file"],
+  ])("rejects %s: a flag with no value is not a default", (argv, flag) => {
+    expect(() => parseArgs(argv)).toThrow(UsageError);
+    expect(() => parseArgs(argv)).toThrow(`missing value after ${flag}`);
+  });
+
+  it.each(["--port=8080", "--prot", "-x", "board.json"])("rejects the unknown option %s", (arg) => {
+    expect(() => parseArgs([arg])).toThrow(UsageError);
+    expect(() => parseArgs([arg])).toThrow(`unknown option: ${arg}`);
+  });
+});
+
+describe("browser opener", () => {
+  it("starts the Windows shell on win32", () => {
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: false, platform: "win32" })).toEqual({
+      args: ["/c", "start", "", SERVED_URL],
+      command: "cmd.exe",
+    });
+  });
+
+  it("uses open on darwin", () => {
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: false, platform: "darwin" })).toEqual({
+      args: [SERVED_URL],
+      command: "open",
+    });
+  });
+
+  it("uses wslview under WSL", () => {
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: true, platform: "linux" })).toEqual({
+      args: [SERVED_URL],
+      command: "wslview",
+    });
+  });
+
+  it("uses xdg-open on plain linux", () => {
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: false, platform: "linux" })).toEqual({
+      args: [SERVED_URL],
+      command: "xdg-open",
+    });
+  });
+
+  it("uses xdg-open on other unixes", () => {
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: false, platform: "freebsd" })).toEqual({
+      args: [SERVED_URL],
+      command: "xdg-open",
+    });
+  });
+
+  it("checks the platform before the WSL hint", () => {
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: true, platform: "win32" }).command).toBe(
+      "cmd.exe",
+    );
+    expect(detectBrowserOpener(SERVED_URL, { isWsl: true, platform: "darwin" }).command).toBe(
+      "open",
+    );
+  });
+
+  it.each<[string, boolean]>([
+    ["Linux version 5.15.167.4-microsoft-standard-WSL2 (root@build)", true],
+    ["Linux version 6.8.0-45-generic (buildd@lcy02-amd64-098)", false],
+    ["MICROSOFT", true],
+    ["", false],
+  ])("reads WSL out of /proc/version: %s", (procVersion, expected) => {
+    expect(isWslProcVersion(procVersion)).toBe(expected);
+  });
+
+  it("describes the running platform without launching anything", () => {
+    const platform = currentBrowserPlatform();
+
+    expect(platform.platform).toBe(process.platform);
+    expect(typeof platform.isWsl).toBe("boolean");
+  });
+
+  it("hands the platform's command to the launcher instead of spawning it", () => {
+    const launched: { args: readonly string[]; command: string }[] = [];
+
+    openBrowser(SERVED_URL, (command, args) => {
+      launched.push({ args, command });
+    });
+
+    expect(launched).toEqual([detectBrowserOpener(SERVED_URL, currentBrowserPlatform())]);
+  });
+});
+
+describe("runGameplanCli", () => {
+  it("prints usage for --help and starts nothing", async () => {
+    const cwd = await tempDir();
+
+    const run = await runCli(["--help"], cwd);
+
+    expect(run.result).toEqual({ exitCode: 0, server: null });
+    expect(run.stdout()).toContain("gameplan -- a local planning board for game projects.");
+    expect(run.stderr()).toBe("");
+    await expect(readdir(cwd)).resolves.toEqual([]);
+  });
+
+  it("reports a bad command line on stderr, exits 1, and writes no board", async () => {
+    const cwd = await tempDir();
+
+    const run = await runCli(["--port", "abc"], cwd);
+
+    expect(run.result).toEqual({ exitCode: 1, server: null });
+    expect(run.stderr()).toBe("gameplan: invalid --port value: abc\ntry: gameplan --help\n");
+    expect(run.stdout()).toBe("");
+    await expect(readdir(cwd)).resolves.toEqual([]);
+  });
+
+  it.each<[string[], string]>([
+    [["--port"], "gameplan: missing value after --port\n"],
+    [["--file"], "gameplan: missing value after --file\n"],
+    [["--port=8080"], "gameplan: unknown option: --port=8080\n"],
+  ])("exits 1 on %s", async (argv, message) => {
+    const cwd = await tempDir();
+
+    const run = await runCli(argv, cwd);
+
+    expect(run.result.exitCode).toBe(1);
+    expect(run.stderr()).toContain(message);
+  });
+
+  it("serves the board it creates in the working directory", async () => {
+    const cwd = await tempDir();
+    const port = await freePort();
+    const filePath = path.join(cwd, "gameplan.json");
+
+    const run = await runCli(["--no-open", "--port", String(port)], cwd);
+
+    expect(run.result.exitCode).toBe(0);
+    expect(run.result.server).not.toBeNull();
+    expect(run.stdout()).toBe(
+      [
+        `created ${filePath}`,
+        `gameplan  http://127.0.0.1:${String(port)}`,
+        `  file    ${filePath}`,
+        "  stop    Ctrl-C",
+        "",
+      ].join("\n"),
+    );
+    expect(run.opened).toEqual([]);
+
+    const response = await fetch(`http://127.0.0.1:${String(port)}/api/data`);
+    expect(response.status).toBe(200);
+    expect(parseJson(await response.text())).toMatchObject({ project: path.basename(cwd) });
+    await expect(readFile(filePath, "utf8")).resolves.toContain('"project"');
+  });
+
+  it("resolves --file relative to the working directory", async () => {
+    const cwd = await tempDir();
+    await mkdir(path.join(cwd, "plan"));
+    const port = await freePort();
+    const argv = ["--no-open", "--port", String(port), "--file", "plan/story.json"];
+
+    const run = await runCli(argv, cwd);
+
+    expect(run.result.exitCode).toBe(0);
+    const filePath = path.join(cwd, "plan", "story.json");
+    expect(run.stdout()).toContain(`  file    ${filePath}`);
+    expect(parseJson(await readFile(filePath, "utf8"))).toMatchObject({
+      project: path.basename(cwd),
+      version: 1,
+    });
+  });
+
+  it("opens the browser at the served url unless --no-open is given", async () => {
+    const cwd = await tempDir();
+    const port = await freePort();
+
+    const run = await runCli(["--port", String(port)], cwd);
+
+    expect(run.opened).toEqual([`http://127.0.0.1:${String(port)}`]);
+  });
+
+  it("only announces 'created' the first time", async () => {
+    const cwd = await tempDir();
+    const first = await runCli(["--no-open", "--port", String(await freePort())], cwd);
+    expect(first.stdout()).toContain("created ");
+
+    const second = await runCli(["--no-open", "--port", String(await freePort())], cwd);
+
+    expect(second.stdout()).not.toContain("created ");
+  });
+
+  it("announces a board that is re-created while the server runs", async () => {
+    const cwd = await tempDir();
+    const port = await freePort();
+    const filePath = path.join(cwd, "gameplan.json");
+    const run = await runCli(["--no-open", "--port", String(port)], cwd);
+    await rm(filePath);
+
+    const response = await fetch(`http://127.0.0.1:${String(port)}/api/data`);
+
+    expect(response.status).toBe(200);
+    expect(run.stdout().split(`created ${filePath}`)).toHaveLength(3);
+  });
+
+  it("fails loudly when the port is already taken", async () => {
+    const cwd = await tempDir();
+    const port = await busyPort();
+
+    await expect(runCli(["--no-open", "--port", String(port)], cwd)).rejects.toThrow("EADDRINUSE");
+  });
+
+  it("fails loudly, and gives the port back, when the board cannot be created", async () => {
+    const cwd = await tempDir();
+    const port = await freePort();
+    const argv = ["--no-open", "--port", String(port), "--file", "missing/story.json"];
+
+    await expect(runCli(argv, cwd)).rejects.toThrow("ENOENT");
+
+    // The failed start-up must not leave a listening socket behind.
+    const second = await runCli(["--no-open", "--port", String(port)], cwd);
+    expect(second.result.exitCode).toBe(0);
+  });
+});

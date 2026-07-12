@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import type * as http from "node:http";
 import * as path from "node:path";
 import * as process from "node:process";
 
@@ -17,15 +18,34 @@ export interface RunGameplanCliOptions {
   appHtml: string;
   argv: readonly string[];
   cwd: string;
+  openBrowser?: (url: string) => void;
   stderr?: NodeJS.WritableStream;
   stdout?: NodeJS.WritableStream;
 }
 
-interface BrowserOpener {
+export interface GameplanCliResult {
+  /** 0 when the server started or --help was printed, 1 when the command line was rejected. */
+  exitCode: number;
+  /** The listening server, or null when nothing was started (--help, bad arguments). */
+  server: http.Server | null;
+}
+
+export interface BrowserOpener {
   args: string[];
   command: string;
 }
 
+export interface BrowserPlatform {
+  isWsl: boolean;
+  platform: NodeJS.Platform;
+}
+
+export type LaunchCommand = (command: string, args: readonly string[]) => void;
+
+/** A rejected command line. Reported on stderr with an exit code, never as a stack trace. */
+export class UsageError extends Error {}
+
+const DEFAULT_FILE = "gameplan.json";
 const DEFAULT_PORT = 7777;
 
 const usage = `gameplan -- a local planning board for game projects.
@@ -40,68 +60,104 @@ commit it with the project, diff it, edit it by hand if you like.
   gameplan --no-open
 `;
 
-const argValue = (argv: readonly string[], flag: string, defaultValue: string): string => {
-  const index = argv.indexOf(flag);
-  if (index < 0) {
-    return defaultValue;
-  }
-
+const valueFor = (argv: readonly string[], index: number, flag: string): string => {
   const value = argv[index + 1];
   if (value === undefined || value.startsWith("--")) {
-    return defaultValue;
+    throw new UsageError(`missing value after ${flag}`);
   }
 
   return value;
 };
 
 const parsePort = (value: string): number => {
-  const parsed = Number(value);
+  // Number() alone would quietly accept "0x1f", "1e3" and " 80 ".
+  const parsed = /^\d+$/.test(value) ? Number(value) : Number.NaN;
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-    throw new Error(`invalid --port value: ${value}`);
+    throw new UsageError(`invalid --port value: ${value}`);
   }
 
   return parsed;
 };
 
-export const parseArgs = (argv: readonly string[]): ParsedArgs => ({
-  fileName: argValue(argv, "--file", "gameplan.json"),
-  help: argv.includes("--help") || argv.includes("-h"),
-  noOpen: argv.includes("--no-open"),
-  port: parsePort(argValue(argv, "--port", String(DEFAULT_PORT))),
-});
+export const parseArgs = (argv: readonly string[]): ParsedArgs => {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    return { fileName: DEFAULT_FILE, help: true, noOpen: false, port: DEFAULT_PORT };
+  }
 
-const detectBrowserOpener = (url: string): BrowserOpener => {
-  if (process.platform === "win32") {
+  let fileName = DEFAULT_FILE;
+  let noOpen = false;
+  let port = DEFAULT_PORT;
+  let skipValue = false;
+
+  for (const [index, arg] of argv.entries()) {
+    if (skipValue) {
+      skipValue = false;
+      continue;
+    }
+
+    switch (arg) {
+      case "--file":
+        fileName = valueFor(argv, index, arg);
+        skipValue = true;
+        break;
+      case "--no-open":
+        noOpen = true;
+        break;
+      case "--port":
+        port = parsePort(valueFor(argv, index, arg));
+        skipValue = true;
+        break;
+      default:
+        throw new UsageError(`unknown option: ${arg}`);
+    }
+  }
+
+  return { fileName, help: false, noOpen, port };
+};
+
+export const detectBrowserOpener = (url: string, target: BrowserPlatform): BrowserOpener => {
+  if (target.platform === "win32") {
     return { args: ["/c", "start", "", url], command: "cmd.exe" };
   }
 
-  if (process.platform === "darwin") {
+  if (target.platform === "darwin") {
     return { args: [url], command: "open" };
   }
 
   // WSL opens the Windows browser; everything else uses the platform default.
-  if (
-    existsSync("/proc/version") &&
-    readFileSync("/proc/version", "utf8").toLowerCase().includes("microsoft")
-  ) {
+  if (target.isWsl) {
     return { args: [url], command: "wslview" };
   }
 
   return { args: [url], command: "xdg-open" };
 };
 
-const openBrowser = (url: string): void => {
-  const opener = detectBrowserOpener(url);
-  execFile(opener.command, opener.args, () => undefined); // best effort; the URL is printed regardless
+export const isWslProcVersion = (procVersion: string): boolean =>
+  procVersion.toLowerCase().includes("microsoft");
+
+export const currentBrowserPlatform = (): BrowserPlatform => ({
+  isWsl: existsSync("/proc/version") && isWslProcVersion(readFileSync("/proc/version", "utf8")),
+  platform: process.platform,
+});
+
+const spawnDetached: LaunchCommand = (command, args) => {
+  execFile(command, args, () => undefined); // best effort; the URL is printed regardless
 };
 
-export const runGameplanCli = async (options: RunGameplanCliOptions): Promise<void> => {
-  const stdout = options.stdout ?? process.stdout;
+export const openBrowser = (url: string, launch: LaunchCommand = spawnDetached): void => {
+  const opener = detectBrowserOpener(url, currentBrowserPlatform());
+  launch(opener.command, opener.args);
+};
+
+const startGameplan = async (
+  options: RunGameplanCliOptions,
+  stdout: NodeJS.WritableStream,
+): Promise<GameplanCliResult> => {
   const parsed = parseArgs(options.argv);
 
   if (parsed.help) {
     stdout.write(usage);
-    return;
+    return { exitCode: 0, server: null };
   }
 
   const filePath = resolveBoardPath(options.cwd, parsed.fileName);
@@ -135,13 +191,36 @@ export const runGameplanCli = async (options: RunGameplanCliOptions): Promise<vo
         stdout.write("  stop    Ctrl-C\n");
 
         if (!parsed.noOpen) {
-          openBrowser(url);
+          (options.openBrowser ?? openBrowser)(url);
         }
 
         resolve();
       })().catch((error: unknown) => {
+        // Started but unusable: give the port back instead of serving a board we cannot write.
+        server.close();
         reject(error instanceof Error ? error : new Error(String(error)));
       });
     });
   });
+
+  return { exitCode: 0, server };
+};
+
+export const runGameplanCli = async (
+  options: RunGameplanCliOptions,
+): Promise<GameplanCliResult> => {
+  const stdout = options.stdout ?? process.stdout;
+  const stderr = options.stderr ?? process.stderr;
+
+  try {
+    return await startGameplan(options, stdout);
+  } catch (error) {
+    if (!(error instanceof UsageError)) {
+      throw error;
+    }
+
+    stderr.write(`gameplan: ${error.message}\n`);
+    stderr.write("try: gameplan --help\n");
+    return { exitCode: 1, server: null };
+  }
 };
