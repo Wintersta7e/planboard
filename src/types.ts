@@ -1,0 +1,27 @@
+export type CellType = "text" | "select" | "number" | "check";
+
+export interface Column {
+  id: string;
+  name: string;
+  type: CellType;
+  options?: string[];
+  w?: number;
+}
+
+export interface Row {
+  id: string;
+  [columnId: string]: boolean | number | string | null | undefined;
+}
+
+export interface Sheet {
+  id: string;
+  name: string;
+  columns: Column[];
+  rows: Row[];
+}
+
+export interface GameplanFile {
+  version: 1;
+  project: string;
+  sheets: Sheet[];
+}

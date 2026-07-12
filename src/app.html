@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>gameplan</title>
+    <style>
+      :root {
+        --bg: #faf8fb;
+        --surface: #fff;
+        --raised: #f2eff4;
+        --line: #e4dfe9;
+        --text: #221d29;
+        --muted: #6c6377;
+        --brand: #c9466a;
+        --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #14111a;
+          --surface: #1c1822;
+          --raised: #252030;
+          --line: #2f2939;
+          --text: #e8e3ec;
+          --muted: #948b9e;
+          --brand: #e35d80;
+        }
+      }
+      :root[data-theme="dark"] {
+        --bg: #14111a;
+        --surface: #1c1822;
+        --raised: #252030;
+        --line: #2f2939;
+        --text: #e8e3ec;
+        --muted: #948b9e;
+        --brand: #e35d80;
+      }
+      :root[data-theme="light"] {
+        --bg: #faf8fb;
+        --surface: #fff;
+        --raised: #f2eff4;
+        --line: #e4dfe9;
+        --text: #221d29;
+        --muted: #6c6377;
+        --brand: #c9466a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--sans);
+        font-size: 14px;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+
+      header {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--line);
+        background: var(--surface);
+        position: sticky;
+        top: 0;
+        z-index: 20;
+      }
+      .logo {
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        font-size: 12px;
+        color: var(--brand);
+      }
+      .proj {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--muted);
+      }
+      header .grow {
+        flex: 1;
+      }
+      #q {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 7px 11px;
+        width: 240px;
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+      .btn {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 7px 12px;
+        cursor: pointer;
+        font-size: 12.5px;
+      }
+      .btn:hover {
+        border-color: var(--brand);
+      }
+      .btn:focus-visible,
+      #q:focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 1px;
+      }
+      #saved {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        min-width: 72px;
+        text-align: right;
+      }
+      #saved.dirty {
+        color: var(--brand);
+      }
+
+      nav {
+        display: flex;
+        gap: 2px;
+        padding: 10px 18px 0;
+        background: var(--surface);
+        border-bottom: 1px solid var(--line);
+        overflow-x: auto;
+      }
+      .tab {
+        background: none;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        padding: 9px 14px;
+        cursor: pointer;
+        color: var(--muted);
+        white-space: nowrap;
+        border-radius: 6px 6px 0 0;
+      }
+      .tab:hover {
+        color: var(--text);
+        background: var(--raised);
+      }
+      .tab[aria-selected="true"] {
+        color: var(--text);
+        border-bottom-color: var(--brand);
+        font-weight: 600;
+      }
+      .tab .n {
+        font-family: var(--mono);
+        font-size: 10px;
+        opacity: 0.6;
+        margin-left: 6px;
+      }
+
+      main {
+        padding: 18px;
+      }
+      .scroll {
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--surface);
+        max-height: calc(100vh - 190px);
+      }
+      table {
+        border-collapse: separate;
+        border-spacing: 0;
+        width: 100%;
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+      th,
+      td {
+        border-bottom: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        padding: 0;
+        text-align: left;
+        vertical-align: middle;
+      }
+      th:last-child,
+      td:last-child {
+        border-right: 0;
+      }
+      thead th {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: var(--raised);
+        font-family: var(--sans);
+        font-size: 10px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-weight: 600;
+        padding: 9px 10px;
+        white-space: nowrap;
+        cursor: pointer;
+        user-select: none;
+      }
+      thead th:hover {
+        color: var(--text);
+      }
+      th.grip {
+        width: 34px;
+        cursor: default;
+      }
+      td.grip {
+        width: 34px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 11px;
+        background: var(--raised);
+      }
+      tbody tr:hover td {
+        background: color-mix(in srgb, var(--brand) 5%, transparent);
+      }
+      tbody tr:hover td.grip {
+        background: var(--raised);
+      }
+
+      td input[type="text"],
+      td input[type="number"] {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        padding: 8px 10px;
+      }
+      td input:focus {
+        outline: 2px solid var(--brand);
+        outline-offset: -2px;
+        background: var(--bg);
+      }
+      td select {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        padding: 7px 8px;
+        cursor: pointer;
+        font-family: var(--sans);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+      }
+      td.chk {
+        text-align: center;
+      }
+      td input[type="checkbox"] {
+        accent-color: var(--brand);
+        width: 15px;
+        height: 15px;
+        cursor: pointer;
+      }
+      td.sel {
+        padding: 4px 6px;
+      }
+      .pill {
+        display: block;
+        border-radius: 5px;
+        border: 1px solid transparent;
+      }
+
+      .rowdel {
+        border: 0;
+        background: none;
+        color: var(--muted);
+        cursor: pointer;
+        padding: 4px 6px;
+        opacity: 0;
+        border-radius: 4px;
+      }
+      tr:hover .rowdel {
+        opacity: 1;
+      }
+      .rowdel:hover {
+        color: #fff;
+        background: #d0344a;
+      }
+
+      .foot {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .hint {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        margin-left: auto;
+      }
+      .empty {
+        padding: 36px;
+        text-align: center;
+        color: var(--muted);
+        font-style: italic;
+        font-family: var(--sans);
+      }
+
+      dialog {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: var(--surface);
+        color: var(--text);
+        padding: 18px;
+        min-width: 320px;
+      }
+      dialog::backdrop {
+        background: rgba(0, 0, 0, 0.5);
+      }
+      dialog h3 {
+        margin: 0 0 12px;
+        font-size: 13px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      dialog label {
+        display: block;
+        margin: 0 0 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      dialog input,
+      dialog select {
+        width: 100%;
+        margin-top: 4px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-family: var(--mono);
+        font-size: 13px;
+      }
+      dialog .row {
+        display: flex;
+        gap: 8px;
+        justify-content: flex-end;
+        margin-top: 14px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="logo">gameplan</span>
+      <span class="proj" id="proj"></span>
+      <span class="grow"></span>
+      <input id="q" type="text" placeholder="filter rows…" aria-label="Filter rows" />
+      <button class="btn" id="addSheet">+ sheet</button>
+      <button class="btn" id="theme">theme</button>
+      <span id="saved">saved</span>
+    </header>
+
+    <nav id="tabs" role="tablist"></nav>
+
+    <main>
+      <div class="scroll">
+        <table id="grid">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="foot">
+        <button class="btn" id="addRow">+ row</button>
+        <button class="btn" id="addCol">+ column</button>
+        <button class="btn" id="delSheet">delete sheet</button>
+        <span class="hint"
+          >click a column header to rename or retype it · Tab moves, Enter adds a row</span
+        >
+      </div>
+    </main>
+
+    <dialog id="colDlg">
+      <h3>Column</h3>
+      <form method="dialog">
+        <label>Name<input id="colName" type="text" required /></label>
+        <label
+          >Type
+          <select id="colType">
+            <option value="text">text</option>
+            <option value="select">select (coloured)</option>
+            <option value="number">number</option>
+            <option value="check">checkbox</option>
+          </select>
+        </label>
+        <label id="optWrap"
+          >Options (comma separated)<input id="colOpts" type="text" placeholder="todo, doing, done"
+        /></label>
+        <div class="row">
+          <button class="btn" value="delete" id="colDel" type="submit">delete</button>
+          <button class="btn" value="cancel" type="submit">cancel</button>
+          <button class="btn" value="ok" type="submit" style="border-color: var(--brand)">
+            save
+          </button>
+        </div>
+      </form>
+    </dialog>
+
+    <script>
+      const $ = (s) => document.querySelector(s);
+      const uid = () => Math.random().toString(36).slice(2, 9);
+
+      let DB = null;
+      let sheetId = null;
+      let dirty = false;
+      let editingCol = null;
+
+      // A select's value picks its own colour, so state reads at a glance without the
+      // author having to choose one. Same word -> same colour in every sheet.
+      const HUES = {
+        done: 150,
+        live: 150,
+        fixed: 150,
+        playable: 150,
+        wired: 150,
+        building: 40,
+        fixing: 40,
+        doing: 40,
+        partial: 40,
+        wip: 40,
+        "spec'd": 40,
+        broken: 355,
+        crash: 355,
+        dead: 355,
+        blocked: 355,
+        open: 355,
+        idea: 265,
+        planned: 265,
+        todo: 265,
+        none: 0,
+        wrong: 20,
+        ugly: 45,
+        nit: 220,
+      };
+      const hueOf = (v) => {
+        const k = String(v || "").toLowerCase();
+        if (k in HUES) return HUES[k];
+        let h = 0;
+        for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) % 360;
+        return h;
+      };
+      function paint(el, v) {
+        if (!v) {
+          el.style.background = "transparent";
+          el.style.color = "var(--muted)";
+          el.style.borderColor = "transparent";
+          return;
+        }
+        const h = hueOf(v);
+        const sat = HUES[String(v).toLowerCase()] === 0 ? 0 : 62;
+        el.style.background = `hsl(${h} ${sat}% 50% / .14)`;
+        el.style.color = `hsl(${h} ${sat}% 42%)`;
+        el.style.borderColor = `hsl(${h} ${sat}% 50% / .35)`;
+        if (
+          matchMedia("(prefers-color-scheme: dark)").matches ||
+          document.documentElement.dataset.theme === "dark"
+        ) {
+          el.style.color = `hsl(${h} ${Math.min(80, sat + 20)}% 72%)`;
+        }
+      }
+
+      const sheet = () => DB.sheets.find((s) => s.id === sheetId) || DB.sheets[0];
+
+      // ---- persistence: debounced, and the file is written atomically server-side.
+      let timer = null;
+      function save() {
+        dirty = true;
+        $("#saved").textContent = "…";
+        $("#saved").classList.add("dirty");
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const r = await fetch("/api/data", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(DB),
+          });
+          dirty = false;
+          $("#saved").textContent = r.ok ? "saved" : "SAVE FAILED";
+          $("#saved").classList.toggle("dirty", !r.ok);
+        }, 400);
+      }
+      addEventListener("beforeunload", (e) => {
+        if (dirty) e.preventDefault();
+      });
+
+      // ---- render
+      function renderTabs() {
+        const nav = $("#tabs");
+        nav.innerHTML = "";
+        for (const s of DB.sheets) {
+          const b = document.createElement("button");
+          b.className = "tab";
+          b.role = "tab";
+          b.setAttribute("aria-selected", String(s.id === sheetId));
+          b.innerHTML = `${escapeHtml(s.name)}<span class="n">${s.rows.length}</span>`;
+          b.ondblclick = () => {
+            const n = prompt("Sheet name", s.name);
+            if (n) {
+              s.name = n;
+              save();
+              render();
+            }
+          };
+          b.onclick = () => {
+            sheetId = s.id;
+            render();
+          };
+          nav.appendChild(b);
+        }
+      }
+
+      const escapeHtml = (s) =>
+        String(s ?? "").replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+
+      function renderGrid() {
+        const s = sheet();
+        const q = $("#q").value.trim().toLowerCase();
+        const thead = $("#grid thead");
+        const tbody = $("#grid tbody");
+
+        thead.innerHTML = "";
+        const hr = document.createElement("tr");
+        hr.innerHTML = '<th class="grip"></th>';
+        for (const c of s.columns) {
+          const th = document.createElement("th");
+          th.textContent = c.name;
+          if (c.w) th.style.minWidth = c.w + "px";
+          th.title = "click to rename / retype / delete";
+          th.onclick = () => openCol(c);
+          hr.appendChild(th);
+        }
+        hr.insertAdjacentHTML("beforeend", '<th style="width:34px"></th>');
+        thead.appendChild(hr);
+
+        tbody.innerHTML = "";
+        const rows = s.rows.filter(
+          (r) =>
+            !q ||
+            s.columns.some((c) =>
+              String(r[c.id] ?? "")
+                .toLowerCase()
+                .includes(q),
+            ),
+        );
+        if (!rows.length) {
+          tbody.innerHTML = `<tr><td colspan="${s.columns.length + 2}" class="empty">${
+            s.rows.length ? "nothing matches that filter" : "empty — hit “+ row”"
+          }</td></tr>`;
+          return;
+        }
+        rows.forEach((r) => {
+          const tr = document.createElement("tr");
+          const n = s.rows.indexOf(r) + 1;
+          tr.insertAdjacentHTML("beforeend", `<td class="grip">${n}</td>`);
+          for (const c of s.columns) tr.appendChild(cell(r, c));
+          const del = document.createElement("td");
+          del.innerHTML = '<button class="rowdel" title="delete row">✕</button>';
+          del.querySelector("button").onclick = () => {
+            s.rows.splice(s.rows.indexOf(r), 1);
+            save();
+            render();
+          };
+          tr.appendChild(del);
+          tbody.appendChild(tr);
+        });
+      }
+
+      function cell(r, c) {
+        const td = document.createElement("td");
+        if (c.type === "check") {
+          td.className = "chk";
+          const i = document.createElement("input");
+          i.type = "checkbox";
+          i.checked = !!r[c.id];
+          i.onchange = () => {
+            r[c.id] = i.checked;
+            save();
+          };
+          td.appendChild(i);
+        } else if (c.type === "select") {
+          td.className = "sel";
+          const sel = document.createElement("select");
+          sel.className = "pill";
+          sel.innerHTML =
+            '<option value=""></option>' +
+            (c.options || []).map((o) => `<option>${escapeHtml(o)}</option>`).join("");
+          sel.value = r[c.id] ?? "";
+          paint(sel, sel.value);
+          sel.onchange = () => {
+            r[c.id] = sel.value;
+            paint(sel, sel.value);
+            save();
+            renderTabs();
+          };
+          td.appendChild(sel);
+        } else {
+          const i = document.createElement("input");
+          i.type = c.type === "number" ? "number" : "text";
+          i.value = r[c.id] ?? "";
+          i.oninput = () => {
+            r[c.id] = i.value;
+            save();
+          };
+          i.onkeydown = (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              addRow();
+            }
+          };
+          td.appendChild(i);
+        }
+        return td;
+      }
+
+      function render() {
+        renderTabs();
+        renderGrid();
+        $("#proj").textContent = DB.project || "";
+      }
+
+      // ---- actions
+      function addRow() {
+        const s = sheet();
+        s.rows.push({ id: uid() });
+        save();
+        render();
+        const inputs = document.querySelectorAll("#grid tbody tr:last-child input");
+        if (inputs[0]) inputs[0].focus();
+      }
+
+      function openCol(c) {
+        editingCol = c;
+        $("#colName").value = c ? c.name : "";
+        $("#colType").value = c ? c.type : "text";
+        $("#colOpts").value = c && c.options ? c.options.join(", ") : "";
+        $("#colDel").style.display = c ? "" : "none";
+        $("#optWrap").style.display = $("#colType").value === "select" ? "" : "none";
+        $("#colDlg").showModal();
+      }
+      $("#colType").onchange = () => {
+        $("#optWrap").style.display = $("#colType").value === "select" ? "" : "none";
+      };
+
+      $("#colDlg").addEventListener("close", () => {
+        const v = $("#colDlg").returnValue;
+        const s = sheet();
+        if (v === "cancel") return;
+        if (v === "delete" && editingCol) {
+          if (confirm(`Delete column “${editingCol.name}” and its data?`)) {
+            s.columns.splice(s.columns.indexOf(editingCol), 1);
+            for (const r of s.rows) delete r[editingCol.id];
+            save();
+            render();
+          }
+          return;
+        }
+        const name = $("#colName").value.trim();
+        if (!name) return;
+        const type = $("#colType").value;
+        const options =
+          type === "select"
+            ? $("#colOpts")
+                .value.split(",")
+                .map((x) => x.trim())
+                .filter(Boolean)
+            : undefined;
+        if (editingCol) Object.assign(editingCol, { name, type, options });
+        else s.columns.push({ id: uid(), name, type, options, w: 150 });
+        save();
+        render();
+      });
+
+      $("#addRow").onclick = addRow;
+      $("#addCol").onclick = () => openCol(null);
+      $("#addSheet").onclick = () => {
+        const n = prompt("New sheet name");
+        if (!n) return;
+        const id = uid();
+        DB.sheets.push({
+          id,
+          name: n,
+          columns: [{ id: uid(), name: "Item", type: "text", w: 240 }],
+          rows: [],
+        });
+        sheetId = id;
+        save();
+        render();
+      };
+      $("#delSheet").onclick = () => {
+        if (DB.sheets.length < 2) return alert("The last sheet stays.");
+        const s = sheet();
+        if (!confirm(`Delete the sheet “${s.name}” and its ${s.rows.length} rows?`)) return;
+        DB.sheets.splice(DB.sheets.indexOf(s), 1);
+        sheetId = DB.sheets[0].id;
+        save();
+        render();
+      };
+      $("#q").oninput = renderGrid;
+      $("#theme").onclick = () => {
+        const root = document.documentElement;
+        const dark =
+          root.dataset.theme === "dark" ||
+          (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+        root.dataset.theme = dark ? "light" : "dark";
+        render();
+      };
+
+      (async () => {
+        DB = await (await fetch("/api/data")).json();
+        sheetId = DB.sheets[0].id;
+        render();
+      })();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,43 @@
+{
+  "name": "gameplan",
+  "version": "0.1.0",
+  "description": "Local, writable planning board for game projects.",
+  "type": "module",
+  "bin": {
+    "gameplan": "./bin/gameplan.js"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "audit": "npm audit --audit-level=moderate",
+    "build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/copy-gameplan-app.mjs",
+    "build:sea": "node scripts/build-sea.mjs",
+    "dev": "npm run build && node bin/gameplan.js --no-open",
+    "format": "node node_modules/prettier/bin/prettier.cjs --write .",
+    "format:check": "node node_modules/prettier/bin/prettier.cjs --check .",
+    "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings 0",
+    "prettier:check": "npm run format:check",
+    "start": "node bin/gameplan.js",
+    "test": "node node_modules/vitest/vitest.mjs run --coverage",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.1",
+    "@vitest/coverage-v8": "4.1.10",
+    "esbuild": "0.28.1",
+    "eslint": "10.7.0",
+    "globals": "17.7.0",
+    "postject": "1.0.0-alpha.6",
+    "prettier": "3.9.5",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.63.0",
+    "vitest": "4.1.10"
+  }
+}
