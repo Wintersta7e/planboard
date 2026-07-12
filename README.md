@@ -50,8 +50,13 @@ in the only state `gameplan` keeps on your machine:
 - `%APPDATA%\gameplan\projects.json` on Windows
 - `$XDG_CONFIG_HOME/gameplan/projects.json`, else `~/.config/gameplan/projects.json`, elsewhere
 
-It is a bookmark list of paths, nothing more — deleting it loses no plan. Adding a project creates
-`gameplan.json` in a directory you name, and never overwrites one that is already there.
+It is a bookmark list of paths, nothing more — deleting it loses no plan.
+
+**New project** opens a folder picker. A browser is not allowed to tell a page where a folder
+actually lives (both `showDirectoryPicker()` and `webkitdirectory` withhold the real path), so the
+server lists folders and the picker walks them; folders that already hold a board are marked. You
+can still type a path into the box if you would rather. Choosing a folder creates `gameplan.json`
+there, and opens an existing one rather than ever overwriting it.
 
 ## WSL / Windows Mount Setup
 

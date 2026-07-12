@@ -1625,6 +1625,134 @@
         font-size: 12px;
         color: var(--faint);
       }
+
+      /* ---------- folder picker ---------- */
+      #pickDlg {
+        width: 460px;
+      }
+      .pickbar {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .pickbar button {
+        flex: none;
+        width: 32px;
+        height: 34px;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        border-radius: 7px;
+        cursor: pointer;
+        color: var(--muted);
+      }
+      .pickbar button:hover:not(:disabled) {
+        border-color: var(--brand-dim);
+        color: var(--text);
+      }
+      .pickbar button:disabled {
+        opacity: 0.35;
+        cursor: default;
+      }
+      #pickPath {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+        background: var(--bg2);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 8px 10px;
+        font-family: var(--mono);
+        font-size: 12px;
+        outline: none;
+      }
+      #pickPath:focus {
+        border-color: var(--brand);
+      }
+      #pickRoots {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      #pickRoots button {
+        border: 1px solid var(--line);
+        background: var(--bg2);
+        color: var(--muted);
+        border-radius: 99px;
+        padding: 3px 11px;
+        cursor: pointer;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+      #pickRoots button:hover {
+        border-color: var(--brand);
+        color: var(--brand);
+      }
+      #pickList {
+        height: 244px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--bg2);
+        padding: 5px;
+      }
+      #pickList button {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        background: none;
+        border-radius: 7px;
+        padding: 7px 9px;
+        cursor: pointer;
+        color: var(--text);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      #pickList button:hover {
+        background: var(--raised);
+      }
+      #pickList .ico {
+        color: var(--faint);
+      }
+      #pickList .nm {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #pickList .board {
+        flex: none;
+        font-size: 9.5px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        padding: 1px 7px;
+        border-radius: 99px;
+        border: 1px solid color-mix(in srgb, var(--brand) 38%, transparent);
+        background: color-mix(in srgb, var(--brand) 14%, transparent);
+        color: var(--brand);
+      }
+      #pickList .none {
+        padding: 22px;
+        text-align: center;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--faint);
+      }
+      #pickNote {
+        margin-right: auto;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+        align-self: center;
+      }
+      #pickNote.bad {
+        color: var(--danger);
+      }
     </style>
   </head>
   <body>
@@ -1679,6 +1807,21 @@
       <div class="actions">
         <button class="cancel" id="promptCancel" type="button">cancel</button>
         <button class="ok" id="promptOk" type="button">ok</button>
+      </div>
+    </dialog>
+
+    <dialog id="pickDlg">
+      <h3>New project — pick a folder</h3>
+      <div class="pickbar">
+        <button id="pickUp" type="button" title="up one folder">↑</button>
+        <input id="pickPath" type="text" aria-label="Folder path" spellcheck="false" />
+      </div>
+      <div id="pickRoots"></div>
+      <div id="pickList"></div>
+      <div class="actions">
+        <span id="pickNote"></span>
+        <button class="cancel" id="pickCancel" type="button">cancel</button>
+        <button class="ok" id="pickOk" type="button">use this folder</button>
       </div>
     </dialog>
 
@@ -3244,26 +3387,88 @@
         render();
       }
 
-      function newProject() {
-        ask(
-          "New project",
-          "",
-          "Full path to the project folder. gameplan.json is created there; an existing one is opened, never overwritten.",
-          async (dir) => {
-            const res = await fetch("/api/projects", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ dir }),
-            });
-            const body = await res.json().catch(() => ({}));
-            if (!res.ok) {
-              alert(`Could not add that project:\n${body.error || res.status}`);
-              return;
-            }
-            await switchProject(body.id);
-          },
-        );
+      /* ---- folder picker ----
+         A browser cannot hand us a real directory path (showDirectoryPicker and
+         webkitdirectory both withhold it), so the server lists folders and we browse them
+         here. Typing a path still works — the box is live. */
+      let pickPath = "";
+
+      const setNote = (text, bad) => {
+        const n = $("#pickNote");
+        n.textContent = text || "";
+        n.className = bad ? "bad" : "";
+      };
+
+      async function browseTo(dir) {
+        const url = dir ? `/api/browse?dir=${encodeURIComponent(dir)}` : "/api/browse";
+        let data;
+        try {
+          const res = await fetch(url);
+          data = await res.json();
+          if (!res.ok) throw new Error(data.error || String(res.status));
+        } catch (err) {
+          setNote(err.message || "cannot read that folder", true);
+          return;
+        }
+        setNote("");
+        pickPath = data.path;
+        $("#pickPath").value = data.path;
+        $("#pickUp").disabled = !data.parent;
+        $("#pickUp").onclick = () => browseTo(data.parent);
+
+        const roots = clear($("#pickRoots"));
+        for (const r of data.roots || []) {
+          const b = el("button", null, r.name);
+          b.type = "button";
+          b.title = r.path;
+          b.onclick = () => browseTo(r.path);
+          roots.appendChild(b);
+        }
+
+        const list = clear($("#pickList"));
+        if (!data.dirs.length) {
+          list.appendChild(el("div", "none", "no sub-folders here"));
+          return;
+        }
+        for (const d of data.dirs) {
+          const b = el("button");
+          b.type = "button";
+          b.appendChild(el("span", "ico", "▸"));
+          b.appendChild(el("span", "nm", d.name));
+          if (d.hasBoard) b.appendChild(el("span", "board", "board"));
+          b.onclick = () => browseTo(d.path);
+          list.appendChild(b);
+        }
       }
+
+      function newProject() {
+        setNote("");
+        $("#pickDlg").showModal();
+        void browseTo(""); // starts in the folder of the project you already have open
+      }
+
+      $("#pickCancel").onclick = () => $("#pickDlg").close();
+      $("#pickPath").onkeydown = (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        void browseTo($("#pickPath").value.trim());
+      };
+      $("#pickOk").onclick = async () => {
+        const dir = $("#pickPath").value.trim() || pickPath;
+        if (!dir) return;
+        const res = await fetch("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dir }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setNote(body.error || `could not use that folder (${res.status})`, true);
+          return;
+        }
+        $("#pickDlg").close();
+        await switchProject(body.id); // an existing board is opened, never overwritten
+      };
 
       /* ================= command palette ================= */
       function palItems() {

@@ -1,7 +1,9 @@
 import * as http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
+import * as process from "node:process";
 
 import { defaultTemplate } from "./template.js";
 import {
@@ -44,6 +46,25 @@ interface ProjectOverview extends ProjectEntry, ProjectSummary {}
 
 interface NodeErrorWithCode extends Error {
   code?: string;
+}
+
+interface BrowseRoot {
+  name: string;
+  path: string;
+}
+
+interface BrowseDir {
+  hasBoard: boolean;
+  name: string;
+  path: string;
+}
+
+interface BrowseResponse {
+  dirs: BrowseDir[];
+  parent: string | null;
+  path: string;
+  roots: BrowseRoot[];
+  sep: string;
 }
 
 const errorMessage = (error: unknown): string => {
@@ -168,6 +189,149 @@ const readProjectOverviews = async (registryPath: string): Promise<ProjectOvervi
   );
 };
 
+const readBrowseTargetDir = async (requestUrl: string, active: ActiveProject): Promise<string> => {
+  if (!requestUrl.includes("?")) {
+    return path.dirname(active.filePath);
+  }
+
+  const browseUrl = new URL(requestUrl, "http://127.0.0.1");
+  const dirValues = browseUrl.searchParams.getAll("dir");
+  if (dirValues.length === 0) {
+    throw new Error("dir must be provided");
+  }
+
+  if (dirValues.length !== 1) {
+    throw new Error("dir must be a single string");
+  }
+
+  const dirValue = dirValues.join("");
+  if (dirValue.length === 0) {
+    throw new Error("dir must be a non-empty string");
+  }
+
+  if (dirValue.includes("\0")) {
+    throw new Error("dir must not contain NUL bytes");
+  }
+
+  const dir = path.resolve(dirValue);
+  try {
+    if ((await stat(dir)).isDirectory()) {
+      return dir;
+    }
+  } catch (error) {
+    if (isErrorCode(error, "ENOENT") || isErrorCode(error, "ENOTDIR")) {
+      throw new Error("dir must be an existing directory", { cause: error });
+    }
+
+    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+      throw new Error("dir is unreadable", { cause: error });
+    }
+
+    throw error;
+  }
+
+  throw new Error("dir must be an existing directory");
+};
+
+const readHasBoard = async (dir: string): Promise<boolean> => {
+  try {
+    return (await stat(path.join(dir, "gameplan.json"))).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const readBrowseEntry = async (dir: string, name: string): Promise<BrowseDir | null> => {
+  const entryPath = path.join(dir, name);
+  try {
+    if (!(await stat(entryPath)).isDirectory()) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  return { hasBoard: await readHasBoard(entryPath), name, path: entryPath };
+};
+
+const compareBrowseDirs = (left: BrowseDir, right: BrowseDir): number =>
+  left.name.toLowerCase().localeCompare(right.name.toLowerCase()) ||
+  left.name.localeCompare(right.name);
+
+const readBrowseDirs = async (dir: string): Promise<BrowseDir[]> => {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (error) {
+    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+      throw new Error("dir is unreadable", { cause: error });
+    }
+
+    throw error;
+  }
+
+  const dirs = (await Promise.all(names.map((name) => readBrowseEntry(dir, name)))).filter(
+    (entry): entry is BrowseDir => entry !== null,
+  );
+  dirs.sort(compareBrowseDirs);
+  return dirs;
+};
+
+const isDirectoryPath = async (target: string): Promise<boolean> => {
+  try {
+    return (await stat(target)).isDirectory();
+  } catch {
+    // A missing, empty or inaccessible drive is not a useful jump target.
+    return false;
+  }
+};
+
+/**
+ * Quick-jump targets for the folder picker: the drives on Windows, root and home elsewhere.
+ *
+ * The platform and the existence check are arguments rather than read from `process` and `fs` here,
+ * because the drive scan can never execute on the machine that tests it. Exported for that reason.
+ */
+export const browseRootsFor = async (
+  platform: NodeJS.Platform,
+  isDirectory: (target: string) => Promise<boolean> = isDirectoryPath,
+  homedir: string = os.homedir(),
+): Promise<BrowseRoot[]> => {
+  if (platform !== "win32") {
+    return [
+      { name: "/", path: "/" },
+      { name: "~", path: homedir },
+    ];
+  }
+
+  const roots: BrowseRoot[] = [];
+  for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+    const root = `${letter}:\\`;
+    if (await isDirectory(root)) {
+      roots.push({ name: root, path: root });
+    }
+  }
+
+  return roots;
+};
+
+const readBrowseRoots = async (): Promise<BrowseRoot[]> => browseRootsFor(process.platform);
+
+const readBrowseResponse = async (
+  requestUrl: string,
+  active: ActiveProject,
+): Promise<BrowseResponse> => {
+  const dir = await readBrowseTargetDir(requestUrl, active);
+  const root = path.parse(dir).root;
+  return {
+    dirs: await readBrowseDirs(dir),
+    parent: dir === root ? null : path.dirname(dir),
+    path: dir,
+    roots: await readBrowseRoots(),
+    sep: path.sep,
+  };
+};
+
 const readProjectDir = async (body: unknown): Promise<string> => {
   const dirValue = isRecord(body) ? body["dir"] : undefined;
   if (typeof dirValue !== "string" || dirValue.length === 0) {
@@ -258,6 +422,26 @@ const handleRequest = async (
         send(response, 200, "application/json", '{"ok":true}');
       } catch (error) {
         send(response, 400, "application/json", JSON.stringify({ error: errorMessage(error) }));
+      }
+      return;
+    }
+
+    if (
+      (requestUrl === "/api/browse" || requestUrl.startsWith("/api/browse?")) &&
+      request.method === "GET"
+    ) {
+      // A cross-site page can issue this GET, but the global Host/Origin guard above still runs,
+      // the response carries no CORS opt-in, and this exposes directory names plus a board marker
+      // only: no file contents and no non-directory filenames.
+      try {
+        send(
+          response,
+          200,
+          "application/json",
+          JSON.stringify(await readBrowseResponse(requestUrl, state.active)),
+        );
+      } catch (error) {
+        sendJsonError(response, 400, errorMessage(error));
       }
       return;
     }
