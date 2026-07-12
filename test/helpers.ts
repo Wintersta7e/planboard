@@ -1,0 +1,132 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import type { Server } from "node:http";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { onTestFinished } from "vitest";
+
+export interface RunningServer {
+  port: number;
+  url: string;
+}
+
+/** A raw HTTP response, parsed without a client library that would normalise the request. */
+export interface RawResponse {
+  body: string;
+  head: string;
+  status: number;
+}
+
+/** A temp dir, removed when the current test finishes. Tests never write into the repo. */
+export const tempDir = async (): Promise<string> => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "gameplan-test-"));
+  onTestFinished(async () => {
+    await rm(dir, { force: true, recursive: true });
+  });
+  return dir;
+};
+
+const addressOf = (server: net.Server): net.AddressInfo => {
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("server is not listening on a TCP port");
+  }
+
+  return address;
+};
+
+const listen = async (server: net.Server): Promise<number> => {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      resolve();
+    });
+  });
+
+  return addressOf(server).port;
+};
+
+const closeNetServer = async (server: net.Server): Promise<void> =>
+  new Promise<void>((resolve, reject) => {
+    server.close((error) => {
+      if (error === undefined) {
+        resolve();
+      } else {
+        reject(error);
+      }
+    });
+  });
+
+export const closeHttpServer = async (server: Server): Promise<void> => {
+  const closed = closeNetServer(server);
+  // fetch() holds connections open; without this, close() would never settle.
+  server.closeAllConnections();
+  await closed;
+};
+
+/** Listen on an OS-assigned port; the server is closed when the current test finishes. */
+export const listenOnEphemeralPort = async (server: Server): Promise<RunningServer> => {
+  const port = await listen(server);
+  onTestFinished(async () => {
+    await closeHttpServer(server);
+  });
+
+  return { port, url: `http://127.0.0.1:${String(port)}` };
+};
+
+/** A port nothing is listening on, for the code paths that take a port instead of a server. */
+export const freePort = async (): Promise<number> => {
+  const probe = net.createServer();
+  const port = await listen(probe);
+  await closeNetServer(probe);
+  return port;
+};
+
+/** A port that is already taken; released when the current test finishes. */
+export const busyPort = async (): Promise<number> => {
+  const blocker = net.createServer();
+  const port = await listen(blocker);
+  onTestFinished(async () => {
+    await closeNetServer(blocker);
+  });
+
+  return port;
+};
+
+/**
+ * Send bytes verbatim over a socket. fetch() and URL both collapse "/../" before it reaches the
+ * wire, so a real traversal attempt can only be made at this level.
+ */
+export const rawRequest = async (port: number, raw: string): Promise<RawResponse> =>
+  new Promise<RawResponse>((resolve, reject) => {
+    let text = "";
+    const socket = net.connect({ host: "127.0.0.1", port }, () => {
+      socket.write(raw);
+    });
+
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      text += chunk;
+    });
+    socket.on("error", reject);
+    socket.on("close", () => {
+      const separator = text.indexOf("\r\n\r\n");
+      const head = separator < 0 ? text : text.slice(0, separator);
+      const body = separator < 0 ? "" : text.slice(separator + 4);
+      const statusLine = head.split("\r\n")[0] ?? "";
+      resolve({ body, head, status: Number(statusLine.split(" ")[1] ?? "0") });
+    });
+  });
+
+/** Open a socket, send a partial request, then kill it: an interrupted client. */
+export const abortMidRequest = async (port: number, raw: string): Promise<void> =>
+  new Promise<void>((resolve, reject) => {
+    const socket = net.connect({ host: "127.0.0.1", port }, () => {
+      socket.write(raw, () => {
+        socket.destroy();
+        resolve();
+      });
+    });
+    socket.on("error", reject);
+  });
