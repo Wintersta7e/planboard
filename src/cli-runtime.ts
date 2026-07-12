@@ -52,9 +52,12 @@ const DEFAULT_PORT = 7777;
 
 const usage = `gameplan -- a local planning board for game projects.
 
-Zero dependencies. Serves a table app and reads/writes ONE file: ./gameplan.json
-in whatever directory you launch it from. That file is the whole database --
-commit it with the project, diff it, edit it by hand if you like.
+Zero dependencies. Reads and writes ONE file: ./gameplan.json in whatever
+directory you launch it from. That file is the whole database -- commit it with
+the project, diff it, edit it by hand if you like.
+
+Table, board, day, relations and graph are all views over the same sheets. Each
+one appears when a sheet's shape can support it.
 
   gameplan              serve ./gameplan.json  (creates it from a template)
   gameplan --port 8080
