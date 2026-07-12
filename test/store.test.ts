@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ensureBoardFile,
+  isBoardShaped,
   readBoardText,
   resolveBoardPath,
   writeBoardTextAtomic,
@@ -12,6 +13,8 @@ import {
 import { tempDir } from "./helpers.js";
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
+
+const emptyBoard = { project: "DemoGame", sheets: [], version: 1 };
 
 describe("JSON store", () => {
   it("creates a missing board from the default template", async () => {
@@ -39,16 +42,16 @@ describe("JSON store", () => {
     const dir = await tempDir();
     const filePath = path.join(dir, "gameplan.json");
 
-    await writeBoardTextAtomic(filePath, JSON.stringify({ ok: true }));
+    await writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard));
 
-    expect(parseJson(await readFile(filePath, "utf8"))).toEqual({ ok: true });
+    expect(parseJson(await readFile(filePath, "utf8"))).toEqual(emptyBoard);
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("rejects malformed JSON without corrupting the existing board", async () => {
     const dir = await tempDir();
     const filePath = path.join(dir, "gameplan.json");
-    const original = '{\n  "ok": true\n}\n';
+    const original = '{\n  "sheets": []\n}\n';
     await writeFile(filePath, original, "utf8");
 
     await expect(writeBoardTextAtomic(filePath, "{ nope")).rejects.toThrow(SyntaxError);
@@ -57,13 +60,45 @@ describe("JSON store", () => {
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  // Characterisation: nothing creates the parent directory, so `--file plan/story.json` only
-  // works when `plan/` already exists. See the report.
-  it("fails when the parent directory does not exist", async () => {
+  it("creates the parent directory a nested board asks for", async () => {
     const dir = await tempDir();
-    const filePath = path.join(dir, "plan", "story.json");
+    const filePath = path.join(dir, "plan", "chapters", "story.json");
 
-    await expect(ensureBoardFile({ filePath, projectName: "NoDir" })).rejects.toThrow("ENOENT");
+    await expect(ensureBoardFile({ filePath, projectName: "Nested" })).resolves.toBe(true);
+
+    expect(parseJson(await readFile(filePath, "utf8"))).toMatchObject({ project: "Nested" });
+  });
+});
+
+describe("board shape guard", () => {
+  it.each<[string, unknown]>([
+    ["null", null],
+    ["an array", []],
+    ["a string", "board"],
+    ["a number", 42],
+    ["a boolean", true],
+    ["an object with no sheets", {}],
+    ["sheets that are not an array", { sheets: "nope" }],
+  ])("refuses %s", (_name, data) => {
+    expect(isBoardShaped(data)).toBe(false);
+  });
+
+  it("accepts any object carrying a sheets array, whatever else it holds", () => {
+    expect(isBoardShaped({ sheets: [] })).toBe(true);
+    expect(isBoardShaped({ project: "x", sheets: [{ rows: [] }], version: 1 })).toBe(true);
+    expect(isBoardShaped({ sheets: [], somethingTheRedesignAdded: true })).toBe(true);
+  });
+
+  it("leaves the board byte-for-byte intact when a write is refused", async () => {
+    const dir = await tempDir();
+    const filePath = path.join(dir, "gameplan.json");
+    const original = '{\n  "sheets": []\n}\n';
+    await writeFile(filePath, original, "utf8");
+
+    await expect(writeBoardTextAtomic(filePath, "null")).rejects.toThrow('"sheets"');
+
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
+    expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 });
 

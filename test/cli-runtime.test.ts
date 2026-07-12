@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as process from "node:process";
 import { Writable } from "node:stream";
@@ -263,16 +263,15 @@ describe("runGameplanCli", () => {
     await expect(readFile(filePath, "utf8")).resolves.toContain('"project"');
   });
 
-  it("resolves --file relative to the working directory", async () => {
+  it("resolves --file against the working directory and creates its directory", async () => {
     const cwd = await tempDir();
-    await mkdir(path.join(cwd, "plan"));
     const port = await freePort();
-    const argv = ["--no-open", "--port", String(port), "--file", "plan/story.json"];
+    const argv = ["--no-open", "--port", String(port), "--file", "sub/dir/board.json"];
 
     const run = await runCli(argv, cwd);
 
     expect(run.result.exitCode).toBe(0);
-    const filePath = path.join(cwd, "plan", "story.json");
+    const filePath = path.join(cwd, "sub", "dir", "board.json");
     expect(run.stdout()).toContain(`  file    ${filePath}`);
     expect(parseJson(await readFile(filePath, "utf8"))).toMatchObject({
       project: path.basename(cwd),
@@ -322,9 +321,11 @@ describe("runGameplanCli", () => {
   it("fails loudly, and gives the port back, when the board cannot be created", async () => {
     const cwd = await tempDir();
     const port = await freePort();
-    const argv = ["--no-open", "--port", String(port), "--file", "missing/story.json"];
+    // A plain file where the board's directory has to go: nothing can be written under it.
+    await writeFile(path.join(cwd, "plan"), "not a directory", "utf8");
+    const argv = ["--no-open", "--port", String(port), "--file", "plan/story.json"];
 
-    await expect(runCli(argv, cwd)).rejects.toThrow("ENOENT");
+    await expect(runCli(argv, cwd)).rejects.toThrow("EEXIST");
 
     // The failed start-up must not leave a listening socket behind.
     const second = await runCli(["--no-open", "--port", String(port)], cwd);

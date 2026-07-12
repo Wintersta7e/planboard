@@ -47,6 +47,12 @@ const putBoard = async (url: string, body: string): Promise<Response> =>
     method: "PUT",
   });
 
+/** HTTP/1.0 keeps the response unchunked, so the raw body is the body. Pass null to omit Host. */
+const rawGet = (target: string, host: string | null = "127.0.0.1"): string =>
+  host === null
+    ? `GET ${target} HTTP/1.0\r\n\r\n`
+    : `GET ${target} HTTP/1.0\r\nHost: ${host}\r\n\r\n`;
+
 const sampleBoard = { project: "DemoGame", sheets: [], version: 1 };
 
 describe("GET /", () => {
@@ -210,15 +216,32 @@ describe("PUT /api/data", () => {
     expect((await readFile(filePath)).equals(before)).toBe(true);
   });
 
-  // Characterisation, not an endorsement: the seam has no schema guard, so a buggy client can
-  // overwrite the board with any valid JSON. See the report.
-  it("currently accepts any valid JSON, including a bare null", async () => {
+  // Valid JSON that is not a board would destroy the plan. The file is its only copy.
+  it.each(["null", "[]", '"a board"', "42", "true", "{}", '{"sheets":"nope"}', '{"sheets":null}'])(
+    "rejects %s with 400: it is JSON, but it is not a board",
+    async (body) => {
+      const { dir, filePath, url } = await startServer();
+      await putBoard(url, JSON.stringify(sampleBoard));
+      const before = await readFile(filePath);
+
+      const response = await putBoard(url, body);
+
+      expect(response.status).toBe(400);
+      expect(parseJson(await response.text())).toHaveProperty("error");
+      expect((await readFile(filePath)).equals(before)).toBe(true);
+      await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+    },
+  );
+
+  // The guard is structural, not a schema: version, project, columns and rows stay the board's
+  // business, so the redesign can change them without touching the server.
+  it("accepts any object with a sheets array", async () => {
     const { filePath, url } = await startServer();
 
-    const response = await putBoard(url, "null");
+    const response = await putBoard(url, '{"sheets":[],"anything":"else"}');
 
     expect(response.status).toBe(200);
-    await expect(readFile(filePath, "utf8")).resolves.toBe("null\n");
+    expect(parseJson(await readFile(filePath, "utf8"))).toEqual({ anything: "else", sheets: [] });
   });
 
   it("round-trips a multi-megabyte board", async () => {
@@ -339,13 +362,93 @@ describe("routing", () => {
   });
 });
 
-describe("path traversal", () => {
-  const routed = "GET /nope HTTP/1.0\r\n\r\n";
+describe("host allowlist", () => {
+  it.each(["127.0.0.1", "127.0.0.1:7777", "localhost", "localhost:8080", "[::1]", "[::1]:7777"])(
+    "serves a request whose Host is %s",
+    async (host) => {
+      const { port } = await startServer();
 
+      const response = await rawRequest(port, rawGet("/api/data", host));
+
+      expect(response.status).toBe(200);
+      expect(parseJson(response.body)).toMatchObject({ project: "DemoGame" });
+    },
+  );
+
+  it("matches the loopback names case-insensitively", async () => {
+    const { port } = await startServer();
+
+    const response = await rawRequest(port, rawGet("/", "LocalHost:7777"));
+
+    expect(response.status).toBe(200);
+  });
+
+  it.each([
+    "evil.com",
+    "evil.com:7777",
+    "127.0.0.1.evil.com",
+    "localhost.evil.com",
+    "notlocalhost",
+    "0.0.0.0",
+    "[::1",
+    "127.0.0.2",
+  ])("refuses a request whose Host is %s", async (host) => {
+    const { created, port } = await startServer();
+
+    const response = await rawRequest(port, rawGet("/api/data", host));
+
+    expect(response.status).toBe(403);
+    expect(response.body).toBe("forbidden");
+    // A refused request must not even create the board, let alone hand it over.
+    expect(created).toEqual([]);
+  });
+
+  it("refuses a request with no Host header at all", async () => {
+    const { port } = await startServer();
+
+    const response = await rawRequest(port, rawGet("/api/data", null));
+
+    expect(response.status).toBe(403);
+    expect(response.body).toBe("forbidden");
+  });
+
+  it("refuses the app html to a forged host", async () => {
+    const { port } = await startServer();
+
+    const response = await rawRequest(port, rawGet("/", "evil.com"));
+
+    expect(response.status).toBe(403);
+    expect(response.body).not.toContain("<main>board</main>");
+  });
+
+  it("refuses a write from a forged host and leaves the board untouched", async () => {
+    const { filePath, port, url } = await startServer();
+    await putBoard(url, JSON.stringify(sampleBoard));
+    const before = await readFile(filePath);
+    const body = '{"project":"pwned","sheets":[],"version":1}';
+
+    const response = await rawRequest(
+      port,
+      [
+        "PUT /api/data HTTP/1.0",
+        "Host: evil.com",
+        "Content-Type: application/json",
+        `Content-Length: ${String(body.length)}`,
+        "",
+        body,
+      ].join("\r\n"),
+    );
+
+    expect(response.status).toBe(403);
+    expect((await readFile(filePath)).equals(before)).toBe(true);
+  });
+});
+
+describe("path traversal", () => {
   it("reaches the handler over a raw socket (control for the traversal cases)", async () => {
     const { port } = await startServer();
 
-    const response = await rawRequest(port, routed);
+    const response = await rawRequest(port, rawGet("/nope"));
 
     expect(response.status).toBe(404);
     expect(response.body).toBe("not found");
@@ -362,7 +465,7 @@ describe("path traversal", () => {
   ])("cannot escape the router with %s", async (target) => {
     const { port } = await startServer();
 
-    const response = await rawRequest(port, `GET ${target} HTTP/1.0\r\n\r\n`);
+    const response = await rawRequest(port, rawGet(target));
 
     expect(response.status).toBe(404);
     expect(response.body).toBe("not found");
@@ -372,7 +475,7 @@ describe("path traversal", () => {
   it("cannot escape with backslashes", async () => {
     const { port } = await startServer();
 
-    const response = await rawRequest(port, "GET /..\\..\\..\\etc\\passwd HTTP/1.0\r\n\r\n");
+    const response = await rawRequest(port, rawGet("/..\\..\\..\\etc\\passwd"));
 
     // Node's parser may reject the target outright; either way nothing is read from disk.
     expect([400, 404]).toContain(response.status);

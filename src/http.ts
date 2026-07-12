@@ -38,6 +38,14 @@ const readRequestBody = async (request: IncomingMessage): Promise<string> =>
     });
   });
 
+const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+
+// The server listens on 127.0.0.1, but a page served from any other name whose DNS is rebound to
+// 127.0.0.1 counts as same-origin to the browser, and could then read and overwrite the board.
+// The Host header is the one thing that still names the origin, so require a loopback one.
+const isLoopbackHost = (host: string | undefined): boolean =>
+  host !== undefined && LOOPBACK_HOST.test(host);
+
 const handleRequest = async (
   request: IncomingMessage,
   response: ServerResponse,
@@ -46,6 +54,11 @@ const handleRequest = async (
   const requestUrl = request.url ?? "/";
 
   try {
+    if (!isLoopbackHost(request.headers.host)) {
+      send(response, 403, "text/plain", "forbidden");
+      return;
+    }
+
     if (requestUrl === "/" || requestUrl.startsWith("/?")) {
       send(response, 200, "text/html; charset=utf-8", options.appHtml);
       return;

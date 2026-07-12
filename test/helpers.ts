@@ -119,14 +119,23 @@ export const rawRequest = async (port: number, raw: string): Promise<RawResponse
     });
   });
 
-/** Open a socket, send a partial request, then kill it: an interrupted client. */
+/**
+ * Send a partial request and then hang up: an interrupted client. It half-closes rather than
+ * resetting, so TCP ordering guarantees the server reads the headers, starts on the body, and
+ * only then hits EOF. A reset could discard the buffered bytes and make the test a coin toss.
+ */
 export const abortMidRequest = async (port: number, raw: string): Promise<void> =>
-  new Promise<void>((resolve, reject) => {
+  new Promise<void>((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port }, () => {
-      socket.write(raw, () => {
-        socket.destroy();
-        resolve();
-      });
+      socket.end(raw);
     });
-    socket.on("error", reject);
+
+    socket.resume(); // drain the answer; an unread socket never reaches 'close'
+    // Either way the exchange is over: the server answered, or it hung up on us.
+    socket.on("error", () => {
+      resolve();
+    });
+    socket.on("close", () => {
+      resolve();
+    });
   });
