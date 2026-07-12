@@ -1,14 +1,17 @@
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import * as os from "node:os";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { ensureBoardFile, readBoardText, writeBoardTextAtomic } from "../src/store.js";
+import {
+  ensureBoardFile,
+  readBoardText,
+  resolveBoardPath,
+  writeBoardTextAtomic,
+} from "../src/store.js";
+import { tempDir } from "./helpers.js";
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
-
-const tempDir = async (): Promise<string> => mkdtemp(path.join(os.tmpdir(), "gameplan-store-"));
 
 describe("JSON store", () => {
   it("creates a missing board from the default template", async () => {
@@ -52,5 +55,32 @@ describe("JSON store", () => {
 
     await expect(readFile(filePath, "utf8")).resolves.toBe(original);
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  // Characterisation: nothing creates the parent directory, so `--file plan/story.json` only
+  // works when `plan/` already exists. See the report.
+  it("fails when the parent directory does not exist", async () => {
+    const dir = await tempDir();
+    const filePath = path.join(dir, "plan", "story.json");
+
+    await expect(ensureBoardFile({ filePath, projectName: "NoDir" })).rejects.toThrow("ENOENT");
+  });
+});
+
+describe("resolveBoardPath", () => {
+  it("resolves a bare file name against the working directory", () => {
+    expect(resolveBoardPath("/work/game", "gameplan.json")).toBe("/work/game/gameplan.json");
+  });
+
+  it("resolves a nested file name against the working directory", () => {
+    expect(resolveBoardPath("/work/game", "plan/story.json")).toBe("/work/game/plan/story.json");
+  });
+
+  it("keeps an absolute file name as given", () => {
+    expect(resolveBoardPath("/work/game", "/elsewhere/board.json")).toBe("/elsewhere/board.json");
+  });
+
+  it("normalises a path that climbs out of the working directory", () => {
+    expect(resolveBoardPath("/work/game", "../shared/board.json")).toBe("/work/shared/board.json");
   });
 });
