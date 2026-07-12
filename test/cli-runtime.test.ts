@@ -1,4 +1,6 @@
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type * as http from "node:http";
 import * as path from "node:path";
 import * as process from "node:process";
 import { Writable } from "node:stream";
@@ -9,6 +11,7 @@ import {
   currentBrowserPlatform,
   detectBrowserOpener,
   isWslProcVersion,
+  listenWithFallback,
   openBrowser,
   parseArgs,
   runGameplanCli,
@@ -81,6 +84,7 @@ describe("parseArgs", () => {
       help: false,
       noOpen: false,
       port: 7777,
+      portExplicit: false,
     });
   });
 
@@ -90,6 +94,7 @@ describe("parseArgs", () => {
       help: false,
       noOpen: true,
       port: 8080,
+      portExplicit: true,
     });
   });
 
@@ -317,6 +322,51 @@ describe("runGameplanCli", () => {
     const port = await busyPort();
 
     await expect(runCli(["--no-open", "--port", String(port)], cwd)).rejects.toThrow("EADDRINUSE");
+  });
+
+  describe("listenWithFallback", () => {
+    const server = (): http.Server => {
+      const created = createServer();
+      onTestFinished(() => {
+        created.close();
+      });
+      return created;
+    };
+
+    // The default port being taken -- a second board, a stale process -- must not stop the tool
+    // from opening. This is the whole reason a double-clicked .exe used to die in silence.
+    it("steps past a busy default port", async () => {
+      const taken = await busyPort();
+
+      await expect(listenWithFallback(server(), taken, false)).resolves.toBe(taken + 1);
+    });
+
+    it("takes the port it was given when that one is free", async () => {
+      const free = await freePort();
+
+      await expect(listenWithFallback(server(), free, false)).resolves.toBe(free);
+    });
+
+    // Asking for a port and being quietly served on a different one would be worse than a refusal.
+    it("refuses to move off a port that was asked for", async () => {
+      const taken = await busyPort();
+
+      await expect(listenWithFallback(server(), taken, true)).rejects.toThrow("EADDRINUSE");
+    });
+
+    // 65535 is the last port there is. Without the clamp the walk would step to 65536, which is
+    // not a port at all, and the EADDRINUSE would surface as a bogus range error instead.
+    it("stops at the last port rather than stepping past it", async () => {
+      const top = server();
+      await new Promise<void>((resolve, reject) => {
+        top.once("error", reject);
+        top.listen(65_535, "127.0.0.1", () => {
+          resolve();
+        });
+      });
+
+      await expect(listenWithFallback(server(), 65_535, false)).rejects.toThrow("EADDRINUSE");
+    });
   });
 
   it("fails loudly, and gives the port back, when the board cannot be created", async () => {

@@ -13,6 +13,8 @@ export interface ParsedArgs {
   help: boolean;
   noOpen: boolean;
   port: number;
+  /** True when --port named it. A port you asked for is honoured exactly; a default one gives way. */
+  portExplicit: boolean;
 }
 
 export interface RunGameplanCliOptions {
@@ -49,6 +51,9 @@ export class UsageError extends Error {}
 
 const DEFAULT_FILE = "gameplan.json";
 const DEFAULT_PORT = 7777;
+const MAX_PORT = 65535;
+/** How far past the default port to look for a free one before giving up. */
+const PORT_SCAN = 20;
 
 const usage = `gameplan -- a local planning board for game projects.
 
@@ -86,12 +91,19 @@ const parsePort = (value: string): number => {
 
 export const parseArgs = (argv: readonly string[]): ParsedArgs => {
   if (argv.includes("--help") || argv.includes("-h")) {
-    return { fileName: DEFAULT_FILE, help: true, noOpen: false, port: DEFAULT_PORT };
+    return {
+      fileName: DEFAULT_FILE,
+      help: true,
+      noOpen: false,
+      port: DEFAULT_PORT,
+      portExplicit: false,
+    };
   }
 
   let fileName = DEFAULT_FILE;
   let noOpen = false;
   let port = DEFAULT_PORT;
+  let portExplicit = false;
   let skipValue = false;
 
   for (const [index, arg] of argv.entries()) {
@@ -110,6 +122,7 @@ export const parseArgs = (argv: readonly string[]): ParsedArgs => {
         break;
       case "--port":
         port = parsePort(valueFor(argv, index, arg));
+        portExplicit = true;
         skipValue = true;
         break;
       default:
@@ -117,7 +130,7 @@ export const parseArgs = (argv: readonly string[]): ParsedArgs => {
     }
   }
 
-  return { fileName, help: false, noOpen, port };
+  return { fileName, help: false, noOpen, port, portExplicit };
 };
 
 export const detectBrowserOpener = (url: string, target: BrowserPlatform): BrowserOpener => {
@@ -154,6 +167,51 @@ export const openBrowser = (url: string, launch: LaunchCommand = spawnDetached):
   launch(opener.command, opener.args);
 };
 
+const listenOnce = async (server: http.Server, port: number): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const onError = (error: Error): void => {
+      reject(error);
+    };
+
+    server.once("error", onError);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", onError);
+      resolve();
+    });
+  });
+
+const isPortTaken = (error: unknown): boolean =>
+  error instanceof Error && (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+
+/**
+ * Bind a port, walking forward when the default one is taken.
+ *
+ * A second board -- or anything else already sitting on 7777 -- should not stop the tool from
+ * opening, and least of all for the double-clicked executable, where the console window carrying
+ * the error closes before anyone can read it.
+ *
+ * An explicit --port is never second-guessed. If you named a port you want that port, and being
+ * quietly served somewhere else would be worse than being told no.
+ */
+export const listenWithFallback = async (
+  server: http.Server,
+  first: number,
+  explicit: boolean,
+): Promise<number> => {
+  const last = explicit ? first : Math.min(first + PORT_SCAN, MAX_PORT);
+
+  for (let port = first; ; port += 1) {
+    try {
+      await listenOnce(server, port);
+      return port;
+    } catch (error) {
+      if (port >= last || !isPortTaken(error)) {
+        throw error;
+      }
+    }
+  }
+};
+
 const startGameplan = async (
   options: RunGameplanCliOptions,
   stdout: NodeJS.WritableStream,
@@ -177,37 +235,31 @@ const startGameplan = async (
     registryPath: options.registryPath,
   });
 
+  const port = await listenWithFallback(server, parsed.port, parsed.portExplicit);
+
   await new Promise<void>((resolve, reject) => {
-    const onError = (error: Error): void => {
-      reject(error);
-    };
+    void (async () => {
+      const created = await ensureBoardFile({ filePath, projectName });
+      if (created) {
+        stdout.write(`created ${filePath}\n`);
+      }
 
-    server.once("error", onError);
-    server.listen(parsed.port, "127.0.0.1", () => {
-      server.off("error", onError);
-      void (async () => {
-        const created = await ensureBoardFile({ filePath, projectName });
-        if (created) {
-          stdout.write(`created ${filePath}\n`);
-        }
+      await registerProject(filePath, options.registryPath);
 
-        await registerProject(filePath, options.registryPath);
+      const url = `http://127.0.0.1:${String(port)}`;
+      stdout.write(`gameplan  ${url}\n`);
+      stdout.write(`  file    ${filePath}\n`);
+      stdout.write("  stop    Ctrl-C\n");
 
-        const url = `http://127.0.0.1:${String(parsed.port)}`;
-        stdout.write(`gameplan  ${url}\n`);
-        stdout.write(`  file    ${filePath}\n`);
-        stdout.write("  stop    Ctrl-C\n");
+      if (!parsed.noOpen) {
+        (options.openBrowser ?? openBrowser)(url);
+      }
 
-        if (!parsed.noOpen) {
-          (options.openBrowser ?? openBrowser)(url);
-        }
-
-        resolve();
-      })().catch((error: unknown) => {
-        // Started but unusable: give the port back instead of serving a board we cannot write.
-        server.close();
-        reject(error instanceof Error ? error : new Error(String(error)));
-      });
+      resolve();
+    })().catch((error: unknown) => {
+      // Started but unusable: give the port back instead of serving a board we cannot write.
+      server.close();
+      reject(error instanceof Error ? error : new Error(String(error)));
     });
   });
 
