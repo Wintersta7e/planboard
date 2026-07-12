@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { browseRootsFor, createGameplanServer } from "../src/http.js";
 import { projectIdForPath, registerProject } from "../src/projects.js";
+import type { ProjectEntry } from "../src/projects.js";
 import { formatJson } from "../src/store.js";
 import { abortMidRequest, listenOnEphemeralPort, rawRequest, tempDir } from "./helpers.js";
 
@@ -106,6 +107,13 @@ const putActiveProject = async (url: string, id: string): Promise<Response> =>
     body: JSON.stringify({ id }),
     headers: { "Content-Type": "application/json" },
     method: "PUT",
+  });
+
+const deleteProject = async (url: string, id: unknown): Promise<Response> =>
+  fetch(`${url}/api/projects`, {
+    body: JSON.stringify({ id }),
+    headers: { "Content-Type": "application/json" },
+    method: "DELETE",
   });
 
 const browse = async (url: string, dir: string | undefined): Promise<Response> => {
@@ -1009,6 +1017,111 @@ describe("PUT /api/projects/active", () => {
 
     expect(response.status).toBe(400);
     expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+});
+
+describe("DELETE /api/projects", () => {
+  /** Register a second board next to the launch one and return its entry. */
+  const secondProject = async (dir: string, registryPath: string): Promise<ProjectEntry> => {
+    const boardPath = path.join(dir, "Second Game", "gameplan.json");
+    await mkdir(path.dirname(boardPath));
+    await writeFile(boardPath, formatJson(sampleBoard), "utf8");
+    return await registerProject(boardPath, registryPath);
+  };
+
+  it("forgets the project and hands back the list it is left with", async () => {
+    const { dir, filePath, registryPath, url } = await startServer();
+    const second = await secondProject(dir, registryPath);
+
+    const response = await deleteProject(url, second.id);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      activeId: projectIdForPath(filePath),
+      projects: [
+        expect.objectContaining({ id: projectIdForPath(filePath), name: path.basename(dir) }),
+      ],
+    });
+  });
+
+  // The registry is a bookmark list. Nothing in it is allowed to delete somebody's plan.
+  it("leaves the board file untouched on disk", async () => {
+    const { dir, registryPath, url } = await startServer();
+    const second = await secondProject(dir, registryPath);
+
+    await deleteProject(url, second.id);
+
+    await expect(readFile(second.path, "utf8")).resolves.toBe(formatJson(sampleBoard));
+  });
+
+  // Clearing out an entry whose board has moved or been deleted is the main reason to remove one.
+  it("removes an entry whose board file is gone", async () => {
+    const { dir, registryPath, url } = await startServer();
+    const stale = await registerProject(path.join(dir, "Vanished", "gameplan.json"), registryPath);
+
+    const response = await deleteProject(url, stale.id);
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { projects: { id: string }[] };
+    expect(body.projects.map((entry) => entry.id)).not.toContain(stale.id);
+  });
+
+  // Removing the open board would leave the header naming a project the switcher no longer lists.
+  it("refuses to remove the project that is open, and keeps serving it", async () => {
+    const { filePath, url } = await startServer();
+    await putBoard(url, JSON.stringify(sampleBoard));
+
+    const response = await deleteProject(url, projectIdForPath(filePath));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "cannot remove the project that is open",
+    });
+    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+  });
+
+  it.each([
+    ["an unknown id", "nosuchid"],
+    ["an id that is not a string", 42],
+    ["no id at all", undefined],
+  ])("rejects %s with 404", async (_label, id) => {
+    const { url } = await startServer();
+
+    const response = await deleteProject(url, id);
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: "unknown project" });
+  });
+
+  it("rejects malformed JSON with 400", async () => {
+    const { url } = await startServer();
+
+    const response = await fetch(`${url}/api/projects`, {
+      body: "{ nope",
+      headers: { "Content-Type": "application/json" },
+      method: "DELETE",
+    });
+
+    expect(response.status).toBe(400);
+    expect(parseJson(await response.text())).toHaveProperty("error");
+  });
+
+  it("refuses a body that is not application/json", async () => {
+    const { dir, registryPath, url } = await startServer();
+    const second = await secondProject(dir, registryPath);
+
+    const response = await fetch(`${url}/api/projects`, {
+      body: JSON.stringify({ id: second.id }),
+      headers: { "Content-Type": "text/plain" },
+      method: "DELETE",
+    });
+
+    expect(response.status).toBe(415);
+    // The entry survives: the guard runs before anything is written.
+    const listed = (await (await fetch(`${url}/api/projects`)).json()) as {
+      projects: { id: string }[];
+    };
+    expect(listed.projects.map((entry) => entry.id)).toContain(second.id);
   });
 });
 

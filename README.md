@@ -52,6 +52,10 @@ in the only state `gameplan` keeps on your machine:
 
 It is a bookmark list of paths, nothing more — deleting it loses no plan.
 
+Removing a project from the switcher forgets the bookmark and nothing else: its `gameplan.json`
+stays exactly where it is, and you can add it back by picking that folder again. Nothing in the UI
+deletes a board. The project you currently have open cannot be removed — switch away from it first.
+
 **New project** opens a folder picker. A browser is not allowed to tell a page where a folder
 actually lives (both `showDirectoryPicker()` and `webkitdirectory` withhold the real path), so the
 server lists folders and the picker walks them; folders that already hold a board are marked. You

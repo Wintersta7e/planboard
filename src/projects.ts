@@ -85,6 +85,29 @@ export const writeProjectRegistry = async (
   await writeJsonAtomic(registryPath, registry);
 };
 
+/**
+ * Forget a board.
+ *
+ * Only the registry entry goes. The gameplan.json it points at is the plan itself -- this list is a
+ * bookmark, not an owner, and nothing here is allowed to delete somebody's work. An entry whose
+ * file is already gone is removable too; clearing those out is most of the reason this exists.
+ *
+ * Returns false when no entry had that id.
+ */
+export const unregisterProject = async (
+  id: string,
+  registryPath = resolveProjectRegistryPath(),
+): Promise<boolean> => {
+  const registry = await readProjectRegistry(registryPath);
+  const projects = registry.projects.filter((project) => project.id !== id);
+  if (projects.length === registry.projects.length) {
+    return false;
+  }
+
+  await writeProjectRegistry(registryPath, { projects, version: 1 });
+  return true;
+};
+
 export const registerProject = async (
   filePath: string,
   registryPath = resolveProjectRegistryPath(),

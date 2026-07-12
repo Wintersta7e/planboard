@@ -11,6 +11,7 @@ import {
   readProjectRegistry,
   registerProject,
   resolveProjectRegistryPath,
+  unregisterProject,
 } from "./projects.js";
 import type { ProjectEntry } from "./projects.js";
 import { formatJson, readBoardText, writeBoardTextAtomic } from "./store.js";
@@ -509,6 +510,49 @@ const handleRequest = async (
         projectName: project.name,
       };
       send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
+      return;
+    }
+
+    if (requestUrl === "/api/projects" && request.method === "DELETE") {
+      // application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
+      if (!hasApplicationJsonContentType(request)) {
+        send(response, 415, "text/plain", "unsupported media type");
+        return;
+      }
+
+      let body: unknown;
+      try {
+        body = await parseJsonBody(request);
+      } catch (error) {
+        sendJsonError(response, 400, errorMessage(error));
+        return;
+      }
+
+      const bodyId = isRecord(body) ? body["id"] : undefined;
+      const id = typeof bodyId === "string" ? bodyId : "";
+
+      // Dropping the board that is open would leave the header naming a project the switcher no
+      // longer lists, and nothing to switch back to. Make them move off it first.
+      if (id === state.active.id) {
+        sendJsonError(response, 400, "cannot remove the project that is open");
+        return;
+      }
+
+      // This forgets the bookmark. The board file is the user's plan and is never touched.
+      if (!(await unregisterProject(id, state.registryPath))) {
+        sendJsonError(response, 404, "unknown project");
+        return;
+      }
+
+      send(
+        response,
+        200,
+        "application/json",
+        JSON.stringify({
+          activeId: state.active.id,
+          projects: await readProjectOverviews(state.registryPath),
+        }),
+      );
       return;
     }
 

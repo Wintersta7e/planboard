@@ -8,6 +8,7 @@ import {
   projectNameForPath,
   readProjectRegistry,
   registerProject,
+  unregisterProject,
   resolveProjectRegistryPath,
   writeProjectRegistry,
 } from "../src/projects.js";
@@ -141,5 +142,68 @@ describe("project registry", () => {
       projects: [first, second],
       version: 1,
     });
+  });
+});
+
+describe("unregisterProject", () => {
+  it("drops the entry and leaves the others", async () => {
+    const dir = await tempDir();
+    const registryPath = path.join(dir, "registry", "projects.json");
+    const kept = await registerProject(path.join(dir, "Keep", "gameplan.json"), registryPath);
+    const dropped = await registerProject(path.join(dir, "Drop", "gameplan.json"), registryPath);
+
+    await expect(unregisterProject(dropped.id, registryPath)).resolves.toBe(true);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toEqual({
+      projects: [kept],
+      version: 1,
+    });
+  });
+
+  // The whole point of the button: this list is a bookmark, and the plan it points at is not ours
+  // to delete. Losing the bookmark must never cost the board.
+  it("leaves the board file on disk", async () => {
+    const dir = await tempDir();
+    const registryPath = path.join(dir, "registry", "projects.json");
+    const boardPath = path.join(dir, "Game", "gameplan.json");
+    await mkdir(path.dirname(boardPath), { recursive: true });
+    await writeFile(boardPath, '{"sheets":[]}', "utf8");
+    const entry = await registerProject(boardPath, registryPath);
+
+    await expect(unregisterProject(entry.id, registryPath)).resolves.toBe(true);
+
+    await expect(readFile(boardPath, "utf8")).resolves.toBe('{"sheets":[]}');
+  });
+
+  // Clearing out entries whose board has moved or been deleted is most of the reason this exists.
+  it("removes an entry whose board file is gone", async () => {
+    const dir = await tempDir();
+    const registryPath = path.join(dir, "registry", "projects.json");
+    const entry = await registerProject(path.join(dir, "Vanished", "gameplan.json"), registryPath);
+
+    await expect(unregisterProject(entry.id, registryPath)).resolves.toBe(true);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toEqual({ projects: [], version: 1 });
+  });
+
+  it("reports an id it does not know, and changes nothing", async () => {
+    const dir = await tempDir();
+    const registryPath = path.join(dir, "registry", "projects.json");
+    const entry = await registerProject(path.join(dir, "One", "gameplan.json"), registryPath);
+
+    await expect(unregisterProject("nosuchid", registryPath)).resolves.toBe(false);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toEqual({
+      projects: [entry],
+      version: 1,
+    });
+  });
+
+  it("reports false against a registry that does not exist yet", async () => {
+    const dir = await tempDir();
+
+    await expect(
+      unregisterProject("anything", path.join(dir, "none", "projects.json")),
+    ).resolves.toBe(false);
   });
 });

@@ -1252,6 +1252,11 @@
         gap: 10px;
         flex-wrap: wrap;
       }
+      /* The card is a button, so the remove button cannot live inside it. */
+      .pslot {
+        position: relative;
+        display: flex;
+      }
       .pcard {
         display: flex;
         flex-direction: column;
@@ -1261,8 +1266,9 @@
         background: var(--surface);
         border: 1px solid var(--line);
         border-radius: 12px;
-        padding: 13px 15px;
+        padding: 13px 32px 13px 15px;
         cursor: pointer;
+        flex: 1;
       }
       .pcard:hover {
         border-color: var(--brand);
@@ -1270,6 +1276,7 @@
       .pcard.on {
         background: color-mix(in srgb, var(--brand) 12%, var(--surface));
         border-color: var(--brand);
+        cursor: default;
       }
       .pcard .nm {
         font-weight: 600;
@@ -1291,6 +1298,33 @@
       }
       .pcard.gone .nm {
         color: var(--faint);
+      }
+      .pdel {
+        position: absolute;
+        top: 7px;
+        right: 7px;
+        width: 20px;
+        height: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        background: none;
+        border-radius: 5px;
+        color: var(--faint);
+        cursor: pointer;
+        font-size: 11px;
+        line-height: 1;
+        opacity: 0;
+        transition: opacity 0.12s;
+      }
+      .pslot:hover .pdel,
+      .pdel:focus-visible {
+        opacity: 1;
+      }
+      .pdel:hover {
+        background: var(--danger);
+        color: #fff;
       }
       .tiles {
         display: flex;
@@ -2977,6 +3011,7 @@
         const prow = el("div", "prow");
         for (const p of REG.projects) {
           const active = p.id === REG.activeId;
+          const slot = el("div", "pslot");
           const b = el("button", `pcard${active ? " on" : ""}${p.missing ? " gone" : ""}`);
           const nm = el("div", "nm");
           if (active) nm.appendChild(el("i"));
@@ -2987,7 +3022,20 @@
           );
           b.title = p.path;
           if (!active) b.onclick = () => switchProject(p.id);
-          prow.appendChild(b);
+          slot.appendChild(b);
+
+          // The open project has nowhere to switch back to if it removes itself, so it keeps no ✕.
+          if (!active) {
+            const x = el("button", "pdel", "✕");
+            x.title = `remove ${p.name} from this list`;
+            x.setAttribute("aria-label", `Remove ${p.name} from the list`);
+            x.onclick = (e) => {
+              e.stopPropagation();
+              void removeProject(p);
+            };
+            slot.appendChild(x);
+          }
+          prow.appendChild(slot);
         }
         psec.appendChild(prow);
         box.appendChild(psec);
@@ -3384,6 +3432,28 @@
         view = "table";
         await Promise.all([loadData(), loadProjects()]);
         dash = false;
+        render();
+      }
+
+      // Removes the bookmark, not the board. Saying so plainly matters: this list is the only place
+      // the tool looks like it owns your projects, and it does not.
+      async function removeProject(p) {
+        const gone = p.missing
+          ? `Remove “${p.name}” from the list?\n\nIts board file is already missing.`
+          : `Remove “${p.name}” from the list?\n\nThe board file stays where it is:\n${p.path}\n\nYou can add it back any time by picking that folder again.`;
+        if (!confirm(gone)) return;
+
+        const res = await fetch("/api/projects", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: p.id }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert(`Could not remove that project:\n${body.error || res.status}`);
+          return;
+        }
+        REG = body; // the server hands back the list it is left with
         render();
       }
 
