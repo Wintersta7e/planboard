@@ -18,6 +18,7 @@
     "audit": "npm audit --audit-level=moderate",
     "build": "node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/copy-gameplan-app.mjs",
     "build:sea": "node scripts/build-sea.mjs",
+    "build:sea:win": "node scripts/build-sea-win.mjs",
     "dev": "npm run build && node bin/gameplan.js --no-open",
     "format": "node node_modules/prettier/bin/prettier.cjs --write .",
     "format:check": "node node_modules/prettier/bin/prettier.cjs --check .",
