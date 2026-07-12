@@ -98,7 +98,16 @@ run(winNode, ["--experimental-sea-config", toWindows(configPath)]);
 // postject writing the blob into it. Clear any previous build, then make the copy writable.
 const executablePath = path.join(distDir, "gameplan.exe");
 const winNodePath = execFileSync("which", [winNode]).toString().trim() || winNode;
-rmSync(executablePath, { force: true });
+try {
+  rmSync(executablePath, { force: true });
+} catch (error) {
+  // Windows keeps a running executable locked, which surfaces over the mount as EIO.
+  console.error(
+    `Cannot replace ${executablePath}.\n` +
+      "It is most likely still running -- close it (taskkill /IM gameplan.exe) and try again.",
+  );
+  throw error;
+}
 copyFileSync(winNodePath, executablePath);
 chmodSync(executablePath, 0o755);
 
