@@ -4,56 +4,98 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>gameplan</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23b98de3'/%3E%3Cpath d='M13 10l9 6-9 6z' fill='%23fff'/%3E%3C/svg%3E"
+    />
     <style>
+      /* @inline fonts.css */
+
+      /* Dark is the default. The OS decides only while the user has not picked a theme; an
+         explicit data-theme always wins. --dark is the flag the script reads back, so the
+         palette maths can never disagree with the stylesheet about which theme is showing. */
       :root {
-        --bg: #faf8fb;
-        --surface: #fff;
-        --raised: #f2eff4;
-        --line: #e4dfe9;
-        --text: #221d29;
-        --muted: #6c6377;
-        --brand: #c9466a;
-        --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-        --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        --dark: 1;
+        --bg: #120f18;
+        --bg2: #0d0a12;
+        --surface: #1a1622;
+        --raised: #221d2e;
+        --raised2: #2a2436;
+        --line: #2c2639;
+        --line2: #3a3348;
+        --text: #ece7f2;
+        --muted: #9a90a8;
+        --faint: #6b6377;
+        --brand: #b98de3;
+        --brand-dim: #62437f;
+        color-scheme: dark;
+
+        /* theme-independent */
+        --danger: #d0344a;
+        --warn: #e0a24a;
+        --block: #e0788a;
+        --cellpad: 8px 11px;
+        --cellfs: 12.5px;
+        --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #14111a;
-          --surface: #1c1822;
-          --raised: #252030;
-          --line: #2f2939;
-          --text: #e8e3ec;
-          --muted: #948b9e;
-          --brand: #e35d80;
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme="dark"]) {
+          --dark: 0;
+          --bg: #f7f4f9;
+          --bg2: #efeaf3;
+          --surface: #ffffff;
+          --raised: #f2edf6;
+          --raised2: #e9e2ef;
+          --line: #e5dfec;
+          --line2: #d6cee0;
+          --text: #211c29;
+          --muted: #6c6377;
+          --faint: #9a91a6;
+          --brand: #7c4dbd;
+          --brand-dim: #cfb7e6;
+          color-scheme: light;
         }
       }
-      :root[data-theme="dark"] {
-        --bg: #14111a;
-        --surface: #1c1822;
-        --raised: #252030;
-        --line: #2f2939;
-        --text: #e8e3ec;
-        --muted: #948b9e;
-        --brand: #e35d80;
-      }
       :root[data-theme="light"] {
-        --bg: #faf8fb;
-        --surface: #fff;
-        --raised: #f2eff4;
-        --line: #e4dfe9;
-        --text: #221d29;
+        --dark: 0;
+        --bg: #f7f4f9;
+        --bg2: #efeaf3;
+        --surface: #ffffff;
+        --raised: #f2edf6;
+        --raised2: #e9e2ef;
+        --line: #e5dfec;
+        --line2: #d6cee0;
+        --text: #211c29;
         --muted: #6c6377;
-        --brand: #c9466a;
+        --faint: #9a91a6;
+        --brand: #7c4dbd;
+        --brand-dim: #cfb7e6;
+        color-scheme: light;
       }
+
       * {
         box-sizing: border-box;
       }
+      html,
       body {
         margin: 0;
-        background: var(--bg);
+        height: 100%;
+      }
+      body {
+        background:
+          radial-gradient(
+            120% 80% at 82% -10%,
+            color-mix(in srgb, var(--brand) 9%, transparent),
+            transparent 60%
+          ),
+          var(--bg);
         color: var(--text);
         font-family: var(--sans);
         font-size: 14px;
+        -webkit-font-smoothing: antialiased;
+        display: flex;
+        flex-direction: column;
       }
       button,
       input,
@@ -61,364 +103,1635 @@
         font: inherit;
         color: inherit;
       }
+      ::selection {
+        background: color-mix(in srgb, var(--brand) 40%, transparent);
+      }
+      ::-webkit-scrollbar {
+        width: 11px;
+        height: 11px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: var(--line2);
+        border-radius: 6px;
+        border: 3px solid var(--bg);
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: var(--faint);
+      }
+      ::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: translateY(6px) scale(0.98);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+      :focus-visible {
+        outline: 2px solid var(--brand);
+        outline-offset: 1px;
+      }
 
+      /* ---------- header ---------- */
       header {
         display: flex;
         align-items: center;
-        gap: 14px;
-        padding: 12px 18px;
+        gap: 16px;
+        padding: 11px 20px;
         border-bottom: 1px solid var(--line);
-        background: var(--surface);
+        background: color-mix(in srgb, var(--surface) 70%, transparent);
+        backdrop-filter: blur(10px);
         position: sticky;
         top: 0;
-        z-index: 20;
+        z-index: 30;
       }
-      .logo {
-        font-weight: 700;
-        letter-spacing: 0.16em;
-        text-transform: uppercase;
-        font-size: 12px;
-        color: var(--brand);
+      .brandmark {
+        display: flex;
+        align-items: center;
+        gap: 9px;
       }
-      .proj {
+      .brandmark i {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        background: linear-gradient(
+          140deg,
+          var(--brand),
+          color-mix(in srgb, var(--brand) 55%, #000)
+        );
+        box-shadow:
+          0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent),
+          0 4px 10px color-mix(in srgb, var(--brand) 30%, transparent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
         font-family: var(--mono);
-        font-size: 12px;
-        color: var(--muted);
+        font-weight: 600;
+        font-size: 13px;
+        font-style: normal;
+        color: #fff;
       }
-      header .grow {
+      .brandmark b {
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        font-size: 15px;
+      }
+      .projchip {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        background: var(--bg2);
+        white-space: nowrap;
+      }
+      .grow {
         flex: 1;
       }
-      #q {
-        background: var(--bg);
+      .ghost {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        background: var(--bg2);
+        color: var(--muted);
         border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 7px 11px;
-        width: 240px;
-        font-family: var(--mono);
-        font-size: 12.5px;
-      }
-      .btn {
-        background: var(--bg);
-        border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 7px 12px;
+        border-radius: 7px;
+        padding: 6px 11px;
         cursor: pointer;
         font-size: 12.5px;
+        font-weight: 500;
       }
-      .btn:hover {
-        border-color: var(--brand);
+      .ghost:hover {
+        color: var(--text);
+        border-color: var(--brand-dim);
       }
-      .btn:focus-visible,
-      #q:focus-visible {
-        outline: 2px solid var(--brand);
-        outline-offset: 1px;
+      .ghost.on {
+        background: var(--brand);
+        color: #fff;
+        border-color: transparent;
+        font-weight: 600;
+      }
+      #search {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        background: var(--bg2);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 6px 10px 6px 11px;
+        cursor: pointer;
+        color: var(--muted);
+        width: 230px;
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+      #search:hover {
+        border-color: var(--brand-dim);
+      }
+      .kbd {
+        margin-left: auto;
+        font-family: var(--mono);
+        font-size: 10px;
+        border: 1px solid var(--line2);
+        border-radius: 4px;
+        padding: 1px 5px;
+        color: var(--faint);
+      }
+      #views {
+        display: flex;
+        background: var(--bg2);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 2px;
+      }
+      #views button {
+        background: none;
+        border: 0;
+        border-radius: 5px;
+        padding: 6px 13px;
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 12.5px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      #views button:hover {
+        color: var(--text);
+      }
+      #views button.on {
+        background: var(--brand);
+        color: #fff;
+        font-weight: 600;
+      }
+      #theme {
+        width: 34px;
+        height: 34px;
+        border: 1px solid var(--line);
+        background: var(--bg2);
+        border-radius: 7px;
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #theme:hover {
+        border-color: var(--brand-dim);
+        color: var(--text);
       }
       #saved {
         font-family: var(--mono);
         font-size: 11px;
-        color: var(--muted);
-        min-width: 72px;
+        color: var(--faint);
+        min-width: 52px;
         text-align: right;
       }
-      #saved.dirty {
+      #saved.busy {
         color: var(--brand);
       }
+      #saved.failed {
+        color: var(--danger);
+      }
 
-      nav {
+      /* ---------- sheet tabs ---------- */
+      #tabs {
         display: flex;
-        gap: 2px;
-        padding: 10px 18px 0;
-        background: var(--surface);
         border-bottom: 1px solid var(--line);
+        background: color-mix(in srgb, var(--surface) 45%, transparent);
+        padding: 0 12px;
         overflow-x: auto;
       }
-      .tab {
+      #tabs button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         background: none;
         border: 0;
         border-bottom: 2px solid transparent;
-        padding: 9px 14px;
+        padding: 11px 14px;
         cursor: pointer;
-        color: var(--muted);
         white-space: nowrap;
-        border-radius: 6px 6px 0 0;
+        color: var(--muted);
+        font-size: 13px;
       }
-      .tab:hover {
+      #tabs button:hover {
         color: var(--text);
-        background: var(--raised);
       }
-      .tab[aria-selected="true"] {
-        color: var(--text);
+      #tabs button[aria-selected="true"] {
         border-bottom-color: var(--brand);
+        color: var(--text);
         font-weight: 600;
       }
-      .tab .n {
+      #tabs .n {
         font-family: var(--mono);
         font-size: 10px;
-        opacity: 0.6;
+        opacity: 0.7;
+        background: var(--raised);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      #tabs .add {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 16px;
+        padding: 0 12px;
+      }
+      #tabs .add:hover {
+        color: var(--brand);
+      }
+
+      /* ---------- subheader ---------- */
+      #sub {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        padding: 13px 20px 12px;
+        flex-wrap: wrap;
+      }
+      #sub h1 {
+        margin: 0;
+        font-size: 19px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .rowcount {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .track {
+        width: 150px;
+        height: 7px;
+        border-radius: 99px;
+        background: var(--raised);
+        overflow: hidden;
+        border: 1px solid var(--line);
+      }
+      .track > i {
+        display: block;
+        height: 100%;
+        border-radius: 99px;
+        background: linear-gradient(
+          90deg,
+          var(--brand),
+          color-mix(in srgb, var(--brand) 60%, #fff)
+        );
+        transition: width 0.3s;
+      }
+      #filter {
+        display: flex;
+        align-items: center;
+        background: var(--bg2);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 0 3px 0 10px;
+      }
+      #filter.on {
+        border-color: color-mix(in srgb, var(--brand) 55%, transparent);
+      }
+      #filter span {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      #filter input {
+        border: 0;
+        background: transparent;
+        padding: 7px 8px;
+        font-family: var(--mono);
+        font-size: 12px;
+        width: 158px;
+        outline: none;
+      }
+      #filter button {
+        border: 0;
+        background: none;
+        color: var(--brand);
+        cursor: pointer;
+        font-size: 13px;
+        line-height: 1;
+        padding: 4px 6px;
+      }
+      .legend {
+        display: flex;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        padding: 3px 9px;
+        border-radius: 99px;
+        border: 1px solid transparent;
+      }
+      .chip .n {
+        opacity: 0.7;
         margin-left: 6px;
       }
 
+      /* ---------- main ---------- */
       main {
-        padding: 18px;
+        flex: 1;
+        padding: 0 20px 20px;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
       }
-      .scroll {
-        overflow: auto;
+      .panel {
         border: 1px solid var(--line);
-        border-radius: 8px;
+        border-radius: 11px;
         background: var(--surface);
-        max-height: calc(100vh - 190px);
+        overflow: auto;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
       }
+      .empty {
+        padding: 64px 24px;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .empty i {
+        width: 52px;
+        height: 52px;
+        border-radius: 13px;
+        border: 1px dashed var(--line2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--faint);
+        font-size: 22px;
+        font-style: normal;
+        font-family: var(--mono);
+      }
+      .empty p {
+        margin: 0;
+        font-family: var(--mono);
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .primary {
+        background: var(--brand);
+        color: #fff;
+        border: 0;
+        border-radius: 7px;
+        padding: 8px 16px;
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 13px;
+        box-shadow: 0 3px 10px color-mix(in srgb, var(--brand) 35%, transparent);
+      }
+      .note {
+        margin-top: 11px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+      }
+
+      /* ---------- bulk bar ---------- */
+      #bulk {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+        background: color-mix(in srgb, var(--brand) 10%, var(--surface));
+        border: 1px solid var(--brand);
+        border-radius: 11px;
+        padding: 10px 14px;
+      }
+      #bulk .count {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--brand);
+        font-weight: 600;
+      }
+      #bulk .sep {
+        width: 1px;
+        height: 18px;
+        background: var(--line2);
+      }
+      .caps {
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      #bulk .states {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      #bulk .states button {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        padding: 4px 10px;
+        border-radius: 99px;
+        cursor: pointer;
+        border: 1px solid transparent;
+      }
+      .danger {
+        background: none;
+        border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+        color: var(--danger);
+        border-radius: 7px;
+        padding: 6px 12px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .danger:hover {
+        background: var(--danger);
+        color: #fff;
+      }
+      .quiet {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        color: var(--muted);
+        border-radius: 7px;
+        padding: 6px 12px;
+        cursor: pointer;
+        font-size: 12px;
+      }
+      .quiet:hover {
+        color: var(--text);
+      }
+
+      /* ---------- table ---------- */
       table {
         border-collapse: separate;
         border-spacing: 0;
         width: 100%;
         font-family: var(--mono);
-        font-size: 12.5px;
-      }
-      th,
-      td {
-        border-bottom: 1px solid var(--line);
-        border-right: 1px solid var(--line);
-        padding: 0;
-        text-align: left;
-        vertical-align: middle;
-      }
-      th:last-child,
-      td:last-child {
-        border-right: 0;
+        font-size: var(--cellfs);
       }
       thead th {
         position: sticky;
         top: 0;
-        z-index: 5;
+        z-index: 2;
         background: var(--raised);
+        text-align: left;
         font-family: var(--sans);
         font-size: 10px;
-        letter-spacing: 0.14em;
+        letter-spacing: 0.13em;
         text-transform: uppercase;
         color: var(--muted);
         font-weight: 600;
-        padding: 9px 10px;
+        padding: 10px 11px;
         white-space: nowrap;
         cursor: pointer;
+        border-bottom: 1px solid var(--line);
+        border-right: 1px solid var(--line);
         user-select: none;
       }
       thead th:hover {
         color: var(--text);
       }
-      th.grip {
-        width: 34px;
-        cursor: default;
+      thead th:last-child {
+        border-right: 0;
+      }
+      thead th.sorted {
+        color: var(--brand);
+      }
+      thead th .h {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      thead th .mark {
+        opacity: 0.4;
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+      thead th .dir {
+        color: var(--brand);
+        font-size: 8px;
+      }
+      thead th .pencil {
+        opacity: 0.32;
+        border: 0;
+        background: none;
+        color: var(--faint);
+        cursor: pointer;
+        font-size: 11px;
+        padding: 0 1px;
+        line-height: 1;
+      }
+      thead th .pencil:hover {
+        opacity: 1;
+        color: var(--brand);
+      }
+      th.grip,
+      td.grip {
+        width: 38px;
+        text-align: center;
+        background: var(--raised);
+        color: var(--faint);
+        font-size: 10.5px;
+        border-right: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
       }
       td.grip {
-        width: 34px;
-        text-align: center;
-        color: var(--muted);
-        font-size: 11px;
-        background: var(--raised);
-      }
-      tbody tr:hover td {
-        background: color-mix(in srgb, var(--brand) 5%, transparent);
-      }
-      tbody tr:hover td.grip {
-        background: var(--raised);
-      }
-
-      td input[type="text"],
-      td input[type="number"] {
-        width: 100%;
-        border: 0;
-        background: transparent;
-        padding: 8px 10px;
-      }
-      td input:focus {
-        outline: 2px solid var(--brand);
-        outline-offset: -2px;
-        background: var(--bg);
-      }
-      td select {
-        width: 100%;
-        border: 0;
-        background: transparent;
-        padding: 7px 8px;
         cursor: pointer;
+      }
+      tr.picked td.grip {
+        background: var(--brand);
+        color: #fff;
+        font-weight: 600;
+      }
+      tr.picked td {
+        background: color-mix(in srgb, var(--brand) 9%, transparent);
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+        vertical-align: middle;
+      }
+      td:last-child {
+        border-right: 0;
+      }
+      td.pad {
+        padding: 4px 6px;
+      }
+      td.mid {
+        text-align: center;
+        padding: 6px;
+      }
+      .flat {
+        width: 100%;
+        min-width: 0;
+        border: 0;
+        background: transparent;
+        padding: var(--cellpad);
+        outline: none;
+      }
+      .flat:focus {
+        background: var(--bg2);
+        box-shadow: inset 0 0 0 2px var(--brand);
+      }
+      input[type="number"].flat {
+        text-align: right;
+      }
+      input[type="checkbox"] {
+        width: 16px;
+        height: 16px;
+        accent-color: var(--brand);
+        cursor: pointer;
+      }
+      .cellrow {
+        display: flex;
+        align-items: center;
+      }
+      .picker {
+        position: relative;
+      }
+      .picker > select {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .pill {
+        display: flex;
+        align-items: center;
+        width: 100%;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 6px 9px;
         font-family: var(--sans);
         font-size: 11px;
         font-weight: 600;
-        letter-spacing: 0.05em;
-      }
-      td.chk {
-        text-align: center;
-      }
-      td input[type="checkbox"] {
-        accent-color: var(--brand);
-        width: 15px;
-        height: 15px;
+        letter-spacing: 0.03em;
         cursor: pointer;
       }
-      td.sel {
+      .pill .caret {
+        opacity: 0.5;
+        font-size: 9px;
+        margin-left: auto;
+        padding-left: 6px;
+      }
+      .refcell {
+        display: flex;
+        align-items: center;
+        gap: 5px;
         padding: 4px 6px;
       }
-      .pill {
-        display: block;
-        border-radius: 5px;
-        border: 1px solid transparent;
+      .refchip {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        width: 100%;
+        border: 1px dashed transparent;
+        border-radius: 6px;
+        padding: 5px 9px;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        cursor: pointer;
+        background: color-mix(in srgb, var(--brand) 12%, transparent);
+        color: var(--brand);
+        text-decoration: underline;
+        text-decoration-color: color-mix(in srgb, var(--brand) 45%, transparent);
+        text-underline-offset: 3px;
       }
-
+      .refchip.unset {
+        background: transparent;
+        color: var(--faint);
+        text-decoration: none;
+      }
+      .refchip.dangling {
+        background: transparent;
+        border-color: var(--block);
+        color: var(--block);
+        text-decoration: none;
+      }
+      .refchip .dot {
+        flex: none;
+        width: 7px;
+        height: 7px;
+        border-radius: 99px;
+      }
+      .jump {
+        border: 0;
+        background: none;
+        color: var(--brand);
+        cursor: pointer;
+        font-size: 12px;
+        padding: 2px 5px;
+        border-radius: 5px;
+        line-height: 1;
+      }
+      .jump:hover {
+        background: color-mix(in srgb, var(--brand) 16%, transparent);
+      }
+      .jump.dangling {
+        color: var(--block);
+      }
+      .backlink {
+        flex: none;
+        margin-right: 6px;
+        border: 1px solid var(--line2);
+        background: var(--raised);
+        color: var(--muted);
+        border-radius: 99px;
+        padding: 1px 7px;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .backlink:hover {
+        border-color: var(--brand);
+        color: var(--brand);
+      }
       .rowdel {
         border: 0;
         background: none;
-        color: var(--muted);
+        color: var(--faint);
         cursor: pointer;
-        padding: 4px 6px;
-        opacity: 0;
-        border-radius: 4px;
-      }
-      tr:hover .rowdel {
-        opacity: 1;
+        padding: 4px 7px;
+        border-radius: 5px;
+        font-size: 11px;
       }
       .rowdel:hover {
         color: #fff;
-        background: #d0344a;
+        background: var(--danger);
       }
-
       .foot {
         display: flex;
-        gap: 8px;
-        margin-top: 10px;
-        flex-wrap: wrap;
+        gap: 9px;
+        margin-top: 12px;
         align-items: center;
+        flex-wrap: wrap;
       }
-      .hint {
+      .foot button {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 7px 13px;
+        cursor: pointer;
+        font-size: 12.5px;
+      }
+      .foot button:hover {
+        border-color: var(--brand-dim);
+      }
+      .foot .del {
+        background: none;
+        border-color: transparent;
+        color: var(--faint);
+      }
+      .foot .del:hover {
+        color: var(--danger);
+        border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+      }
+      .foot .hint {
+        margin-left: auto;
         font-family: var(--mono);
         font-size: 11px;
-        color: var(--muted);
-        margin-left: auto;
-      }
-      .empty {
-        padding: 36px;
-        text-align: center;
-        color: var(--muted);
-        font-style: italic;
-        font-family: var(--sans);
+        color: var(--faint);
       }
 
-      dialog {
+      /* ---------- board ---------- */
+      #board {
+        display: flex;
+        gap: 14px;
+        overflow-x: auto;
+        padding-bottom: 8px;
+        align-items: flex-start;
+        flex: 1;
+      }
+      .bcol {
+        flex: 0 0 264px;
+        width: 264px;
+        background: var(--bg2);
         border: 1px solid var(--line);
-        border-radius: 10px;
-        background: var(--surface);
-        color: var(--text);
-        padding: 18px;
-        min-width: 320px;
+        border-radius: 12px;
+        padding: 12px;
+        max-height: calc(100vh - 260px);
+        overflow-y: auto;
+        overflow-x: hidden;
       }
-      dialog::backdrop {
-        background: rgba(0, 0, 0, 0.5);
+      .bcol.over {
+        border-color: var(--brand);
       }
-      dialog h3 {
-        margin: 0 0 12px;
+      .bhead {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 2px 4px 11px;
+      }
+      .bhead .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 99px;
+      }
+      .bhead .label {
+        font-weight: 600;
         font-size: 13px;
-        letter-spacing: 0.12em;
+      }
+      .bhead .n {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+        background: var(--raised);
+        border-radius: 4px;
+        padding: 1px 6px;
+      }
+      .bhead .add {
+        margin-left: auto;
+        border: 0;
+        background: none;
+        color: var(--faint);
+        cursor: pointer;
+        font-family: var(--mono);
+        font-size: 15px;
+      }
+      .bhead .add:hover {
+        color: var(--brand);
+      }
+      .bcards {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--line2);
+        border-radius: 9px;
+        padding: 11px 12px;
+        cursor: grab;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+      }
+      .card.dragging {
+        opacity: 0.45;
+      }
+      .card .title {
+        font-weight: 600;
+        font-size: 13px;
+        line-height: 1.35;
+      }
+      .card .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 9px;
+      }
+      .tag {
+        font-family: var(--mono);
+        font-size: 10px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--raised);
+        border: 1px solid transparent;
+      }
+      .drop {
+        border: 1px dashed var(--line);
+        border-radius: 9px;
+        padding: 16px;
+        text-align: center;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .blank {
+        border: 1px solid var(--line);
+        border-radius: 11px;
+        background: var(--surface);
+        padding: 60px 24px;
+        text-align: center;
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 13px;
+      }
+      .blank b {
+        color: var(--brand);
+        font-weight: 400;
+      }
+      .blank small {
+        display: block;
+        margin-top: 6px;
+        font-size: 11px;
+        color: var(--faint);
+      }
+
+      /* ---------- day ---------- */
+      #day {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .dsec > .dhead {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+      }
+      .dsec .count {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--faint);
+      }
+      .dband {
+        height: 4px;
+        background: linear-gradient(
+          90deg,
+          hsl(205 60% 55%),
+          hsl(150 55% 52%),
+          hsl(42 82% 60%),
+          hsl(285 55% 62%),
+          hsl(250 55% 55%)
+        );
+      }
+      .dgrid {
+        display: grid;
+      }
+      .dgrid > div {
+        border-bottom: 1px solid var(--line);
+        border-right: 1px solid var(--line);
+      }
+      .dgrid .who {
+        padding: 11px 13px;
+        font-size: 10px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        font-weight: 600;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .dgrid .slot {
+        padding: 11px 13px;
+        font-size: 10px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        font-weight: 600;
+      }
+      .dgrid .name {
+        padding: 0 13px;
+        display: flex;
+        align-items: center;
+        font-family: var(--mono);
+        font-size: 12.5px;
+        font-weight: 600;
+        background: var(--raised2);
+      }
+      .dgrid .cell {
+        display: flex;
+        padding: 0;
+      }
+      .dgrid .cell input {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        padding: 12px 13px;
+        font-family: var(--mono);
+        font-size: 12px;
+        outline: none;
+      }
+      .dgrid .cell input:focus {
+        background: var(--bg2);
+      }
+      .dgrid .cell input:placeholder-shown {
+        color: var(--faint);
+      }
+
+      /* ---------- relations ---------- */
+      #cast {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(322px, 1fr));
+        gap: 16px;
+        align-content: start;
+      }
+      .ccard {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+      }
+      .chead {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+      .ring {
+        border-radius: 99px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+      }
+      .ring > i {
+        border-radius: 99px;
+        background: var(--surface);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: var(--mono);
+        font-weight: 600;
+        font-style: normal;
+      }
+      .ccard .name {
+        font-weight: 600;
+        font-size: 16px;
+        line-height: 1.2;
+      }
+      .statepill {
+        display: inline-block;
+        margin-top: 4px;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        padding: 2px 9px;
+        border-radius: 99px;
+        border: 1px solid transparent;
+      }
+      .aspects {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 15px;
+      }
+      .aspect {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .aspect .lbl {
+        width: 70px;
+        flex: none;
+        font-size: 9.5px;
+        letter-spacing: 0.11em;
         text-transform: uppercase;
         color: var(--muted);
       }
-      dialog label {
+      .aspect .bar {
+        flex: 1;
+        height: 6px;
+        border-radius: 99px;
+        background: var(--raised);
+        overflow: hidden;
+      }
+      .aspect .bar > i {
         display: block;
-        margin: 0 0 10px;
+        height: 100%;
+        border-radius: 99px;
+        transition: width 0.3s;
+      }
+      .aspect .val {
+        min-width: 52px;
+        text-align: center;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        border: 1px solid transparent;
+      }
+      .appears {
+        margin-top: 15px;
+        padding-top: 13px;
+        border-top: 1px solid var(--line);
+      }
+      .appears .caps {
+        font-size: 9px;
+        letter-spacing: 0.15em;
+        color: var(--faint);
+        margin-bottom: 9px;
+      }
+      .appears .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .appears button {
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid var(--line);
+        background: var(--bg2);
+        color: var(--muted);
+        border-radius: 6px;
+        padding: 4px 9px;
+        font-family: var(--mono);
+        font-size: 10.5px;
+        cursor: pointer;
+      }
+      .appears button:hover {
+        border-color: var(--brand);
+        color: var(--text);
+      }
+      .appears button b {
+        color: var(--brand);
+        margin-right: 6px;
+        font-weight: 600;
+      }
+      .ccard .desc {
+        margin-top: 13px;
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--muted);
+        font-style: italic;
+      }
+
+      /* ---------- graph ---------- */
+      #graphwrap {
+        position: relative;
+        margin: 6px;
+      }
+      #graphwrap svg {
+        position: absolute;
+        left: 0;
+        top: 0;
+        overflow: visible;
+        pointer-events: none;
+      }
+      .node {
+        position: absolute;
+        width: 194px;
+        height: 58px;
+        text-align: left;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--line2);
+        border-radius: 9px;
+        padding: 9px 11px;
+        cursor: pointer;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        justify-content: center;
+      }
+      .node:hover {
+        border-color: var(--brand);
+      }
+      .node .nm {
+        font-family: var(--mono);
         font-size: 12px;
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .node .st {
+        align-self: flex-start;
+        font-family: var(--mono);
+        font-size: 9px;
+        padding: 1px 7px;
+        border-radius: 99px;
+        border: 1px solid transparent;
+      }
+
+      /* ---------- overview ---------- */
+      #dash {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        padding-top: 8px;
+      }
+      .seccaps {
+        font-size: 10px;
+        letter-spacing: 0.15em;
+        text-transform: uppercase;
+        color: var(--faint);
+        margin-bottom: 10px;
+      }
+      .prow {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .pcard {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        text-align: left;
+        min-width: 180px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 13px 15px;
+        cursor: pointer;
+      }
+      .pcard:hover {
+        border-color: var(--brand);
+      }
+      .pcard.on {
+        background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+        border-color: var(--brand);
+      }
+      .pcard .nm {
+        font-weight: 600;
+        font-size: 13px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .pcard .nm i {
+        width: 7px;
+        height: 7px;
+        border-radius: 99px;
+        background: var(--brand);
+      }
+      .pcard .meta {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--faint);
+      }
+      .pcard.gone .nm {
+        color: var(--faint);
+      }
+      .tiles {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        align-items: stretch;
+      }
+      .overall {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px 22px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+      }
+      .tile {
+        flex: 1;
+        min-width: 118px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 6px;
+      }
+      .tile .v {
+        font-family: var(--mono);
+        font-weight: 600;
+        font-size: 26px;
+        line-height: 1;
+      }
+      .tile .k {
+        font-size: 9.5px;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
         color: var(--muted);
       }
-      dialog input,
-      dialog select {
+      .sheetgrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 12px;
+      }
+      .scard {
+        text-align: left;
         width: 100%;
-        margin-top: 4px;
-        background: var(--bg);
+        background: var(--surface);
         border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 8px 10px;
-        font-family: var(--mono);
+        border-radius: 12px;
+        padding: 14px 15px;
+        cursor: pointer;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+      }
+      .scard:hover {
+        border-color: var(--brand-dim);
+      }
+      .scard .top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+      }
+      .scard .nm {
+        font-weight: 600;
         font-size: 13px;
       }
-      dialog .row {
+      .scard .pct {
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--brand);
+      }
+      .segs {
+        display: flex;
+        height: 7px;
+        border-radius: 99px;
+        overflow: hidden;
+        background: var(--raised);
+        margin-top: 10px;
+      }
+      .scard .rows {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+        margin-top: 8px;
+      }
+      .lists {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .list {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px 18px;
+      }
+      .list .top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .list .top i {
+        width: 8px;
+        height: 8px;
+        border-radius: 99px;
+      }
+      .list .top .caps {
+        font-size: 10px;
+        letter-spacing: 0.14em;
+      }
+      .list .top .n {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+      }
+      .list .items {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .list .items button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        background: var(--bg2);
+        border-radius: 8px;
+        padding: 9px 11px;
+        cursor: pointer;
+      }
+      .list .items button:hover {
+        background: var(--raised);
+      }
+      .list .items .what {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .list .items .what span {
+        color: var(--faint);
+        margin-left: 7px;
+      }
+      .list .none {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--faint);
+        padding: 8px 2px;
+      }
+
+      /* ---------- dialogs ---------- */
+      dialog {
+        border: 1px solid var(--line2);
+        border-radius: 14px;
+        background: var(--surface);
+        color: var(--text);
+        padding: 20px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+        animation: pop 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
+      }
+      dialog::backdrop {
+        background: rgba(8, 5, 12, 0.62);
+        backdrop-filter: blur(3px);
+      }
+      dialog h3 {
+        margin: 0 0 16px;
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      dialog label {
+        display: block;
+        font-size: 11px;
+        color: var(--muted);
+        margin-bottom: 13px;
+      }
+      dialog input[type="text"],
+      dialog select {
+        width: 100%;
+        margin-top: 5px;
+        background: var(--bg2);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 9px 11px;
+        font-family: var(--mono);
+        font-size: 13px;
+        outline: none;
+      }
+      dialog input[type="text"]:focus,
+      dialog select:focus {
+        border-color: var(--brand);
+      }
+      dialog .hint {
+        display: block;
+        margin-top: 6px;
+        font-size: 10.5px;
+        color: var(--faint);
+        line-height: 1.4;
+      }
+      dialog .actions {
         display: flex;
         gap: 8px;
         justify-content: flex-end;
-        margin-top: 14px;
+        margin-top: 20px;
       }
-      @media (prefers-reduced-motion: reduce) {
-        * {
-          transition: none !important;
-          animation: none !important;
-        }
+      dialog .actions .danger {
+        margin-right: auto;
+      }
+      dialog .actions .ok {
+        background: var(--brand);
+        border: 0;
+        color: #fff;
+        border-radius: 7px;
+        padding: 8px 17px;
+        cursor: pointer;
+        font-weight: 600;
+        font-size: 12.5px;
+      }
+      dialog .actions .cancel {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 8px 15px;
+        cursor: pointer;
+        font-size: 12.5px;
+      }
+      #colDlg {
+        width: 360px;
+      }
+      #promptDlg {
+        width: 340px;
+      }
+      .types {
+        display: flex;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .types button {
+        flex: 1;
+        padding: 7px 4px;
+        border-radius: 7px;
+        cursor: pointer;
+        font-family: var(--mono);
+        font-size: 11px;
+        border: 1px solid var(--line);
+        background: var(--bg2);
+        color: var(--muted);
+      }
+      .types button.on {
+        border-color: var(--brand);
+        background: color-mix(in srgb, var(--brand) 16%, transparent);
+        color: var(--brand);
+      }
+
+      /* ---------- palette ---------- */
+      #palDlg {
+        width: 520px;
+        max-width: 92vw;
+        padding: 0;
+        overflow: hidden;
+        margin-top: 14vh;
+      }
+      #palDlg .bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      #palDlg .bar span {
+        color: var(--faint);
+        font-family: var(--mono);
+      }
+      #palDlg input {
+        flex: 1;
+        border: 0;
+        background: transparent;
+        font-family: var(--mono);
+        font-size: 14px;
+        outline: none;
+      }
+      #palList {
+        max-height: 360px;
+        overflow: auto;
+        padding: 6px;
+      }
+      #palList button {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        background: none;
+        border-radius: 8px;
+        padding: 9px 10px;
+        cursor: pointer;
+        font-size: 13px;
+      }
+      #palList button.on,
+      #palList button:hover {
+        background: var(--raised);
+      }
+      #palList .icon {
+        width: 22px;
+        text-align: center;
+        color: var(--brand);
+        font-family: var(--mono);
+      }
+      #palList .lbl {
+        flex: 1;
+      }
+      #palList .hint {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--faint);
+      }
+      #palList .none {
+        padding: 26px;
+        text-align: center;
+        font-family: var(--mono);
+        font-size: 12px;
+        color: var(--faint);
       }
     </style>
   </head>
   <body>
     <header>
-      <span class="logo">gameplan</span>
-      <span class="proj" id="proj"></span>
+      <span class="brandmark"><i>▸</i><b>gameplan</b></span>
+      <span class="projchip" id="proj"></span>
+      <button class="ghost" id="overview" title="project overview">◧ overview</button>
       <span class="grow"></span>
-      <input id="q" type="text" placeholder="filter rows…" aria-label="Filter rows" />
-      <button class="btn" id="addSheet">+ sheet</button>
-      <button class="btn" id="theme">theme</button>
+      <button id="search"><span>search &amp; commands…</span><span class="kbd">⌘K</span></button>
+      <div id="views"></div>
+      <button id="theme" title="toggle theme">◐</button>
       <span id="saved">saved</span>
     </header>
 
     <nav id="tabs" role="tablist"></nav>
-
-    <main>
-      <div class="scroll">
-        <table id="grid">
-          <thead></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <div class="foot">
-        <button class="btn" id="addRow">+ row</button>
-        <button class="btn" id="addCol">+ column</button>
-        <button class="btn" id="delSheet">delete sheet</button>
-        <span class="hint"
-          >click a column header to rename or retype it · Tab moves, Enter adds a row</span
-        >
-      </div>
-    </main>
+    <div id="sub"></div>
+    <main id="main"></main>
 
     <dialog id="colDlg">
-      <h3>Column</h3>
-      <form method="dialog">
-        <label>Name<input id="colName" type="text" required /></label>
-        <label
-          >Type
-          <select id="colType">
-            <option value="text">text</option>
-            <option value="select">select (coloured)</option>
-            <option value="number">number</option>
-            <option value="check">checkbox</option>
-          </select>
-        </label>
-        <label id="optWrap"
-          >Options (comma separated)<input id="colOpts" type="text" placeholder="todo, doing, done"
-        /></label>
-        <div class="row">
-          <button class="btn" value="delete" id="colDel" type="submit">delete</button>
-          <button class="btn" value="cancel" type="submit">cancel</button>
-          <button class="btn" value="ok" type="submit" style="border-color: var(--brand)">
-            save
-          </button>
-        </div>
-      </form>
+      <h3 id="colTitle">Column</h3>
+      <label
+        >Name
+        <input id="colName" type="text" />
+      </label>
+      <label
+        >Type
+        <div class="types" id="colTypes"></div>
+      </label>
+      <label id="colOptWrap"
+        >Options (comma separated)
+        <input id="colOpts" type="text" placeholder="todo, doing, done" />
+      </label>
+      <label id="colRefWrap"
+        >Links to sheet
+        <select id="colRef"></select>
+        <span class="hint"
+          >Cells become click-through chips to that sheet's first column. Matched by text, so
+          renaming the target leaves a dangling link rather than breaking the file.</span
+        >
+      </label>
+      <div class="actions">
+        <button class="danger" id="colDel" type="button">delete</button>
+        <button class="cancel" id="colCancel" type="button">cancel</button>
+        <button class="ok" id="colSave" type="button">save</button>
+      </div>
+    </dialog>
+
+    <dialog id="promptDlg">
+      <h3 id="promptTitle"></h3>
+      <input id="promptVal" type="text" />
+      <span class="hint" id="promptHint"></span>
+      <div class="actions">
+        <button class="cancel" id="promptCancel" type="button">cancel</button>
+        <button class="ok" id="promptOk" type="button">ok</button>
+      </div>
+    </dialog>
+
+    <dialog id="palDlg">
+      <div class="bar">
+        <span>⌕</span>
+        <input id="palQ" type="text" placeholder="filter rows or run a command…" />
+        <span class="kbd">esc</span>
+      </div>
+      <div id="palList"></div>
     </dialog>
 
     <script>
+      "use strict";
+
+      /* ================= state ================= */
+      let DB = null; // the whole gameplan.json
+      let REG = { activeId: null, projects: [] }; // project registry
+      let sheetId = null;
+      let view = "table";
+      let q = "";
+      let sort = null; // {col, dir}
+      let sel = null; // {rowId: true}
+      let selAnchor = null;
+      let dash = false;
+      let dragId = null;
+      let colDraft = null; // {editing, name, type, opts, ref}
+      let promptDone = null;
+      let palIndex = 0;
+      const undoStack = [];
+
       const $ = (s) => document.querySelector(s);
       const uid = () => Math.random().toString(36).slice(2, 9);
+      const el = (tag, cls, txt) => {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (txt != null) n.textContent = txt;
+        return n;
+      };
+      const clear = (n) => {
+        while (n.firstChild) n.removeChild(n.firstChild);
+        return n;
+      };
+      // Read back from the stylesheet rather than re-deriving it, so the two cannot drift.
+      // Cached per render: swatch() is called once per cell.
+      let DARK = true;
+      const readTheme = () => {
+        DARK = getComputedStyle(document.documentElement).getPropertyValue("--dark").trim() === "1";
+      };
 
-      let DB = null;
-      let sheetId = null;
-      let dirty = false;
-      let editingCol = null;
-
-      // A select's value picks its own colour, so state reads at a glance without the
-      // author having to choose one. Same word -> same colour in every sheet.
+      /* ================= colour =================
+         A select's value derives its own colour from its text, so the same word is the same
+         colour in every sheet and the author never picks one. */
       const HUES = {
         done: 150,
         live: 150,
@@ -443,7 +1756,12 @@
         wrong: 20,
         ugly: 45,
         nit: 220,
+        weekday: 210,
+        weekend: 300,
       };
+      const DONE = ["done", "live", "fixed", "playable", "wired"];
+      const BAD = ["open", "broken", "crash", "dead", "blocked"];
+
       const hueOf = (v) => {
         const k = String(v || "").toLowerCase();
         if (k in HUES) return HUES[k];
@@ -451,227 +1769,1370 @@
         for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) % 360;
         return h;
       };
-      function paint(el, v) {
-        if (!v) {
-          el.style.background = "transparent";
-          el.style.color = "var(--muted)";
-          el.style.borderColor = "transparent";
-          return;
-        }
+      const isDone = (v) => DONE.includes(String(v || "").toLowerCase());
+      const swatch = (v) => {
+        if (!v) return { bg: "transparent", fg: "var(--faint)", bd: "transparent" };
         const h = hueOf(v);
-        const sat = HUES[String(v).toLowerCase()] === 0 ? 0 : 62;
-        el.style.background = `hsl(${h} ${sat}% 50% / .14)`;
-        el.style.color = `hsl(${h} ${sat}% 42%)`;
-        el.style.borderColor = `hsl(${h} ${sat}% 50% / .35)`;
-        if (
-          matchMedia("(prefers-color-scheme: dark)").matches ||
-          document.documentElement.dataset.theme === "dark"
-        ) {
-          el.style.color = `hsl(${h} ${Math.min(80, sat + 20)}% 72%)`;
-        }
-      }
+        const sat = HUES[String(v).toLowerCase()] === 0 ? 0 : 64;
+        return {
+          bg: `hsl(${h} ${sat}% 50% / .16)`,
+          fg: DARK ? `hsl(${h} ${Math.min(85, sat + 22)}% 74%)` : `hsl(${h} ${sat}% 40%)`,
+          bd: `hsl(${h} ${sat}% 50% / .38)`,
+        };
+      };
+      const paint = (node, v) => {
+        const s = swatch(v);
+        node.style.background = s.bg;
+        node.style.color = s.fg;
+        node.style.borderColor = s.bd;
+        return s;
+      };
 
+      /* ================= model helpers ================= */
       const sheet = () => DB.sheets.find((s) => s.id === sheetId) || DB.sheets[0];
+      const stateCol = (s) => {
+        const opts = s.columns.filter((c) => c.type === "select");
+        return (
+          opts.find((c) => /state/i.test(c.name)) ||
+          opts.find((c) => /severity|day|art/i.test(c.name)) ||
+          opts[0] ||
+          null
+        );
+      };
+      const primaryText = (s) =>
+        s.columns.find((c) => c.type === "text" || c.type === "ref") || s.columns[0];
+      const refValues = (targetId) => {
+        const t = DB.sheets.find((s) => s.id === targetId);
+        if (!t) return [];
+        const p = primaryText(t);
+        return [...new Set(t.rows.map((r) => r[p.id]).filter(Boolean))];
+      };
+      // q holds what the user typed, case and all -- it is shown back in the filter box, and
+      // jumping through a link seeds it with the target's real name. Matching lowercases here.
+      const needle = () => q.trim().toLowerCase();
+      const visible = (s) => {
+        const n = needle();
+        if (!n) return s.rows;
+        return s.rows.filter((r) =>
+          s.columns.some((c) =>
+            String(r[c.id] ?? "")
+              .toLowerCase()
+              .includes(n),
+          ),
+        );
+      };
 
-      // ---- persistence: debounced, and the file is written atomically server-side.
-      let timer = null;
+      // Every row, in any sheet, whose ref column points at this value in this sheet.
+      const backlinksFor = (s, value) => {
+        if (!value) return { count: 0 };
+        let count = 0;
+        let first = null;
+        const names = [];
+        for (const other of DB.sheets) {
+          for (const c of other.columns) {
+            if (c.type !== "ref" || c.ref !== s.id) continue;
+            const n = other.rows.filter((r) => r[c.id] === value).length;
+            if (!n) continue;
+            count += n;
+            if (!first) first = other.id;
+            names.push(`${other.name} (${n})`);
+          }
+        }
+        return { count, sheetId: first, title: `referenced by · ${names.join(", ")}` };
+      };
+
+      // Which views this sheet's shape can support.
+      const caps = () => {
+        const s = sheet();
+        const pt = primaryText(s);
+        const selCols = s.columns.filter((c) => c.type === "select");
+        const dayCol = s.columns.find(
+          (c) =>
+            c.type === "select" &&
+            (/(^|\s)day($|\s)/i.test(c.name) ||
+              (c.options || []).some((o) => /week(day|end)/i.test(o))),
+        );
+        const slotCols = s.columns.filter((c) => c.type === "text" && c !== pt);
+        return {
+          s,
+          pt,
+          sc: stateCol(s),
+          selCols,
+          dayCol,
+          slotCols,
+          selfRef: s.columns.find((c) => c.type === "ref" && c.ref === s.id),
+          day: !!dayCol && slotCols.length >= 3,
+          relations: selCols.length >= 3,
+          graph: !!s.columns.find((c) => c.type === "ref" && c.ref === s.id),
+        };
+      };
+
+      const jumpTo = (targetId, value) => {
+        if (!DB.sheets.find((s) => s.id === targetId)) return;
+        sheetId = targetId;
+        view = "table";
+        dash = false;
+        q = String(value || "");
+        sel = null;
+        render();
+      };
+
+      /* ================= persistence ================= */
+      let saveTimer = null;
+      let dirty = false;
+
+      const setSaved = (text, cls) => {
+        const n = $("#saved");
+        n.textContent = text;
+        n.className = cls || "";
+      };
+
       function save() {
         dirty = true;
-        $("#saved").textContent = "…";
-        $("#saved").classList.add("dirty");
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-          const r = await fetch("/api/data", {
+        setSaved("saving…", "busy");
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(flush, 550);
+      }
+
+      async function flush() {
+        clearTimeout(saveTimer);
+        if (!dirty) return;
+        try {
+          const res = await fetch("/api/data", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(DB),
           });
+          if (!res.ok) throw new Error(String(res.status));
           dirty = false;
-          $("#saved").textContent = r.ok ? "saved" : "SAVE FAILED";
-          $("#saved").classList.toggle("dirty", !r.ok);
-        }, 400);
+          setSaved("saved");
+        } catch {
+          setSaved("SAVE FAILED", "failed");
+        }
       }
+
       addEventListener("beforeunload", (e) => {
         if (dirty) e.preventDefault();
       });
 
-      // ---- render
-      function renderTabs() {
-        const nav = $("#tabs");
-        nav.innerHTML = "";
-        for (const s of DB.sheets) {
-          const b = document.createElement("button");
-          b.className = "tab";
-          b.role = "tab";
-          b.setAttribute("aria-selected", String(s.id === sheetId));
-          b.innerHTML = `${escapeHtml(s.name)}<span class="n">${s.rows.length}</span>`;
-          b.ondblclick = () => {
-            const n = prompt("Sheet name", s.name);
-            if (n) {
-              s.name = n;
-              save();
-              render();
-            }
-          };
+      // Undo is a ring of whole-document snapshots. Cheap at this scale and it cannot get out
+      // of step with the model the way a per-field journal can.
+      function snapshot() {
+        const json = JSON.stringify(DB);
+        if (undoStack[undoStack.length - 1] === json) return;
+        undoStack.push(json);
+        if (undoStack.length > 50) undoStack.shift();
+      }
+      function mutate(fn) {
+        snapshot();
+        fn();
+        save();
+        render();
+      }
+      function undo() {
+        const prev = undoStack.pop();
+        if (!prev) return;
+        DB = JSON.parse(prev);
+        if (!DB.sheets.some((s) => s.id === sheetId)) sheetId = DB.sheets[0].id;
+        sel = null;
+        save();
+        render();
+      }
+
+      /* ================= header / tabs / subheader ================= */
+      const VIEWS = [
+        { id: "table", label: "☰ table", always: true },
+        { id: "board", label: "▦ board", always: true },
+        { id: "day", label: "◷ day", cap: "day" },
+        { id: "cast", label: "⬡ relations", cap: "relations" },
+        { id: "graph", label: "⋔ graph", cap: "graph" },
+      ];
+
+      function renderHeader(c) {
+        $("#proj").textContent = DB.project || "";
+        $("#overview").classList.toggle("on", dash);
+        const box = clear($("#views"));
+        box.style.display = dash ? "none" : "";
+        if (dash) return;
+        for (const v of VIEWS) {
+          if (!v.always && !c[v.cap]) continue;
+          const b = el("button", view === v.id ? "on" : "", v.label);
           b.onclick = () => {
-            sheetId = s.id;
+            view = v.id;
             render();
           };
-          nav.appendChild(b);
+          box.appendChild(b);
         }
       }
 
-      const escapeHtml = (s) =>
-        String(s ?? "").replace(
-          /[&<>"]/g,
-          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
-        );
-
-      function renderGrid() {
-        const s = sheet();
-        const q = $("#q").value.trim().toLowerCase();
-        const thead = $("#grid thead");
-        const tbody = $("#grid tbody");
-
-        thead.innerHTML = "";
-        const hr = document.createElement("tr");
-        hr.innerHTML = '<th class="grip"></th>';
-        for (const c of s.columns) {
-          const th = document.createElement("th");
-          th.textContent = c.name;
-          if (c.w) th.style.minWidth = c.w + "px";
-          th.title = "click to rename / retype / delete";
-          th.onclick = () => openCol(c);
-          hr.appendChild(th);
-        }
-        hr.insertAdjacentHTML("beforeend", '<th style="width:34px"></th>');
-        thead.appendChild(hr);
-
-        tbody.innerHTML = "";
-        const rows = s.rows.filter(
-          (r) =>
-            !q ||
-            s.columns.some((c) =>
-              String(r[c.id] ?? "")
-                .toLowerCase()
-                .includes(q),
-            ),
-        );
-        if (!rows.length) {
-          tbody.innerHTML = `<tr><td colspan="${s.columns.length + 2}" class="empty">${
-            s.rows.length ? "nothing matches that filter" : "empty — hit “+ row”"
-          }</td></tr>`;
-          return;
-        }
-        rows.forEach((r) => {
-          const tr = document.createElement("tr");
-          const n = s.rows.indexOf(r) + 1;
-          tr.insertAdjacentHTML("beforeend", `<td class="grip">${n}</td>`);
-          for (const c of s.columns) tr.appendChild(cell(r, c));
-          const del = document.createElement("td");
-          del.innerHTML = '<button class="rowdel" title="delete row">✕</button>';
-          del.querySelector("button").onclick = () => {
-            s.rows.splice(s.rows.indexOf(r), 1);
-            save();
+      function renderTabs() {
+        const nav = clear($("#tabs"));
+        nav.style.display = dash ? "none" : "";
+        if (dash) return;
+        for (const s of DB.sheets) {
+          const b = el("button");
+          b.role = "tab";
+          b.setAttribute("aria-selected", String(s.id === sheetId));
+          b.appendChild(el("span", null, s.name));
+          b.appendChild(el("span", "n", String(s.rows.length)));
+          b.onclick = () => {
+            // Picking a sheet is a fresh look at it. A filter only survives when it was aimed at
+            // something -- jumping through a link seeds it on purpose; carrying "Mira" into Bugs
+            // would just show an empty sheet and read as a bug.
+            sheetId = s.id;
+            sel = null;
+            sort = null;
+            q = "";
             render();
           };
-          tr.appendChild(del);
-          tbody.appendChild(tr);
+          b.ondblclick = () => ask("Rename sheet", s.name, "", (v) => mutate(() => (s.name = v)));
+          nav.appendChild(b);
+        }
+        const add = el("button", "add", "+");
+        add.title = "new sheet";
+        add.onclick = addSheet;
+        nav.appendChild(add);
+      }
+
+      function renderSub(c) {
+        const box = clear($("#sub"));
+        box.style.display = dash ? "none" : "";
+        if (dash) return;
+        const s = c.s;
+
+        const title = el("div");
+        title.style.cssText = "display:flex;align-items:baseline;gap:9px";
+        title.appendChild(el("h1", null, s.name));
+        title.appendChild(
+          el("span", "rowcount", `${s.rows.length} row${s.rows.length === 1 ? "" : "s"}`),
+        );
+        box.appendChild(title);
+
+        // progress + legend, both off the state column
+        if (c.sc) {
+          const opts = c.sc.options || [];
+          const doneN = s.rows.filter((r) => isDone(r[c.sc.id])).length;
+          if (s.rows.length && opts.some((o) => isDone(o))) {
+            const pct = Math.round((doneN / s.rows.length) * 100);
+            const wrap = el("div");
+            wrap.style.cssText = "display:flex;align-items:center;gap:11px";
+            const track = el("div", "track");
+            const fill = el("i");
+            fill.style.width = `${pct}%`;
+            track.appendChild(fill);
+            wrap.appendChild(track);
+            wrap.appendChild(el("span", "rowcount", `${pct}% · ${doneN}/${s.rows.length}`));
+            box.appendChild(wrap);
+          }
+        }
+
+        box.appendChild(el("div", "grow"));
+
+        const f = el("div");
+        f.id = "filter";
+        f.className = needle() ? "on" : "";
+        f.appendChild(el("span", null, "⌕"));
+        const fi = el("input");
+        fi.type = "text";
+        fi.value = q;
+        fi.placeholder = `filter ${s.name}…`;
+        fi.setAttribute("aria-label", `Filter ${s.name}`);
+        f.appendChild(fi);
+
+        const x = el("button", null, "✕");
+        x.title = "clear filter";
+        x.style.visibility = needle() ? "" : "hidden";
+        x.onclick = () => {
+          q = "";
+          render();
+        };
+        f.appendChild(x);
+
+        // Re-render only the body, so the caret stays in the filter box while typing.
+        fi.oninput = () => {
+          q = fi.value;
+          f.classList.toggle("on", !!needle());
+          x.style.visibility = needle() ? "" : "hidden";
+          renderMain(caps());
+        };
+        box.appendChild(f);
+
+        if (c.sc) {
+          const lg = el("div", "legend");
+          for (const o of c.sc.options || []) {
+            const n = s.rows.filter((r) => r[c.sc.id] === o).length;
+            const chip = el("span", "chip");
+            chip.appendChild(document.createTextNode(o));
+            chip.appendChild(el("span", "n", String(n)));
+            paint(chip, o);
+            lg.appendChild(chip);
+          }
+          box.appendChild(lg);
+        }
+      }
+
+      /* ================= table ================= */
+      const TYPEMARK = { text: "Aa", number: "#", select: "◈", check: "☑", ref: "↗" };
+
+      function sortRows(s, rows) {
+        if (!sort) return rows;
+        const col = s.columns.find((c) => c.id === sort.col);
+        if (!col) return rows;
+        const opts = col.options || [];
+        const key = (r) => {
+          const v = r[col.id];
+          if (col.type === "check") return v ? 1 : 0;
+          if (col.type === "select") {
+            const i = opts.indexOf(v);
+            return i < 0 ? 999 : i;
+          }
+          if (col.type === "number") return Number(v) || 0;
+          return String(v ?? "").toLowerCase();
+        };
+        return rows.slice().sort((a, b) => {
+          const ka = key(a);
+          const kb = key(b);
+          if (ka < kb) return -sort.dir;
+          if (ka > kb) return sort.dir;
+          return 0;
         });
       }
 
-      function cell(r, c) {
-        const td = document.createElement("td");
+      function navCell(e, dir) {
+        const td = e.target.closest("td");
+        if (!td) return;
+        const tr = td.parentNode;
+        const i = [...tr.children].indexOf(td);
+        const rows = [...tr.parentNode.children];
+        const next = rows[rows.indexOf(tr) + dir];
+        const field = next && next.children[i] && next.children[i].querySelector("input,select");
+        if (!field) return;
+        e.preventDefault();
+        field.focus();
+        if (field.select) field.select();
+      }
+
+      function cellNode(s, r, c, ci, pt) {
+        const td = el("td");
+
         if (c.type === "check") {
-          td.className = "chk";
-          const i = document.createElement("input");
+          td.className = "mid";
+          const i = el("input");
           i.type = "checkbox";
           i.checked = !!r[c.id];
-          i.onchange = () => {
-            r[c.id] = i.checked;
-            save();
-          };
+          i.onchange = () => mutate(() => (r[c.id] = i.checked));
           td.appendChild(i);
-        } else if (c.type === "select") {
-          td.className = "sel";
-          const sel = document.createElement("select");
-          sel.className = "pill";
-          sel.innerHTML =
-            '<option value=""></option>' +
-            (c.options || []).map((o) => `<option>${escapeHtml(o)}</option>`).join("");
-          sel.value = r[c.id] ?? "";
-          paint(sel, sel.value);
-          sel.onchange = () => {
-            r[c.id] = sel.value;
-            paint(sel, sel.value);
-            save();
-            renderTabs();
-          };
-          td.appendChild(sel);
-        } else {
-          const i = document.createElement("input");
-          i.type = c.type === "number" ? "number" : "text";
-          i.value = r[c.id] ?? "";
-          i.oninput = () => {
-            r[c.id] = i.value;
-            save();
-          };
-          i.onkeydown = (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              addRow();
-            }
-          };
-          td.appendChild(i);
+          return td;
         }
+
+        if (c.type === "select") {
+          td.className = "pad";
+          const wrap = el("div", "picker");
+          const pill = el("span", "pill");
+          pill.appendChild(document.createTextNode(r[c.id] || "—"));
+          pill.appendChild(el("span", "caret", "▾"));
+          paint(pill, r[c.id]);
+          const sel2 = el("select");
+          sel2.appendChild(new Option("—", ""));
+          for (const o of c.options || []) sel2.appendChild(new Option(o, o));
+          sel2.value = r[c.id] ?? "";
+          sel2.setAttribute("aria-label", c.name);
+          sel2.onchange = () => mutate(() => (r[c.id] = sel2.value));
+          wrap.appendChild(pill);
+          wrap.appendChild(sel2);
+          td.appendChild(wrap);
+          return td;
+        }
+
+        if (c.type === "ref") {
+          const v = r[c.id] || "";
+          const values = refValues(c.ref);
+          const target = DB.sheets.find((x) => x.id === c.ref);
+          const dangling = !!v && !values.includes(v);
+
+          // Health dot: the row we point at exists but is not done, so this row is blocked.
+          let warnState = null;
+          if (target && v && !dangling) {
+            const tp = primaryText(target);
+            const tsc = stateCol(target);
+            const trow = target.rows.find((x) => x[tp.id] === v);
+            const st = trow && tsc ? trow[tsc.id] : null;
+            if (st && !isDone(st)) warnState = st;
+          }
+
+          const box = el("div", "refcell");
+          const wrap = el("div", "picker");
+          wrap.style.cssText = "flex:1;min-width:0";
+          const chip = el("span", `refchip${dangling ? " dangling" : v ? "" : " unset"}`);
+          if (warnState) {
+            const dot = el("i", "dot");
+            dot.style.background = swatch(warnState).fg;
+            dot.title = `blocker is “${warnState}” — not done yet`;
+            chip.appendChild(dot);
+          }
+          chip.appendChild(document.createTextNode(v || "link…"));
+          chip.title = dangling
+            ? `“${v}” not found in ${target ? target.name : c.ref}`
+            : warnState
+              ? `blocked · ${warnState}`
+              : target
+                ? `open in ${target.name}`
+                : "";
+
+          const picker = el("select");
+          picker.appendChild(new Option("—", ""));
+          for (const o of values) picker.appendChild(new Option(o, o));
+          picker.value = v;
+          picker.setAttribute("aria-label", c.name);
+          picker.onchange = () => mutate(() => (r[c.id] = picker.value));
+          wrap.appendChild(chip);
+          wrap.appendChild(picker);
+          box.appendChild(wrap);
+
+          if (v) {
+            const j = el("button", `jump${dangling ? " dangling" : ""}`, "↗");
+            j.title = chip.title;
+            j.onclick = (e) => {
+              e.stopPropagation();
+              jumpTo(c.ref, v);
+            };
+            box.appendChild(j);
+          }
+          td.appendChild(box);
+          return td;
+        }
+
+        // text / number
+        const row = el("div", "cellrow");
+        const i = el("input", "flat");
+        i.type = c.type === "number" ? "number" : "text";
+        i.value = r[c.id] ?? "";
+        if (ci === 0) i.placeholder = "—";
+        i.setAttribute("aria-label", c.name);
+        // Snapshot on focus, not per keystroke, so one typed edit is one undo step. The model
+        // updates live but we do NOT re-render — that would eat the caret.
+        i.onfocus = snapshot;
+        i.oninput = () => {
+          r[c.id] = i.value;
+          save();
+        };
+        i.onchange = render; // committed: refresh anything derived from this text
+        i.onkeydown = (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            addRow();
+          } else if (e.key === "ArrowDown") navCell(e, 1);
+          else if (e.key === "ArrowUp") navCell(e, -1);
+        };
+        row.appendChild(i);
+
+        if (c === pt) {
+          const bl = backlinksFor(s, r[c.id]);
+          if (bl.count) {
+            const b = el("button", "backlink", `↰ ${bl.count}`);
+            b.title = bl.title;
+            b.onclick = () => jumpTo(bl.sheetId, r[c.id]);
+            row.appendChild(b);
+          }
+        }
+        td.appendChild(row);
         return td;
       }
 
-      function render() {
-        renderTabs();
-        renderGrid();
-        $("#proj").textContent = DB.project || "";
+      function renderTable(c, main) {
+        const s = c.s;
+
+        if (sel && Object.keys(sel).length) main.appendChild(bulkBar(c));
+
+        const panel = el("div", "panel");
+        const rows = sortRows(s, visible(s));
+
+        if (!rows.length) {
+          const e = el("div", "empty");
+          e.appendChild(el("i", null, "∅"));
+          e.appendChild(
+            el("p", null, needle() ? "nothing matches that filter" : "this sheet is empty"),
+          );
+          if (!needle()) {
+            const b = el("button", "primary", "+ add first row");
+            b.onclick = addRow;
+            e.appendChild(b);
+          }
+          panel.appendChild(e);
+          main.appendChild(panel);
+          main.appendChild(tableFoot(s));
+          return;
+        }
+
+        const table = el("table");
+        const thead = el("thead");
+        const hr = el("tr");
+        hr.appendChild(el("th", "grip"));
+        for (const col of s.columns) {
+          const th = el("th", sort && sort.col === col.id ? "sorted" : "");
+          if (col.w) th.style.minWidth = `${col.w}px`;
+          th.title = "click to sort";
+          const h = el("span", "h");
+          h.appendChild(document.createTextNode(col.name));
+          h.appendChild(el("span", "mark", TYPEMARK[col.type] || ""));
+          if (sort && sort.col === col.id) {
+            h.appendChild(el("span", "dir", sort.dir > 0 ? "▲" : "▼"));
+          }
+          const pencil = el("button", "pencil", "✎");
+          pencil.title = "edit column";
+          pencil.onclick = (e) => {
+            e.stopPropagation();
+            openCol(col);
+          };
+          h.appendChild(pencil);
+          th.appendChild(h);
+          // asc -> desc -> off
+          th.onclick = () => {
+            if (!sort || sort.col !== col.id) sort = { col: col.id, dir: 1 };
+            else if (sort.dir > 0) sort = { col: col.id, dir: -1 };
+            else sort = null;
+            render();
+          };
+          hr.appendChild(th);
+        }
+        hr.appendChild(el("th", "grip"));
+        thead.appendChild(hr);
+        table.appendChild(thead);
+
+        const tbody = el("tbody");
+        const ids = rows.map((r) => r.id);
+        rows.forEach((r, ri) => {
+          const picked = !!(sel && sel[r.id]);
+          const tr = el("tr", picked ? "picked" : "");
+          const n = s.rows.indexOf(r) + 1;
+          const grip = el("td", "grip", picked ? "✓" : String(n));
+          grip.title = "select row · shift-click for range";
+          grip.onclick = (e) => toggleSel(r.id, ids, ri, e.shiftKey);
+          tr.appendChild(grip);
+          s.columns.forEach((col, ci) => tr.appendChild(cellNode(s, r, col, ci, c.pt)));
+          const dtd = el("td", "mid");
+          const del = el("button", "rowdel", "✕");
+          del.title = "delete row";
+          del.onclick = () => mutate(() => (s.rows = s.rows.filter((x) => x !== r)));
+          dtd.appendChild(del);
+          tr.appendChild(dtd);
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        panel.appendChild(table);
+        main.appendChild(panel);
+        main.appendChild(tableFoot(s));
       }
 
-      // ---- actions
+      function tableFoot(s) {
+        const foot = el("div", "foot");
+        const add = el("button", null, "+ row");
+        add.onclick = addRow;
+        const col = el("button", null, "+ column");
+        col.onclick = () => openCol(null);
+        const del = el("button", "del", "delete sheet");
+        del.onclick = () => delSheet(s);
+        foot.appendChild(add);
+        foot.appendChild(col);
+        foot.appendChild(del);
+        foot.appendChild(
+          el("span", "hint", "click a row number to select · ⌘Z undo · ↑↓ move · Enter adds a row"),
+        );
+        return foot;
+      }
+
+      function toggleSel(rowId, ids, idx, shift) {
+        const next = { ...(sel || {}) };
+        if (shift && selAnchor != null) {
+          const lo = Math.min(selAnchor, idx);
+          const hi = Math.max(selAnchor, idx);
+          for (let i = lo; i <= hi; i++) next[ids[i]] = true;
+        } else {
+          if (next[rowId]) delete next[rowId];
+          else next[rowId] = true;
+          selAnchor = idx;
+        }
+        sel = Object.keys(next).length ? next : null;
+        render();
+      }
+
+      function bulkBar(c) {
+        const s = c.s;
+        const n = Object.keys(sel).length;
+        const bar = el("div");
+        bar.id = "bulk";
+        bar.appendChild(el("span", "count", `${n} selected`));
+        bar.appendChild(el("span", "sep"));
+
+        if (c.sc) {
+          bar.appendChild(el("span", "caps", "set state"));
+          const states = el("div", "states");
+          for (const o of c.sc.options || []) {
+            const b = el("button", null, o);
+            paint(b, o);
+            b.onclick = () =>
+              mutate(() => {
+                for (const r of s.rows) if (sel[r.id]) r[c.sc.id] = o;
+              });
+            states.appendChild(b);
+          }
+          bar.appendChild(states);
+        }
+
+        bar.appendChild(el("span", "grow"));
+        const del = el("button", "danger", "delete");
+        del.onclick = () => {
+          mutate(() => (s.rows = s.rows.filter((r) => !sel[r.id])));
+          sel = null;
+          selAnchor = null;
+          render();
+        };
+        const cl = el("button", "quiet", "clear");
+        cl.onclick = () => {
+          sel = null;
+          selAnchor = null;
+          render();
+        };
+        bar.appendChild(del);
+        bar.appendChild(cl);
+        return bar;
+      }
+
+      /* ================= board ================= */
+      function renderBoard(c, main) {
+        const s = c.s;
+        if (!c.sc) {
+          const b = el("div", "blank");
+          b.appendChild(document.createTextNode("this sheet has no "));
+          b.appendChild(el("b", null, "select"));
+          b.appendChild(document.createTextNode(" column to group by."));
+          b.appendChild(el("small", null, "add one (e.g. “State”) to unlock the board."));
+          main.appendChild(b);
+          return;
+        }
+
+        const board = el("div");
+        board.id = "board";
+        const rows = visible(s);
+        const metaCols = s.columns
+          .filter((x) => x !== c.sc && x !== c.pt && (x.type === "select" || x.type === "check"))
+          .slice(0, 3);
+
+        const column = (value, label) => {
+          const sw = swatch(value);
+          const col = el("div", "bcol");
+          const cards = rows.filter((r) => (r[c.sc.id] ?? "") === value);
+
+          const head = el("div", "bhead");
+          const dot = el("span", "dot");
+          dot.style.background = sw.fg;
+          dot.style.boxShadow = `0 0 0 3px ${sw.bg}`;
+          head.appendChild(dot);
+          head.appendChild(el("span", "label", label));
+          head.appendChild(el("span", "n", String(cards.length)));
+          const add = el("button", "add", "+");
+          add.title = "add card";
+          add.onclick = () =>
+            mutate(() => s.rows.push({ id: uid(), [c.sc.id]: value, [c.pt.id]: "" }));
+          head.appendChild(add);
+          col.appendChild(head);
+
+          const list = el("div", "bcards");
+          for (const r of cards) {
+            const card = el("div", "card");
+            card.draggable = true;
+            card.style.borderLeftColor = sw.fg;
+            card.appendChild(el("div", "title", String(r[c.pt.id] || "untitled")));
+            if (metaCols.length) {
+              const meta = el("div", "meta");
+              for (const mc of metaCols) {
+                if (mc.type === "check") {
+                  const t = el("span", "tag", `${r[mc.id] ? "✓ " : "○ "}${mc.name}`);
+                  t.style.color = r[mc.id] ? "var(--text)" : "var(--faint)";
+                  meta.appendChild(t);
+                  continue;
+                }
+                if (!r[mc.id]) continue;
+                const t = el("span", "tag", r[mc.id]);
+                paint(t, r[mc.id]);
+                meta.appendChild(t);
+              }
+              if (meta.childNodes.length) card.appendChild(meta);
+            }
+            card.ondragstart = (e) => {
+              dragId = r.id;
+              card.classList.add("dragging");
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", r.id);
+            };
+            card.ondragend = () => {
+              dragId = null;
+              card.classList.remove("dragging");
+            };
+            list.appendChild(card);
+          }
+          if (!cards.length) list.appendChild(el("div", "drop", "drop here"));
+          col.appendChild(list);
+
+          col.ondragover = (e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            col.classList.add("over");
+          };
+          col.ondragleave = () => col.classList.remove("over");
+          col.ondrop = (e) => {
+            e.preventDefault();
+            col.classList.remove("over");
+            const id = dragId || e.dataTransfer.getData("text/plain");
+            const row = s.rows.find((x) => x.id === id);
+            dragId = null;
+            if (row) mutate(() => (row[c.sc.id] = value));
+          };
+          return col;
+        };
+
+        for (const o of c.sc.options || []) board.appendChild(column(o, o));
+        if (rows.some((r) => !r[c.sc.id])) board.appendChild(column("", "· unassigned"));
+        main.appendChild(board);
+      }
+
+      /* ================= day / timeline ================= */
+      const RAMP = [205, 150, 42, 285, 250];
+
+      function renderDay(c, main) {
+        const s = c.s;
+        const box = el("div");
+        box.id = "day";
+        const grid = `display:grid;grid-template-columns:170px repeat(${c.slotCols.length},minmax(122px,1fr))`;
+
+        for (const day of c.dayCol.options || []) {
+          const rows = visible(s).filter((r) => (r[c.dayCol.id] || "") === day);
+          if (!rows.length) continue;
+
+          const sec = el("div", "dsec");
+          const head = el("div", "dhead");
+          const pill = el("span", "chip");
+          pill.textContent = day;
+          paint(pill, day);
+          head.appendChild(pill);
+          head.appendChild(el("span", "count", `${rows.length} scheduled`));
+          sec.appendChild(head);
+
+          const panel = el("div", "panel");
+          panel.appendChild(el("div", "dband"));
+
+          const hdr = el("div", "dgrid");
+          hdr.style.cssText = grid;
+          hdr.appendChild(el("div", "who", "who"));
+          c.slotCols.forEach((col, i) => {
+            const h = RAMP[i % RAMP.length];
+            const d = el("div", "slot", col.name);
+            d.style.color = `hsl(${h} 55% 68%)`;
+            d.style.background = `hsl(${h} 55% 50% / .08)`;
+            hdr.appendChild(d);
+          });
+          panel.appendChild(hdr);
+
+          for (const r of rows) {
+            const line = el("div", "dgrid");
+            line.style.cssText = grid;
+            line.appendChild(el("div", "name", String(r[c.pt.id] || "—")));
+            c.slotCols.forEach((col, i) => {
+              const h = RAMP[i % RAMP.length];
+              const cellBox = el("div", "cell");
+              const i2 = el("input");
+              i2.type = "text";
+              i2.value = r[col.id] || "";
+              i2.placeholder = "—";
+              i2.setAttribute("aria-label", `${r[c.pt.id] || "row"} · ${col.name}`);
+              i2.style.borderLeft = `2px solid hsl(${h} 55% 50% / .35)`;
+              i2.onfocus = snapshot;
+              i2.oninput = () => {
+                r[col.id] = i2.value;
+                save();
+              };
+              cellBox.appendChild(i2);
+              line.appendChild(cellBox);
+            });
+            panel.appendChild(line);
+          }
+          sec.appendChild(panel);
+          box.appendChild(sec);
+        }
+        main.appendChild(box);
+      }
+
+      /* ================= relations ================= */
+      // done = 1, in-progress = ½, everything else 0 — averaged over the non-state selects.
+      const score = (v) => {
+        const k = String(v || "").toLowerCase();
+        if (isDone(k)) return 1;
+        if (["partial", "building", "wip", "fixing", "doing"].includes(k)) return 0.5;
+        return 0;
+      };
+
+      function renderRelations(c, main) {
+        const s = c.s;
+        const aspectCols = c.selCols.filter((x) => x !== c.sc);
+        const noteCol = s.columns.find((x) => x.type === "text" && /note|desc/i.test(x.name));
+
+        const grid = el("div");
+        grid.id = "cast";
+
+        for (const r of visible(s)) {
+          const name = String(r[c.pt.id] || "—");
+          const stateV = c.sc ? r[c.sc.id] || "" : "";
+          const ssw = swatch(stateV);
+          const sum = aspectCols.reduce((a, x) => a + score(r[x.id]), 0);
+          const pct = aspectCols.length ? Math.round((sum / aspectCols.length) * 100) : 0;
+
+          const card = el("div", "ccard");
+          const head = el("div", "chead");
+          const ring = el("div", "ring");
+          ring.style.cssText = `width:48px;height:48px;background:conic-gradient(${
+            stateV ? ssw.fg : "var(--brand)"
+          } ${pct}%, var(--line) 0)`;
+          const hole = el("i", null, `${pct}%`);
+          hole.style.cssText = "width:37px;height:37px;font-size:10px;color:var(--text)";
+          ring.appendChild(hole);
+          head.appendChild(ring);
+
+          const who = el("div");
+          who.style.cssText = "flex:1;min-width:0";
+          who.appendChild(el("div", "name", name));
+          if (stateV) {
+            const p = el("span", "statepill", stateV);
+            paint(p, stateV);
+            who.appendChild(p);
+          }
+          head.appendChild(who);
+          card.appendChild(head);
+
+          const asp = el("div", "aspects");
+          for (const col of aspectCols) {
+            const v = r[col.id] || "none";
+            const sw = swatch(v === "none" ? "" : v);
+            const line = el("div", "aspect");
+            line.appendChild(el("span", "lbl", col.name));
+            const bar = el("div", "bar");
+            const fill = el("i");
+            fill.style.width = `${Math.round(score(v) * 100)}%`;
+            fill.style.background = v === "none" ? "var(--line2)" : sw.fg;
+            bar.appendChild(fill);
+            line.appendChild(bar);
+            const tag = el("span", "val", v);
+            paint(tag, v === "none" ? "" : v);
+            line.appendChild(tag);
+            asp.appendChild(line);
+          }
+          card.appendChild(asp);
+
+          // "appears in" — every row in any sheet whose ref column points at this one.
+          const links = [];
+          const seen = new Set();
+          for (const other of DB.sheets) {
+            for (const col of other.columns) {
+              if (col.type !== "ref" || col.ref !== s.id) continue;
+              for (const rr of other.rows) {
+                if (rr[col.id] !== name) continue;
+                const dc = other.columns.find((x) => x.type === "text");
+                const desc = dc ? String(rr[dc.id] || "").trim() : "";
+                const key = `${other.id}|${desc}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                links.push({ sheet: other, desc });
+              }
+            }
+          }
+          if (links.length) {
+            const box = el("div", "appears");
+            box.appendChild(el("div", "caps", "appears in"));
+            const row = el("div", "row");
+            for (const lk of links) {
+              const b = el("button");
+              b.title = `open in ${lk.sheet.name}`;
+              b.appendChild(el("b", null, lk.sheet.name));
+              b.appendChild(document.createTextNode(lk.desc || "—"));
+              b.onclick = () => jumpTo(lk.sheet.id, name);
+              row.appendChild(b);
+            }
+            box.appendChild(row);
+            card.appendChild(box);
+          }
+
+          const note = noteCol ? String(r[noteCol.id] || "") : "";
+          if (note) card.appendChild(el("div", "desc", note));
+          grid.appendChild(card);
+        }
+        main.appendChild(grid);
+      }
+
+      /* ================= dependency graph ================= */
+      const NW = 194;
+      const NH = 58;
+      const GX = 250;
+      const GY = 76;
+      const PX = 12;
+      const PY = 12;
+
+      function renderGraph(c, main) {
+        const s = c.s;
+        const rows = visible(s);
+        const byName = {};
+        for (const r of rows) {
+          const n = String(r[c.pt.id] || "");
+          if (n) byName[n] = r;
+        }
+
+        // depth = longest chain of blockers behind this row; a cycle stops at 0 rather than
+        // recursing forever.
+        const depth = {};
+        const walk = (r, seen) => {
+          if (depth[r.id] != null) return depth[r.id];
+          if (seen[r.id]) return 0;
+          seen[r.id] = 1;
+          const bv = r[c.selfRef.id];
+          const blocker = bv ? byName[bv] : null;
+          const d = blocker && blocker !== r ? walk(blocker, seen) + 1 : 0;
+          depth[r.id] = d;
+          return d;
+        };
+        for (const r of rows) walk(r, {});
+
+        const layers = {};
+        for (const r of rows) (layers[depth[r.id] || 0] ||= []).push(r);
+
+        const pos = {};
+        for (const d of Object.keys(layers)
+          .map(Number)
+          .sort((a, b) => a - b)) {
+          layers[d].forEach((r, i) => (pos[r.id] = { x: PX + d * GX, y: PY + i * GY }));
+        }
+        const maxL = Math.max(0, ...Object.keys(layers).map(Number));
+        const maxR = Math.max(1, ...Object.values(layers).map((a) => a.length));
+        const W = PX * 2 + maxL * GX + NW;
+        const H = PY * 2 + (maxR - 1) * GY + NH;
+
+        const panel = el("div", "panel");
+        const edges = [];
+        for (const r of rows) {
+          const bv = r[c.selfRef.id];
+          const blocker = bv ? byName[bv] : null;
+          if (!blocker || blocker === r || !pos[blocker.id] || !pos[r.id]) continue;
+          edges.push({ from: pos[blocker.id], to: pos[r.id], blocked: !isDone(blocker[c.sc?.id]) });
+        }
+
+        if (!edges.length) {
+          const b = el("div", "blank");
+          b.appendChild(document.createTextNode("no dependencies yet — set a "));
+          b.appendChild(el("b", null, c.selfRef.name));
+          b.appendChild(document.createTextNode(" link on a row to see the chain."));
+          panel.appendChild(b);
+          main.appendChild(panel);
+          return;
+        }
+
+        const wrap = el("div");
+        wrap.id = "graphwrap";
+        wrap.style.width = `${W}px`;
+        wrap.style.height = `${H}px`;
+
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("width", String(W));
+        svg.setAttribute("height", String(H));
+        for (const e of edges) {
+          const x1 = e.from.x + NW;
+          const y1 = e.from.y + NH / 2;
+          const x2 = e.to.x;
+          const y2 = e.to.y + NH / 2;
+          const mx = (x1 + x2) / 2;
+          const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          p.setAttribute("d", `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
+          p.setAttribute("fill", "none");
+          p.setAttribute("stroke", e.blocked ? "var(--block)" : "var(--line2)");
+          p.setAttribute("stroke-width", "2");
+          svg.appendChild(p);
+        }
+        wrap.appendChild(svg);
+
+        for (const r of rows) {
+          const st = c.sc ? r[c.sc.id] : "";
+          const sw = swatch(st);
+          const p = pos[r.id];
+          const name = String(r[c.pt.id] || "—");
+          const node = el("button", "node");
+          node.style.left = `${p.x}px`;
+          node.style.top = `${p.y}px`;
+          node.style.borderLeftColor = sw.fg;
+          node.appendChild(el("span", "nm", name));
+          if (st) {
+            const pill = el("span", "st", st);
+            paint(pill, st);
+            node.appendChild(pill);
+          }
+          node.onclick = () => jumpTo(s.id, name);
+          wrap.appendChild(node);
+        }
+
+        panel.appendChild(wrap);
+        main.appendChild(panel);
+        main.appendChild(
+          el(
+            "div",
+            "note",
+            "arrows point from blocker → dependent · pink = blocker not done · click a node to open it",
+          ),
+        );
+      }
+
+      /* ================= overview ================= */
+      function renderDash(main) {
+        const box = el("div");
+        box.id = "dash";
+
+        // projects
+        const psec = el("div");
+        const phead = el("div");
+        phead.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:10px";
+        const pcaps = el("span", "seccaps", "projects");
+        pcaps.style.marginBottom = "0";
+        phead.appendChild(pcaps);
+        const np = el("button", "primary", "+ new project");
+        np.style.cssText = "padding:6px 12px;font-size:12px;border-radius:8px";
+        np.onclick = newProject;
+        phead.appendChild(np);
+        psec.appendChild(phead);
+
+        const prow = el("div", "prow");
+        for (const p of REG.projects) {
+          const active = p.id === REG.activeId;
+          const b = el("button", `pcard${active ? " on" : ""}${p.missing ? " gone" : ""}`);
+          const nm = el("div", "nm");
+          if (active) nm.appendChild(el("i"));
+          nm.appendChild(document.createTextNode(p.name));
+          b.appendChild(nm);
+          b.appendChild(
+            el("div", "meta", p.missing ? "file missing" : `${p.items} items · ${p.sheets} sheets`),
+          );
+          b.title = p.path;
+          if (!active) b.onclick = () => switchProject(p.id);
+          prow.appendChild(b);
+        }
+        psec.appendChild(prow);
+        box.appendChild(psec);
+
+        // overall ring + tiles
+        let total = 0;
+        let done = 0;
+        const sheetCards = DB.sheets.map((s) => {
+          const sc = stateCol(s);
+          const opts = sc ? sc.options || [] : [];
+          const completable = opts.some((o) => isDone(o));
+          const n = s.rows.length;
+          const d = sc ? s.rows.filter((r) => isDone(r[sc.id])).length : 0;
+          if (completable) {
+            total += n;
+            done += d;
+          }
+          return {
+            s,
+            sc,
+            opts,
+            total: n,
+            pct: completable && n ? Math.round((d / n) * 100) : null,
+          };
+        });
+
+        const blocked = [];
+        for (const s of DB.sheets) {
+          for (const c of s.columns) {
+            if (c.type !== "ref") continue;
+            const target = DB.sheets.find((x) => x.id === c.ref);
+            if (!target) continue;
+            const tsc = stateCol(target);
+            if (!tsc) continue;
+            const tp = primaryText(target);
+            const sp = primaryText(s);
+            for (const r of s.rows) {
+              const v = r[c.id];
+              if (!v) continue;
+              const trow = target.rows.find((x) => x[tp.id] === v);
+              if (!trow || isDone(trow[tsc.id])) continue;
+              blocked.push({
+                sheet: s,
+                item: String(r[sp.id] || "—"),
+                tail: `→ ${v}`,
+                state: trow[tsc.id] || "?",
+              });
+            }
+          }
+        }
+
+        const attention = [];
+        for (const s of DB.sheets) {
+          const sc = stateCol(s);
+          if (!sc) continue;
+          const sp = primaryText(s);
+          for (const r of s.rows) {
+            if (!BAD.includes(String(r[sc.id] || "").toLowerCase())) continue;
+            attention.push({
+              sheet: s,
+              item: String(r[sp.id] || "—"),
+              tail: s.name,
+              state: r[sc.id],
+            });
+          }
+        }
+
+        const overall = total ? Math.round((done / total) * 100) : 0;
+        const tiles = el("div", "tiles");
+        const ov = el("div", "overall");
+        const ring = el("div", "ring");
+        ring.style.cssText = `width:70px;height:70px;background:conic-gradient(var(--brand) ${overall}%, var(--line) 0)`;
+        const hole = el("i", null, `${overall}%`);
+        hole.style.cssText = "width:54px;height:54px;font-size:15px";
+        ring.appendChild(hole);
+        ov.appendChild(ring);
+        const ovt = el("div");
+        const ovName = el("div", null, DB.project || "");
+        ovName.style.cssText = "font-weight:600;font-size:15px";
+        const ovSub = el("div", null, "overall completion");
+        ovSub.style.cssText = "color:var(--muted);font-family:var(--mono);font-size:11px";
+        ovt.appendChild(ovName);
+        ovt.appendChild(ovSub);
+        ov.appendChild(ovt);
+        tiles.appendChild(ov);
+
+        const items = DB.sheets.reduce((a, s) => a + s.rows.length, 0);
+        const tileData = [
+          { k: "sheets", v: String(DB.sheets.length), c: "var(--text)" },
+          { k: "items", v: String(items), c: "var(--text)" },
+          {
+            k: "blocked",
+            v: String(blocked.length),
+            c: blocked.length ? "var(--block)" : "var(--faint)",
+          },
+          {
+            k: "needs attention",
+            v: String(attention.length),
+            c: attention.length ? "var(--warn)" : "var(--faint)",
+          },
+        ];
+        for (const t of tileData) {
+          const d = el("div", "tile");
+          const v = el("div", "v", t.v);
+          v.style.color = t.c;
+          d.appendChild(v);
+          d.appendChild(el("div", "k", t.k));
+          tiles.appendChild(d);
+        }
+        box.appendChild(tiles);
+
+        // per-sheet progress
+        const ssec = el("div");
+        ssec.appendChild(el("div", "seccaps", "sheets"));
+        const sgrid = el("div", "sheetgrid");
+        for (const card of sheetCards) {
+          const b = el("button", "scard");
+          const top = el("div", "top");
+          top.appendChild(el("span", "nm", card.s.name));
+          top.appendChild(el("span", "pct", card.pct !== null ? `${card.pct}%` : "—"));
+          b.appendChild(top);
+          if (card.sc && card.total) {
+            const segs = el("div", "segs");
+            for (const o of card.opts) {
+              const n = card.s.rows.filter((r) => r[card.sc.id] === o).length;
+              if (!n) continue;
+              const seg = el("div");
+              seg.style.cssText = `height:100%;width:${(n / card.total) * 100}%;background:${
+                swatch(o).fg
+              }`;
+              seg.title = `${o} · ${n}`;
+              segs.appendChild(seg);
+            }
+            b.appendChild(segs);
+          }
+          b.appendChild(el("div", "rows", `${card.total} rows`));
+          b.onclick = () => {
+            dash = false;
+            sheetId = card.s.id;
+            view = "table";
+            q = "";
+            render();
+          };
+          sgrid.appendChild(b);
+        }
+        ssec.appendChild(sgrid);
+        box.appendChild(ssec);
+
+        // live lists
+        const lists = el("div", "lists");
+        lists.appendChild(
+          listCard("blocked", "var(--block)", blocked, "nothing blocked — clear runway ✦"),
+        );
+        lists.appendChild(listCard("needs attention", "var(--warn)", attention, "all clear"));
+        box.appendChild(lists);
+
+        main.appendChild(box);
+      }
+
+      function listCard(title, colour, entries, emptyText) {
+        const card = el("div", "list");
+        const top = el("div", "top");
+        const dot = el("i");
+        dot.style.background = colour;
+        top.appendChild(dot);
+        top.appendChild(el("span", "caps", title));
+        top.appendChild(el("span", "n", String(entries.length)));
+        card.appendChild(top);
+
+        const items = el("div", "items");
+        if (!entries.length) items.appendChild(el("div", "none", emptyText));
+        for (const e of entries) {
+          const b = el("button");
+          const what = el("span", "what");
+          what.appendChild(document.createTextNode(e.item));
+          what.appendChild(el("span", null, e.tail));
+          b.appendChild(what);
+          const st = el("span", "chip");
+          st.textContent = e.state;
+          paint(st, e.state);
+          b.appendChild(st);
+          b.onclick = () => jumpTo(e.sheet.id, e.item);
+          items.appendChild(b);
+        }
+        card.appendChild(items);
+        return card;
+      }
+
+      /* ================= render ================= */
+      function renderMain(c) {
+        const main = clear($("#main"));
+        if (dash) return renderDash(main);
+        if (view === "board") return renderBoard(c, main);
+        if (view === "day") return renderDay(c, main);
+        if (view === "cast") return renderRelations(c, main);
+        if (view === "graph") return renderGraph(c, main);
+        return renderTable(c, main);
+      }
+
+      function render() {
+        readTheme();
+        const c = caps();
+        // a view whose shape has gone away falls back rather than rendering nothing
+        if (
+          (view === "day" && !c.day) ||
+          (view === "cast" && !c.relations) ||
+          (view === "graph" && !c.graph)
+        ) {
+          view = "table";
+        }
+        renderHeader(c);
+        renderTabs();
+        renderSub(c);
+        renderMain(c);
+      }
+
+      /* ================= actions ================= */
       function addRow() {
         const s = sheet();
-        s.rows.push({ id: uid() });
-        save();
-        render();
-        const inputs = document.querySelectorAll("#grid tbody tr:last-child input");
+        mutate(() => s.rows.push({ id: uid() }));
+        const inputs = document.querySelectorAll("#main tbody tr:last-child input");
         if (inputs[0]) inputs[0].focus();
       }
 
-      function openCol(c) {
-        editingCol = c;
-        $("#colName").value = c ? c.name : "";
-        $("#colType").value = c ? c.type : "text";
-        $("#colOpts").value = c && c.options ? c.options.join(", ") : "";
-        $("#colDel").style.display = c ? "" : "none";
-        $("#optWrap").style.display = $("#colType").value === "select" ? "" : "none";
-        $("#colDlg").showModal();
+      function addSheet() {
+        ask("New sheet name", "", "", (v) => {
+          const id = uid();
+          mutate(() =>
+            DB.sheets.push({
+              id,
+              name: v,
+              columns: [
+                { id: uid(), name: "Item", type: "text", w: 240 },
+                {
+                  id: uid(),
+                  name: "State",
+                  type: "select",
+                  w: 120,
+                  options: ["todo", "doing", "done"],
+                },
+              ],
+              rows: [],
+            }),
+          );
+          sheetId = id;
+          q = "";
+          render();
+        });
       }
-      $("#colType").onchange = () => {
-        $("#optWrap").style.display = $("#colType").value === "select" ? "" : "none";
-      };
 
-      $("#colDlg").addEventListener("close", () => {
-        const v = $("#colDlg").returnValue;
-        const s = sheet();
-        if (v === "cancel") return;
-        if (v === "delete" && editingCol) {
-          if (confirm(`Delete column “${editingCol.name}” and its data?`)) {
-            s.columns.splice(s.columns.indexOf(editingCol), 1);
-            for (const r of s.rows) delete r[editingCol.id];
-            save();
-            render();
-          }
+      function delSheet(s) {
+        if (DB.sheets.length < 2) {
+          alert("The last sheet stays.");
           return;
         }
+        if (!confirm(`Delete the sheet “${s.name}” and its ${s.rows.length} rows?`)) return;
+        mutate(() => (DB.sheets = DB.sheets.filter((x) => x !== s)));
+        sheetId = DB.sheets[0].id;
+        render();
+      }
+
+      /* ---- column editor ---- */
+      const COLTYPES = [
+        ["text", "text"],
+        ["ref", "link"],
+        ["select", "select"],
+        ["number", "number"],
+        ["check", "check"],
+      ];
+
+      function openCol(c) {
+        colDraft = {
+          editing: c,
+          name: c ? c.name : "",
+          type: c ? c.type : "text",
+          opts: c && c.options ? c.options.join(", ") : "",
+          ref: c && c.ref ? c.ref : DB.sheets[0].id,
+        };
+        $("#colTitle").textContent = c ? "Edit column" : "New column";
+        $("#colName").value = colDraft.name;
+        $("#colOpts").value = colDraft.opts;
+        $("#colDel").style.display = c ? "" : "none";
+
+        const refSel = clear($("#colRef"));
+        for (const s of DB.sheets) refSel.appendChild(new Option(s.name, s.id));
+        refSel.value = colDraft.ref;
+
+        drawColTypes();
+        $("#colDlg").showModal();
+        $("#colName").focus();
+      }
+
+      function drawColTypes() {
+        const box = clear($("#colTypes"));
+        for (const [id, label] of COLTYPES) {
+          const b = el("button", colDraft.type === id ? "on" : "", label);
+          b.type = "button";
+          b.onclick = () => {
+            colDraft.type = id;
+            drawColTypes();
+          };
+          box.appendChild(b);
+        }
+        $("#colOptWrap").style.display = colDraft.type === "select" ? "" : "none";
+        $("#colRefWrap").style.display = colDraft.type === "ref" ? "" : "none";
+      }
+
+      $("#colCancel").onclick = () => $("#colDlg").close();
+      $("#colSave").onclick = () => {
         const name = $("#colName").value.trim();
-        if (!name) return;
-        const type = $("#colType").value;
+        if (!name) {
+          $("#colName").focus();
+          return;
+        }
+        const s = sheet();
+        const type = colDraft.type;
         const options =
           type === "select"
             ? $("#colOpts")
@@ -679,50 +3140,263 @@
                 .map((x) => x.trim())
                 .filter(Boolean)
             : undefined;
-        if (editingCol) Object.assign(editingCol, { name, type, options });
-        else s.columns.push({ id: uid(), name, type, options, w: 150 });
-        save();
+        const ref = type === "ref" ? $("#colRef").value : undefined;
+        mutate(() => {
+          if (colDraft.editing) Object.assign(colDraft.editing, { name, type, options, ref });
+          else s.columns.push({ id: uid(), name, type, options, ref, w: 150 });
+        });
+        $("#colDlg").close();
+      };
+      $("#colDel").onclick = () => {
+        const c = colDraft.editing;
+        if (!c) return;
+        if (!confirm(`Delete column “${c.name}” and its data?`)) return;
+        const s = sheet();
+        mutate(() => {
+          s.columns = s.columns.filter((x) => x !== c);
+          for (const r of s.rows) delete r[c.id];
+        });
+        $("#colDlg").close();
+      };
+
+      /* ---- prompt ---- */
+      function ask(title, value, hint, done) {
+        promptDone = done;
+        $("#promptTitle").textContent = title;
+        $("#promptVal").value = value || "";
+        $("#promptHint").textContent = hint || "";
+        $("#promptDlg").showModal();
+        $("#promptVal").select();
+      }
+      const okPrompt = () => {
+        const v = $("#promptVal").value.trim();
+        $("#promptDlg").close();
+        if (v && promptDone) promptDone(v);
+        promptDone = null;
+      };
+      $("#promptOk").onclick = okPrompt;
+      $("#promptCancel").onclick = () => $("#promptDlg").close();
+      $("#promptVal").onkeydown = (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          okPrompt();
+        }
+      };
+
+      /* ================= projects ================= */
+      async function loadProjects() {
+        try {
+          REG = await (await fetch("/api/projects")).json();
+        } catch {
+          REG = { activeId: null, projects: [] };
+        }
+      }
+
+      async function loadData() {
+        DB = await (await fetch("/api/data")).json();
+        if (!DB.sheets.some((s) => s.id === sheetId)) sheetId = DB.sheets[0].id;
+      }
+
+      async function switchProject(id) {
+        await flush(); // never carry an unsaved edit across a project switch
+        const res = await fetch("/api/projects/active", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        if (!res.ok) return;
+        undoStack.length = 0;
+        sheetId = null;
+        sort = null;
+        sel = null;
+        q = "";
+        view = "table";
+        await Promise.all([loadData(), loadProjects()]);
+        dash = false;
         render();
+      }
+
+      function newProject() {
+        ask(
+          "New project",
+          "",
+          "Full path to the project folder. gameplan.json is created there; an existing one is opened, never overwritten.",
+          async (dir) => {
+            const res = await fetch("/api/projects", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ dir }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              alert(`Could not add that project:\n${body.error || res.status}`);
+              return;
+            }
+            await switchProject(body.id);
+          },
+        );
+      }
+
+      /* ================= command palette ================= */
+      function palItems() {
+        const typed = $("#palQ").value.trim();
+        const query = typed.toLowerCase();
+        const s = sheet();
+        const c = caps();
+        const cmds = [
+          { icon: "+", label: "New row", hint: "enter", run: addRow },
+          { icon: "▤", label: "New column", hint: "", run: () => openCol(null) },
+          { icon: "⊞", label: "New sheet", hint: "", run: addSheet },
+          { icon: "◐", label: "Toggle theme", hint: "", run: toggleTheme },
+          {
+            icon: "◧",
+            label: dash ? "Close overview" : "Open overview",
+            hint: "",
+            run: () => {
+              dash = !dash;
+              render();
+            },
+          },
+        ];
+        for (const v of VIEWS) {
+          if (v.id === view && !dash) continue;
+          if (!v.always && !c[v.cap]) continue;
+          cmds.push({
+            icon: "▦",
+            label: `Switch to ${v.id === "cast" ? "relations" : v.id}`,
+            hint: "view",
+            run: () => {
+              view = v.id;
+              dash = false;
+              render();
+            },
+          });
+        }
+        for (const other of DB.sheets) {
+          if (other.id === sheetId) continue;
+          cmds.push({
+            icon: "›",
+            label: `Go to ${other.name}`,
+            hint: "sheet",
+            run: () => {
+              sheetId = other.id;
+              dash = false;
+              sel = null;
+              q = "";
+              render();
+            },
+          });
+        }
+
+        let items = cmds.filter((x) => !query || x.label.toLowerCase().includes(query));
+        if (query) {
+          const pt = primaryText(s);
+          const hits = [];
+          for (const r of s.rows) {
+            const text = s.columns
+              .map((col) => r[col.id])
+              .filter((v) => typeof v === "string")
+              .join(" ")
+              .toLowerCase();
+            if (!text.includes(query)) continue;
+            hits.push({
+              icon: "·",
+              label: String(r[pt.id] || "row"),
+              hint: s.name,
+              run: () => {
+                q = typed;
+                view = "table";
+                dash = false;
+                render();
+              },
+            });
+            if (hits.length >= 5) break;
+          }
+          items = items.concat(hits);
+        }
+        return items;
+      }
+
+      function drawPalette() {
+        const items = palItems();
+        if (palIndex >= items.length) palIndex = 0;
+        const box = clear($("#palList"));
+        if (!items.length) {
+          box.appendChild(el("div", "none", "no matches"));
+          return;
+        }
+        items.forEach((it, i) => {
+          const b = el("button", i === palIndex ? "on" : "");
+          b.appendChild(el("span", "icon", it.icon));
+          b.appendChild(el("span", "lbl", it.label));
+          b.appendChild(el("span", "hint", it.hint));
+          b.onclick = () => {
+            $("#palDlg").close();
+            it.run();
+          };
+          box.appendChild(b);
+        });
+      }
+
+      function openPalette() {
+        palIndex = 0;
+        $("#palQ").value = "";
+        drawPalette();
+        $("#palDlg").showModal();
+        $("#palQ").focus();
+      }
+      $("#palQ").oninput = () => {
+        palIndex = 0;
+        drawPalette();
+      };
+      $("#palQ").onkeydown = (e) => {
+        const items = palItems();
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          palIndex = Math.min(palIndex + 1, items.length - 1);
+          drawPalette();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          palIndex = Math.max(palIndex - 1, 0);
+          drawPalette();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          const it = items[palIndex];
+          if (!it) return;
+          $("#palDlg").close();
+          it.run();
+        }
+      };
+
+      /* ================= chrome ================= */
+      function toggleTheme() {
+        document.documentElement.dataset.theme = DARK ? "light" : "dark";
+        render(); // re-reads --dark, then repaints every hue-derived colour for the new theme
+      }
+      $("#theme").onclick = toggleTheme;
+      $("#search").onclick = openPalette;
+      $("#overview").onclick = async () => {
+        dash = !dash;
+        if (dash) await loadProjects();
+        render();
+      };
+
+      addEventListener("keydown", (e) => {
+        const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          if ($("#palDlg").open) $("#palDlg").close();
+          else openPalette();
+        } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+          if (typing) return; // let the field handle its own undo
+          e.preventDefault();
+          undo();
+        }
       });
 
-      $("#addRow").onclick = addRow;
-      $("#addCol").onclick = () => openCol(null);
-      $("#addSheet").onclick = () => {
-        const n = prompt("New sheet name");
-        if (!n) return;
-        const id = uid();
-        DB.sheets.push({
-          id,
-          name: n,
-          columns: [{ id: uid(), name: "Item", type: "text", w: 240 }],
-          rows: [],
-        });
-        sheetId = id;
-        save();
-        render();
-      };
-      $("#delSheet").onclick = () => {
-        if (DB.sheets.length < 2) return alert("The last sheet stays.");
-        const s = sheet();
-        if (!confirm(`Delete the sheet “${s.name}” and its ${s.rows.length} rows?`)) return;
-        DB.sheets.splice(DB.sheets.indexOf(s), 1);
-        sheetId = DB.sheets[0].id;
-        save();
-        render();
-      };
-      $("#q").oninput = renderGrid;
-      $("#theme").onclick = () => {
-        const root = document.documentElement;
-        const dark =
-          root.dataset.theme === "dark" ||
-          (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-        root.dataset.theme = dark ? "light" : "dark";
-        render();
-      };
-
+      /* ================= boot ================= */
       (async () => {
-        DB = await (await fetch("/api/data")).json();
-        sheetId = DB.sheets[0].id;
+        await Promise.all([loadData(), loadProjects()]);
         render();
       })();
     </script>

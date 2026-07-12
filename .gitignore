@@ -21,3 +21,5 @@ dist/gameplan
 .claude/
 .agents/
 .codex/
+.serena/
+.playwright-mcp/

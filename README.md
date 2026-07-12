@@ -1,7 +1,7 @@
 # gameplan
 
-`gameplan` is a local planning board for game projects. It serves a vanilla-JS table UI and
-reads/writes one JSON file in the directory where you launch it.
+`gameplan` is a local planning board for game projects. It serves a vanilla-JS UI and reads/writes
+one JSON file in the directory where you launch it.
 
 ```bash
 gameplan
@@ -13,11 +13,45 @@ gameplan --no-open
 The default data file is `./gameplan.json`. Commit it with the game project, diff it, or edit it by
 hand. The data file belongs to the user's game project, not this repository.
 
+## Views
+
+A sheet is a table, a column is typed, a row is a bag of cell values. Every view is a projection
+over that, and each one appears only when the sheet's shape can support it:
+
+| View          | Appears when                                                            |
+| ------------- | ----------------------------------------------------------------------- |
+| **table**     | always — inline edit, sort, filter, multi-select and bulk edit          |
+| **board**     | always — kanban grouped by the sheet's `select` column; drag to restate |
+| **day**       | a weekday/weekend-like `select` plus 3+ text columns (a schedule)       |
+| **relations** | 3+ `select` columns (an aspect-rich sheet, e.g. characters)             |
+| **graph**     | a `ref` column pointing at its own sheet (e.g. Features "Blocked by")   |
+
+Cell types are `text`, `select`, `number`, `check` and `ref`. A `ref` cell is a **loose link**: it
+stores the target row's primary text, not a foreign key. Links render as chips you can jump through,
+show a health dot when the row they point at is not done, and produce backlink badges on the target.
+Renaming a target leaves a visibly dangling link rather than corrupting the file.
+
+`⌘K` opens a command palette, `⌘Z` undoes, and the overview reads across every sheet for overall
+completion plus live "blocked" and "needs attention" lists.
+
 ## Requirements
 
 - Node.js 22 or newer.
 - No runtime dependencies. The server uses built-in Node modules so it stays easy to start, copy, and
   archive with a project.
+- The UI is one self-contained file. Its fonts are embedded, so it renders identically offline and
+  makes no outbound request.
+
+## Projects
+
+The overview can switch between projects. The list of known boards lives outside any game project,
+in the only state `gameplan` keeps on your machine:
+
+- `%APPDATA%\gameplan\projects.json` on Windows
+- `$XDG_CONFIG_HOME/gameplan/projects.json`, else `~/.config/gameplan/projects.json`, elsewhere
+
+It is a bookmark list of paths, nothing more — deleting it loses no plan. Adding a project creates
+`gameplan.json` in a directory you name, and never overwrites one that is already there.
 
 ## WSL / Windows Mount Setup
 
