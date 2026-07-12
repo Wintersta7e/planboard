@@ -1731,7 +1731,8 @@
         background: var(--bg2);
         padding: 5px;
       }
-      #pickList button {
+      #pickList button,
+      #copyList button {
         display: flex;
         align-items: center;
         gap: 9px;
@@ -1746,13 +1747,15 @@
         font-family: var(--mono);
         font-size: 12px;
       }
-      #pickList button:hover {
+      #pickList button:hover,
+      #copyList button:hover {
         background: var(--raised);
       }
       #pickList .ico {
         color: var(--faint);
       }
-      #pickList .nm {
+      #pickList .nm,
+      #copyList .nm {
         flex: 1;
         min-width: 0;
         white-space: nowrap;
@@ -1770,11 +1773,30 @@
         background: color-mix(in srgb, var(--brand) 14%, transparent);
         color: var(--brand);
       }
-      #pickList .none {
+      #pickList .none,
+      #copyList .none {
         padding: 22px;
         text-align: center;
         font-family: var(--mono);
         font-size: 11.5px;
+        color: var(--faint);
+      }
+      #copyList {
+        max-height: 244px;
+        overflow: auto;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--bg2);
+        padding: 5px;
+      }
+      #copyList button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      #copyList .cols {
+        flex: none;
+        font-family: var(--mono);
+        font-size: 10.5px;
         color: var(--faint);
       }
       #pickNote {
@@ -1856,6 +1878,14 @@
         <span id="pickNote"></span>
         <button class="cancel" id="pickCancel" type="button">cancel</button>
         <button class="ok" id="pickOk" type="button">use this folder</button>
+      </div>
+    </dialog>
+
+    <dialog id="copyDlg">
+      <h3 id="copyTitle"></h3>
+      <div id="copyList"></div>
+      <div class="actions">
+        <button class="cancel" id="copyCancel" type="button">cancel</button>
       </div>
     </dialog>
 
@@ -2611,6 +2641,10 @@
         }
 
         bar.appendChild(el("span", "grow"));
+        const cp = el("button", "quiet", "copy to…");
+        cp.title = "copy these rows into another sheet";
+        cp.onclick = () => openCopy(s);
+        bar.appendChild(cp);
         const del = el("button", "danger", "delete");
         del.onclick = () => {
           mutate(() => (s.rows = s.rows.filter((r) => !sel[r.id])));
@@ -3311,6 +3345,72 @@
           render();
         });
       }
+
+      /* ---- copy rows into another sheet ---- */
+
+      // Columns are paired by name, so a row can cross into a sheet that is not shaped like its
+      // own. Whatever finds no name over there is dropped, and the dialog says so before you commit.
+      function colPairs(from, to) {
+        const key = (c) => c.name.trim().toLowerCase();
+        const there = new Map(to.columns.map((c) => [key(c), c.id]));
+        const pairs = [];
+        const dropped = [];
+        for (const c of from.columns) {
+          const hit = there.get(key(c));
+          if (hit) pairs.push([c.id, hit]);
+          else dropped.push(c.name);
+        }
+        return { pairs, dropped };
+      }
+
+      function copyRowsTo(s, to) {
+        const { pairs } = colPairs(s, to);
+        const made = s.rows
+          .filter((r) => sel[r.id])
+          .map((r) => {
+            const row = { id: uid() };
+            for (const [from, into] of pairs) if (r[from] !== undefined) row[into] = r[from];
+            return row;
+          });
+        // Land on the copies with them still selected: seeing the rows arrive beats being told they
+        // did. Undo takes the whole paste back in one step.
+        sheetId = to.id;
+        sel = Object.fromEntries(made.map((r) => [r.id, true]));
+        selAnchor = null;
+        sort = null;
+        q = "";
+        mutate(() => to.rows.push(...made));
+      }
+
+      function openCopy(s) {
+        const n = Object.keys(sel).length;
+        $("#copyTitle").textContent = `Copy ${n} row${n === 1 ? "" : "s"} to…`;
+        const list = clear($("#copyList"));
+        const others = DB.sheets.filter((x) => x.id !== s.id);
+        if (!others.length) {
+          list.appendChild(el("div", "none", "there is no other sheet to copy into"));
+        }
+        for (const to of others) {
+          const { pairs, dropped } = colPairs(s, to);
+          const b = el("button");
+          b.appendChild(el("span", "nm", to.name));
+          const carried = pairs.length;
+          let hint;
+          if (!carried) hint = "no column names match";
+          else if (!dropped.length) hint = `all ${carried} columns carry`;
+          else hint = `${carried}/${s.columns.length} columns · drops ${dropped.join(", ")}`;
+          b.appendChild(el("span", "cols", hint));
+          // Nothing to carry means nothing but blank rows would land there.
+          b.disabled = !carried;
+          b.onclick = () => {
+            $("#copyDlg").close();
+            copyRowsTo(s, to);
+          };
+          list.appendChild(b);
+        }
+        $("#copyDlg").showModal();
+      }
+      $("#copyCancel").onclick = () => $("#copyDlg").close();
 
       function renameSheet(s) {
         ask("Rename sheet", s.name, "", (v) => mutate(() => (s.name = v)));
