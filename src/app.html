@@ -1884,6 +1884,7 @@
       let dragId = null;
       let colDraft = null; // {editing, name, type, opts, ref}
       let promptDone = null;
+      let tabClickAt = 0; // when a tab was last clicked -- see renderTabs
       let palIndex = 0;
       const undoStack = [];
 
@@ -2171,6 +2172,14 @@
           b.appendChild(el("span", null, s.name));
           b.appendChild(el("span", "n", String(s.rows.length)));
           b.onclick = () => {
+            // A dblclick handler here would never fire: the first click re-renders, so the second
+            // one lands on a freshly built button and the browser sees two clicks on two nodes,
+            // never a double-click. Pair the clicks ourselves instead.
+            if (s.id === sheetId && Date.now() - tabClickAt < 400) {
+              renameSheet(s);
+              return;
+            }
+            tabClickAt = Date.now();
             // Picking a sheet is a fresh look at it. A filter only survives when it was aimed at
             // something -- jumping through a link seeds it on purpose; carrying "Mira" into Bugs
             // would just show an empty sheet and read as a bug.
@@ -2180,7 +2189,7 @@
             q = "";
             render();
           };
-          b.ondblclick = () => ask("Rename sheet", s.name, "", (v) => mutate(() => (s.name = v)));
+          b.title = "double-click to rename";
           nav.appendChild(b);
         }
         const add = el("button", "add", "+");
@@ -2535,10 +2544,17 @@
         add.onclick = addRow;
         const col = el("button", null, "+ column");
         col.onclick = () => openCol(null);
+        const ren = el("button", null, "rename sheet");
+        ren.onclick = () => renameSheet(s);
+        const dup = el("button", null, "duplicate sheet");
+        dup.title = "a new sheet with these columns and no rows";
+        dup.onclick = () => dupSheet(s);
         const del = el("button", "del", "delete sheet");
         del.onclick = () => delSheet(s);
         foot.appendChild(add);
         foot.appendChild(col);
+        foot.appendChild(ren);
+        foot.appendChild(dup);
         foot.appendChild(del);
         foot.appendChild(
           el("span", "hint", "click a row number to select · ⌘Z undo · ↑↓ move · Enter adds a row"),
@@ -3286,6 +3302,30 @@
         });
       }
 
+      function renameSheet(s) {
+        ask("Rename sheet", s.name, "", (v) => mutate(() => (s.name = v)));
+      }
+
+      // Columns only, never rows. A ref column keeps pointing at the sheet it already pointed at:
+      // the link still means "a character", and re-aiming it at the empty copy would break it.
+      function dupSheet(s) {
+        ask("Duplicate sheet", `${s.name} copy`, "same columns, no rows", (v) => {
+          const id = uid();
+          const columns = s.columns.map((c) => {
+            // Fresh column ids: a column id is the key a cell lives under inside a row.
+            const copy = { ...c, id: uid() };
+            if (c.options) copy.options = [...c.options];
+            return copy;
+          });
+          mutate(() => DB.sheets.push({ id, name: v, columns, rows: [] }));
+          sheetId = id;
+          sel = null;
+          sort = null;
+          q = "";
+          render();
+        });
+      }
+
       function delSheet(s) {
         if (DB.sheets.length < 2) {
           alert("The last sheet stays.");
@@ -3550,6 +3590,8 @@
           { icon: "+", label: "New row", hint: "enter", run: addRow },
           { icon: "▤", label: "New column", hint: "", run: () => openCol(null) },
           { icon: "⊞", label: "New sheet", hint: "", run: addSheet },
+          { icon: "✎", label: "Rename sheet", hint: "", run: () => renameSheet(s) },
+          { icon: "⧉", label: "Duplicate sheet", hint: "columns", run: () => dupSheet(s) },
           { icon: "◐", label: "Toggle theme", hint: "", run: toggleTheme },
           {
             icon: "◧",
