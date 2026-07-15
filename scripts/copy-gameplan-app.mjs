@@ -2,25 +2,70 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The server hands over ONE file, so the fonts have to travel inside it. They live in their own
-// source file (a 100KB base64 blob would drown app.html) and are inlined here, which keeps the
-// built page self-contained: no CDN, no network call, nothing to rot when a project is archived.
+import { build } from "esbuild";
+
+// Markup, styles and behavior stay separate in source, but the server still hands over ONE file.
+// Bundle the browser modules, then inline them and the generated fonts so an archived project has
+// no asset paths, CDN calls or other dependencies that can rot.
+const STYLE_MARKER = "/* @inline app.css */";
+const SCRIPT_MARKER = "/* @inline app.js */";
 const FONT_MARKER = "/* @inline fonts.css */";
+const INLINE_INDENT = "      ";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sourceDir = path.join(root, "src");
 const destinationDir = path.join(root, "dist");
 
-const appHtml = await readFile(path.join(sourceDir, "app.html"), "utf8");
-const fontCss = await readFile(path.join(sourceDir, "fonts.css"), "utf8");
+const replaceOnce = (source, marker, replacement, owner) => {
+  const first = source.indexOf(marker);
+  if (first < 0) throw new Error(`${owner} is missing the ${marker.trim()} marker`);
+  if (source.indexOf(marker, first + marker.length) >= 0) {
+    throw new Error(`${owner} contains the ${marker.trim()} marker more than once`);
+  }
+  return `${source.slice(0, first)}${replacement}${source.slice(first + marker.length)}`;
+};
 
-if (!appHtml.includes(FONT_MARKER)) {
-  throw new Error(`src/app.html is missing the ${FONT_MARKER} marker`);
-}
+const indent = (source) =>
+  source
+    .trimEnd()
+    .split("\n")
+    .map((line) => `${INLINE_INDENT}${line}`)
+    .join("\n");
+
+const [appHtml, appCss, fontCss] = await Promise.all([
+  readFile(path.join(sourceDir, "app.html"), "utf8"),
+  readFile(path.join(sourceDir, "app.css"), "utf8"),
+  readFile(path.join(sourceDir, "fonts.css"), "utf8"),
+]);
+const bundled = await build({
+  bundle: true,
+  entryPoints: [path.join(sourceDir, "app.js")],
+  format: "iife",
+  legalComments: "none",
+  logLevel: "silent",
+  platform: "browser",
+  target: ["es2022"],
+  write: false,
+});
+const appJs = bundled.outputFiles[0]?.text;
+if (appJs === undefined) throw new Error("browser bundle produced no JavaScript output");
+
+const styled = replaceOnce(appCss, FONT_MARKER, fontCss.trimEnd(), "src/app.css").replaceAll(
+  "</style",
+  "<\\/style",
+);
+let builtHtml = replaceOnce(
+  appHtml,
+  `${INLINE_INDENT}${STYLE_MARKER}`,
+  indent(styled),
+  "src/app.html",
+);
+builtHtml = replaceOnce(
+  builtHtml,
+  `${INLINE_INDENT}${SCRIPT_MARKER}`,
+  indent(appJs.replaceAll("</script", "<\\/script")),
+  "src/app.html",
+);
 
 await mkdir(destinationDir, { recursive: true });
-await writeFile(
-  path.join(destinationDir, "app.html"),
-  appHtml.replace(FONT_MARKER, fontCss),
-  "utf8",
-);
+await writeFile(path.join(destinationDir, "app.html"), builtHtml, "utf8");

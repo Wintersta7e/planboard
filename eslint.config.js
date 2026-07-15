@@ -18,6 +18,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/app.js"],
+    languageOptions: {
+      globals: globals.browser,
+    },
+  },
+  {
     files: ["**/*.ts"],
     extends: [
       js.configs.recommended,

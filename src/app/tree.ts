@@ -1,0 +1,136 @@
+export interface TreeRow {
+  id: string;
+  collapsed?: boolean;
+  parentId?: string;
+}
+
+export interface VisibleTreeRow<T extends TreeRow> {
+  childCount: number;
+  depth: number;
+  matched: boolean;
+  row: T;
+}
+
+export interface FlattenTreeRowsOptions<T extends TreeRow> {
+  filtering: boolean;
+  matches: readonly T[];
+  rows: readonly T[];
+  sortRows: (rows: T[]) => T[];
+}
+
+interface RowRelations<T extends TreeRow> {
+  byId: Map<string, T>;
+  children: Map<string, T[]>;
+}
+
+const rowRelations = <T extends TreeRow>(rows: readonly T[]): RowRelations<T> => {
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const children = new Map(rows.map((row) => [row.id, [] as T[]]));
+
+  for (const row of rows) {
+    if (typeof row.parentId !== "string" || row.parentId === row.id || !byId.has(row.parentId)) {
+      continue;
+    }
+    children.get(row.parentId)?.push(row);
+  }
+
+  return { byId, children };
+};
+
+/** Includes the roots themselves and tolerates malformed cycles. */
+export const collectRowFamilyIds = (
+  rows: readonly TreeRow[],
+  rootIds: Iterable<string>,
+): Set<string> => {
+  const { children } = rowRelations(rows);
+  const family = new Set(rootIds);
+  const pending = [...family];
+
+  while (pending.length > 0) {
+    const id = pending.pop();
+    if (id === undefined) continue;
+    for (const child of children.get(id) ?? []) {
+      if (family.has(child.id)) continue;
+      family.add(child.id);
+      pending.push(child.id);
+    }
+  }
+
+  return family;
+};
+
+/**
+ * Flattens parent/child rows for display without recursion. Filtering keeps matching rows plus
+ * their ancestors, while sorting remains local to siblings so a child never leaves its parent.
+ */
+export const flattenTreeRows = <T extends TreeRow>({
+  filtering,
+  matches,
+  rows,
+  sortRows,
+}: FlattenTreeRowsOptions<T>): VisibleTreeRow<T>[] => {
+  const matchSet = new Set(matches);
+  const included = new Set(matches);
+  const { byId, children } = rowRelations(rows);
+
+  if (filtering) {
+    for (const match of matches) {
+      const seen = new Set([match.id]);
+      let parent = typeof match.parentId === "string" ? byId.get(match.parentId) : undefined;
+      while (parent !== undefined && !seen.has(parent.id)) {
+        included.add(parent);
+        seen.add(parent.id);
+        parent = typeof parent.parentId === "string" ? byId.get(parent.parentId) : undefined;
+      }
+    }
+  }
+
+  const result: VisibleTreeRow<T>[] = [];
+  const seen = new Set<string>();
+  const visit = (root: T, rootDepth: number): void => {
+    const pending = [{ depth: rootDepth, row: root }];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      const { depth, row } = next;
+      if (seen.has(row.id) || !included.has(row)) continue;
+      seen.add(row.id);
+
+      const direct = children.get(row.id) ?? [];
+      result.push({
+        childCount: direct.length,
+        depth,
+        matched: matchSet.has(row),
+        row,
+      });
+
+      if (!filtering && row.collapsed === true) {
+        // Mark the entire hidden branch so the corrupt-cycle fallback cannot revive it as roots.
+        const hidden = [...direct];
+        for (let child = hidden.pop(); child !== undefined; child = hidden.pop()) {
+          if (seen.has(child.id)) continue;
+          seen.add(child.id);
+          hidden.push(...(children.get(child.id) ?? []));
+        }
+        continue;
+      }
+
+      const ordered = sortRows(direct.filter((child) => included.has(child)));
+      for (const child of [...ordered].reverse()) {
+        pending.push({ depth: depth + 1, row: child });
+      }
+    }
+  };
+
+  const roots = rows.filter((row) => {
+    if (!included.has(row)) return false;
+    const parent = typeof row.parentId === "string" ? byId.get(row.parentId) : undefined;
+    return parent === undefined || parent === row || !included.has(parent);
+  });
+  for (const row of sortRows(roots)) visit(row, 0);
+
+  // Cycles have no natural root. Render their rows once instead of losing data.
+  for (const row of sortRows(rows.filter((item) => included.has(item) && !seen.has(item.id)))) {
+    visit(row, 0);
+  }
+
+  return result;
+};
