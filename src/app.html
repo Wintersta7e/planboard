@@ -653,6 +653,15 @@
       tr.picked td {
         background: color-mix(in srgb, var(--brand) 9%, transparent);
       }
+      tr.subrow td:not(.grip) {
+        background: color-mix(in srgb, var(--brand) 2.5%, var(--surface));
+      }
+      tr.subrow.picked td {
+        background: color-mix(in srgb, var(--brand) 9%, transparent);
+      }
+      tr.tree-context td {
+        color: var(--muted);
+      }
       td {
         border-bottom: 1px solid var(--line);
         border-right: 1px solid var(--line);
@@ -692,6 +701,62 @@
       .cellrow {
         display: flex;
         align-items: center;
+      }
+      .treecell {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        width: 100%;
+      }
+      .treecell > .cellrow,
+      .treecell > .picker,
+      .treecell > .refcell {
+        flex: 1;
+        min-width: 0;
+      }
+      .treebranch {
+        position: relative;
+        align-self: stretch;
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+      }
+      .treebranch.child::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        right: 8px;
+        bottom: 50%;
+        left: 8px;
+        border-left: 1px solid var(--line2);
+        border-bottom: 1px solid var(--line2);
+        border-radius: 0 0 0 5px;
+      }
+      .treetoggle,
+      .treespacer {
+        position: relative;
+        z-index: 1;
+        flex: none;
+        width: 17px;
+        height: 17px;
+      }
+      .treetoggle {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        border-radius: 4px;
+        padding: 0;
+        background: var(--raised);
+        color: var(--muted);
+        cursor: pointer;
+        font-family: var(--mono);
+        font-size: 9px;
+      }
+      .treetoggle:hover {
+        background: color-mix(in srgb, var(--brand) 18%, var(--raised));
+        color: var(--brand);
       }
       .picker {
         position: relative;
@@ -808,6 +873,23 @@
       .rowdel:hover {
         color: #fff;
         background: var(--danger);
+      }
+      td.rowactions {
+        padding: 3px 4px;
+        white-space: nowrap;
+      }
+      .rowadd {
+        border: 0;
+        background: none;
+        color: var(--faint);
+        cursor: pointer;
+        padding: 4px 7px;
+        border-radius: 5px;
+        font-size: 13px;
+      }
+      .rowadd:hover {
+        color: var(--brand);
+        background: color-mix(in srgb, var(--brand) 14%, transparent);
       }
       .foot {
         display: flex;
@@ -1916,6 +1998,7 @@
       let promptDone = null;
       let tabClickAt = 0; // when a tab was last clicked -- see renderTabs
       let palIndex = 0;
+      let mainRenderState = null; // {projectId, sheetId, view, dash}
       const undoStack = [];
 
       const $ = (s) => document.querySelector(s);
@@ -2308,6 +2391,35 @@
       /* ================= table ================= */
       const TYPEMARK = { text: "Aa", number: "#", select: "◈", check: "☑", ref: "↗" };
 
+      function rowRelations(s) {
+        const byId = new Map(s.rows.map((r) => [r.id, r]));
+        const children = new Map(s.rows.map((r) => [r.id, []]));
+        for (const r of s.rows) {
+          if (typeof r.parentId !== "string" || r.parentId === r.id || !byId.has(r.parentId)) {
+            continue;
+          }
+          children.get(r.parentId).push(r);
+        }
+        return { byId, children };
+      }
+
+      // Include the roots themselves. Keeping this iterative makes corrupt cycles harmless and
+      // avoids blowing the call stack on a deeply hand-edited board.
+      function rowFamilyIds(s, rootIds) {
+        const { children } = rowRelations(s);
+        const family = new Set(rootIds);
+        const pending = [...family];
+        while (pending.length) {
+          const id = pending.pop();
+          for (const child of children.get(id) || []) {
+            if (family.has(child.id)) continue;
+            family.add(child.id);
+            pending.push(child.id);
+          }
+        }
+        return family;
+      }
+
       function sortRows(s, rows) {
         if (!sort) return rows;
         const col = s.columns.find((c) => c.id === sort.col);
@@ -2332,6 +2444,70 @@
         });
       }
 
+      // Filtering exposes a matching child even when its parent is collapsed, and carries its
+      // ancestors along as context. Sorting is applied among siblings instead of flattening the
+      // tree, so a child never drifts away from its parent.
+      function tableRows(s) {
+        const filtering = !!needle();
+        const matches = new Set(visible(s));
+        const included = new Set(matches);
+        const { byId, children } = rowRelations(s);
+
+        if (filtering) {
+          for (const match of matches) {
+            const seen = new Set([match.id]);
+            let parent = byId.get(match.parentId);
+            while (parent && !seen.has(parent.id)) {
+              included.add(parent);
+              seen.add(parent.id);
+              parent = byId.get(parent.parentId);
+            }
+          }
+        }
+
+        const result = [];
+        const seen = new Set();
+        const visit = (r, depth) => {
+          if (seen.has(r.id) || !included.has(r)) return;
+          seen.add(r.id);
+          const direct = children.get(r.id) || [];
+          result.push({ row: r, depth, childCount: direct.length, matched: matches.has(r) });
+          if (!filtering && r.collapsed) {
+            // These rows are intentionally hidden, not orphaned. Mark the whole branch so the
+            // corrupt-cycle fallback below does not bring it back as a set of top-level rows.
+            const hidden = [...direct];
+            while (hidden.length) {
+              const child = hidden.pop();
+              if (seen.has(child.id)) continue;
+              seen.add(child.id);
+              hidden.push(...(children.get(child.id) || []));
+            }
+            return;
+          }
+          for (const child of sortRows(
+            s,
+            direct.filter((x) => included.has(x)),
+          )) {
+            visit(child, depth + 1);
+          }
+        };
+
+        const roots = s.rows.filter((r) => {
+          if (!included.has(r)) return false;
+          const parent = byId.get(r.parentId);
+          return !parent || parent === r || !included.has(parent);
+        });
+        for (const r of sortRows(s, roots)) visit(r, 0);
+        // Orphaned cycles have no natural root. Render each row once instead of losing data.
+        for (const r of sortRows(
+          s,
+          s.rows.filter((x) => included.has(x) && !seen.has(x.id)),
+        )) {
+          visit(r, 0);
+        }
+        return result;
+      }
+
       function navCell(e, dir) {
         const td = e.target.closest("td");
         if (!td) return;
@@ -2346,8 +2522,37 @@
         if (field.select) field.select();
       }
 
-      function cellNode(s, r, c, ci, pt) {
+      function treeCell(s, r, meta, node) {
+        const wrap = el("div", "treecell");
+        const branch = el("span", `treebranch${meta.depth ? " child" : ""}`);
+        branch.style.width = `${18 + meta.depth * 16}px`;
+        if (meta.childCount) {
+          const action = r.collapsed ? "Expand" : "Collapse";
+          const count = `${meta.childCount} sub-row${meta.childCount === 1 ? "" : "s"}`;
+          const toggle = el("button", "treetoggle", r.collapsed ? "▸" : "▾");
+          toggle.type = "button";
+          toggle.title = `${action} ${count}`;
+          toggle.setAttribute("aria-label", `${action} ${count}`);
+          toggle.setAttribute("aria-expanded", String(!r.collapsed));
+          toggle.onclick = (e) => {
+            e.stopPropagation();
+            toggleRow(s, r);
+          };
+          branch.appendChild(toggle);
+        } else {
+          branch.appendChild(el("span", "treespacer"));
+        }
+        wrap.appendChild(branch);
+        wrap.appendChild(node);
+        return wrap;
+      }
+
+      function cellNode(s, r, c, ci, pt, tree) {
         const td = el("td");
+        const finish = (node) => {
+          td.appendChild(c === pt ? treeCell(s, r, tree, node) : node);
+          return td;
+        };
 
         if (c.type === "check") {
           td.className = "mid";
@@ -2355,8 +2560,7 @@
           i.type = "checkbox";
           i.checked = !!r[c.id];
           i.onchange = () => mutate(() => (r[c.id] = i.checked));
-          td.appendChild(i);
-          return td;
+          return finish(i);
         }
 
         if (c.type === "select") {
@@ -2374,8 +2578,7 @@
           sel2.onchange = () => mutate(() => (r[c.id] = sel2.value));
           wrap.appendChild(pill);
           wrap.appendChild(sel2);
-          td.appendChild(wrap);
-          return td;
+          return finish(wrap);
         }
 
         if (c.type === "ref") {
@@ -2432,8 +2635,7 @@
             };
             box.appendChild(j);
           }
-          td.appendChild(box);
-          return td;
+          return finish(box);
         }
 
         // text / number
@@ -2479,8 +2681,7 @@
             row.appendChild(b);
           }
         }
-        td.appendChild(row);
-        return td;
+        return finish(row);
       }
 
       function tableHead(s) {
@@ -2525,7 +2726,7 @@
         if (sel && Object.keys(sel).length) main.appendChild(bulkBar(c));
 
         const panel = el("div", "panel");
-        const rows = sortRows(s, visible(s));
+        const rows = tableRows(s);
 
         if (!rows.length) {
           // Head first, even with nothing under it. The columns are the whole point of a sheet that
@@ -2554,20 +2755,32 @@
         table.appendChild(tableHead(s));
 
         const tbody = el("tbody");
-        const ids = rows.map((r) => r.id);
-        rows.forEach((r, ri) => {
+        const ids = rows.map(({ row }) => row.id);
+        rows.forEach((tree, ri) => {
+          const r = tree.row;
           const picked = !!(sel && sel[r.id]);
-          const tr = el("tr", picked ? "picked" : "");
+          const classes = [
+            picked ? "picked" : "",
+            tree.depth ? "subrow" : "",
+            needle() && !tree.matched ? "tree-context" : "",
+          ].filter(Boolean);
+          const tr = el("tr", classes.join(" "));
+          tr.dataset.rowId = r.id;
           const n = s.rows.indexOf(r) + 1;
           const grip = el("td", "grip", picked ? "✓" : String(n));
           grip.title = "select row · shift-click for range";
           grip.onclick = (e) => toggleSel(r.id, ids, ri, e.shiftKey);
           tr.appendChild(grip);
-          s.columns.forEach((col, ci) => tr.appendChild(cellNode(s, r, col, ci, c.pt)));
-          const dtd = el("td", "mid");
+          s.columns.forEach((col, ci) => tr.appendChild(cellNode(s, r, col, ci, c.pt, tree)));
+          const dtd = el("td", "mid rowactions");
+          const add = el("button", "rowadd", "+");
+          add.title = "add sub-row";
+          add.setAttribute("aria-label", "Add sub-row");
+          add.onclick = () => addSubRow(s, r);
+          dtd.appendChild(add);
           const del = el("button", "rowdel", "✕");
           del.title = "delete row";
-          del.onclick = () => mutate(() => (s.rows = s.rows.filter((x) => x !== r)));
+          del.onclick = () => deleteRows(s, [r.id]);
           dtd.appendChild(del);
           tr.appendChild(dtd);
           tbody.appendChild(tr);
@@ -2597,7 +2810,11 @@
         foot.appendChild(dup);
         foot.appendChild(del);
         foot.appendChild(
-          el("span", "hint", "click a row number to select · ⌘Z undo · ↑↓ move · Enter adds a row"),
+          el(
+            "span",
+            "hint",
+            "row + adds a sub-row · click a row number to select · ⌘Z undo · ↑↓ move",
+          ),
         );
         return foot;
       }
@@ -2646,12 +2863,7 @@
         cp.onclick = () => openCopy(s);
         bar.appendChild(cp);
         const del = el("button", "danger", "delete");
-        del.onclick = () => {
-          mutate(() => (s.rows = s.rows.filter((r) => !sel[r.id])));
-          sel = null;
-          selAnchor = null;
-          render();
-        };
+        del.onclick = () => deleteRows(s, Object.keys(sel));
         const cl = el("button", "quiet", "clear");
         cl.onclick = () => {
           sel = null;
@@ -3286,13 +3498,37 @@
 
       /* ================= render ================= */
       function renderMain(c) {
+        const sameSurface =
+          mainRenderState &&
+          mainRenderState.projectId === REG.activeId &&
+          mainRenderState.sheetId === sheetId &&
+          mainRenderState.view === view &&
+          mainRenderState.dash === dash;
+        const oldPanel = sameSurface ? $("#main .panel") : null;
+        const scroll = sameSurface
+          ? {
+              windowX: window.scrollX,
+              windowY: window.scrollY,
+              panelLeft: oldPanel ? oldPanel.scrollLeft : null,
+              panelTop: oldPanel ? oldPanel.scrollTop : null,
+            }
+          : null;
         const main = clear($("#main"));
-        if (dash) return renderDash(main);
-        if (view === "board") return renderBoard(c, main);
-        if (view === "day") return renderDay(c, main);
-        if (view === "cast") return renderRelations(c, main);
-        if (view === "graph") return renderGraph(c, main);
-        return renderTable(c, main);
+        if (dash) renderDash(main);
+        else if (view === "board") renderBoard(c, main);
+        else if (view === "day") renderDay(c, main);
+        else if (view === "cast") renderRelations(c, main);
+        else if (view === "graph") renderGraph(c, main);
+        else renderTable(c, main);
+
+        mainRenderState = { projectId: REG.activeId, sheetId, view, dash };
+        if (!scroll) return;
+        const newPanel = main.querySelector(".panel");
+        if (newPanel && scroll.panelLeft !== null && scroll.panelTop !== null) {
+          newPanel.scrollLeft = scroll.panelLeft;
+          newPanel.scrollTop = scroll.panelTop;
+        }
+        window.scrollTo(scroll.windowX, scroll.windowY);
       }
 
       function render() {
@@ -3313,11 +3549,76 @@
       }
 
       /* ================= actions ================= */
+      function focusRow(rowId) {
+        const row = [...document.querySelectorAll("#main tbody tr")].find(
+          (node) => node.dataset.rowId === rowId,
+        );
+        const field = row && row.querySelector("input, select");
+        if (!field) return;
+        field.focus();
+        if (field.select) field.select();
+      }
+
+      function toggleRow(s, r) {
+        const collapsing = !r.collapsed;
+        const hidden = rowFamilyIds(s, [r.id]);
+        hidden.delete(r.id);
+        mutate(() => {
+          if (collapsing) r.collapsed = true;
+          else delete r.collapsed;
+          // A collapsed selected child would be invisible but still affected by bulk actions.
+          if (collapsing && sel) {
+            const next = { ...sel };
+            for (const id of hidden) delete next[id];
+            sel = Object.keys(next).length ? next : null;
+            selAnchor = null;
+          }
+        });
+      }
+
+      function addSubRow(s, parent) {
+        const family = rowFamilyIds(s, [parent.id]);
+        let after = s.rows.indexOf(parent);
+        s.rows.forEach((r, i) => {
+          if (family.has(r.id)) after = Math.max(after, i);
+        });
+        const made = { id: uid(), parentId: parent.id };
+        mutate(() => {
+          delete parent.collapsed;
+          s.rows.splice(after + 1, 0, made);
+        });
+        focusRow(made.id);
+      }
+
+      function deleteRows(s, rowIds) {
+        const requested = new Set(rowIds.filter((id) => s.rows.some((r) => r.id === id)));
+        if (!requested.size) return;
+        const family = rowFamilyIds(s, requested);
+        const nested = [...family].filter((id) => !requested.has(id)).length;
+        if (nested) {
+          const subject = requested.size === 1 ? "this row" : `${requested.size} selected rows`;
+          if (
+            !confirm(`Delete ${subject} and ${nested} nested sub-row${nested === 1 ? "" : "s"}?`)
+          ) {
+            return;
+          }
+        }
+        mutate(() => {
+          s.rows = s.rows.filter((r) => !family.has(r.id));
+          if (sel) {
+            const next = { ...sel };
+            for (const id of family) delete next[id];
+            sel = Object.keys(next).length ? next : null;
+          }
+          selAnchor = null;
+        });
+      }
+
       function addRow() {
         const s = sheet();
-        mutate(() => s.rows.push({ id: uid() }));
-        const inputs = document.querySelectorAll("#main tbody tr:last-child input");
-        if (inputs[0]) inputs[0].focus();
+        const made = { id: uid() };
+        mutate(() => s.rows.push(made));
+        focusRow(made.id);
       }
 
       function addSheet() {
@@ -3365,13 +3666,16 @@
 
       function copyRowsTo(s, to) {
         const { pairs } = colPairs(s, to);
-        const made = s.rows
-          .filter((r) => sel[r.id])
-          .map((r) => {
-            const row = { id: uid() };
-            for (const [from, into] of pairs) if (r[from] !== undefined) row[into] = r[from];
-            return row;
-          });
+        const originals = s.rows.filter((r) => sel[r.id]);
+        const copiedIds = new Map(originals.map((r) => [r.id, uid()]));
+        const selectedIds = new Set(copiedIds.keys());
+        const made = originals.map((r) => {
+          const row = { id: copiedIds.get(r.id) };
+          for (const [from, into] of pairs) if (r[from] !== undefined) row[into] = r[from];
+          if (selectedIds.has(r.parentId)) row.parentId = copiedIds.get(r.parentId);
+          if (r.collapsed && originals.some((x) => x.parentId === r.id)) row.collapsed = true;
+          return row;
+        });
         // Land on the copies with them still selected: seeing the rows arrive beats being told they
         // did. Undo takes the whole paste back in one step.
         sheetId = to.id;

@@ -31,6 +31,9 @@ stores the target row's primary text, not a foreign key. Links render as chips y
 show a health dot when the row they point at is not done, and produce backlink badges on the target.
 Renaming a target leaves a visibly dangling link rather than corrupting the file.
 
+In table view, use the `+` action at the end of a row to add a nested sub-row. Sub-rows can nest to
+any depth, and the chevron beside a parent expands or hides its branch without removing any data.
+
 `⌘K` opens a command palette, `⌘Z` undoes, and the overview reads across every sheet for overall
 completion plus live "blocked" and "needs attention" lists.
 

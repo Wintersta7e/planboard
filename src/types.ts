@@ -11,6 +11,8 @@ export interface Column {
 
 export interface Row {
   id: string;
+  parentId?: string;
+  collapsed?: boolean;
   [columnId: string]: boolean | number | string | null | undefined;
 }
 
