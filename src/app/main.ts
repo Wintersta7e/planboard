@@ -2692,16 +2692,23 @@ $("#overview", HTMLElement).addEventListener("click", () => {
 });
 
 addEventListener("keydown", (event) => {
+  if (!event.metaKey && !event.ctrlKey) return;
   const isTyping =
     event.target instanceof Element && /^(?:INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+  // A dialog holds objects from the board it opened on: undo would swap the board out from
+  // under it, and the palette's commands would act behind it.
+  const isInDialog = document.querySelector("dialog[open]") !== null;
+  const key = event.key.toLowerCase();
+  if (key === "k") {
     event.preventDefault();
     if ($("#palDlg", HTMLDialogElement).open) $("#palDlg", HTMLDialogElement).close();
-    else openPalette();
-  } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+    else if (!isInDialog) openPalette();
+  } else if (key === "z" || key === "y") {
     if (isTyping) return; // let the field handle its own undo
-    event.preventDefault();
-    undo();
+    // Kept from the browser too: with the focus on no field, its own undo and redo still
+    // rewrite the field typed in last, which in a dialog is the dialog's.
+    if (key === "z" || isInDialog) event.preventDefault();
+    if (key === "z" && !isInDialog) undo();
   }
 });
 
