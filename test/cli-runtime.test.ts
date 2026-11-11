@@ -538,12 +538,15 @@ describe(runGameplanCli, () => {
       expect(listen).toHaveBeenNthCalledWith(2, 7778, "127.0.0.1", expect.any(Function));
     });
 
+    // Scripted for the same reason: a port found free and released can be taken by any other
+    // socket before the walk binds it, and the walk then rightly lands one port on.
     it("takes the port it was given when that one is free", async () => {
       expect.hasAssertions();
 
-      const free = await freePort();
+      const { listen, server } = scriptedServer("bound");
 
-      await expect(listenWithFallback(trackedServer(), free, false)).resolves.toBe(free);
+      await expect(listenWithFallback(server, 7777, false)).resolves.toBe(7777);
+      expect(listen).toHaveBeenCalledExactlyOnceWith(7777, "127.0.0.1", expect.any(Function));
     });
 
     // Asking for a port and being quietly served on a different one would be worse than a refusal.
