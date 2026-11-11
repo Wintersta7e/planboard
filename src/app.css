@@ -1580,7 +1580,7 @@ td.rowactions {
   font-size: 13px;
 }
 
-/* A missing project's name (project strip above), placed after .scard .nm, which it outranks. */
+/* The name of a project whose board is missing or invalid (project strip above), placed after .scard .nm, which it outranks. */
 .pcard.gone .nm {
   color: var(--faint);
 }

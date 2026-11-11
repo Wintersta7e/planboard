@@ -95,6 +95,7 @@ interface JsonShapes {
   board: GameplanFile;
   browse: Answer<BrowseResponse>;
   created: Answer<ProjectCreateResponse>;
+  failed: Partial<ErrorResponse>;
   projects: ProjectListResponse;
   removed: Answer<ProjectListResponse>;
 }
@@ -107,6 +108,7 @@ const fromJson = <K extends keyof JsonShapes>(_shape: K, json: unknown): JsonSha
 // instead of rebinding a module variable.
 interface AppState {
   DB: GameplanFile | undefined; // the whole gameplan.json
+  loadError: string | undefined; // why the server would not serve the board; DB is then unset
   REG: Registry; // project registry
   sheetId: string | undefined;
   view: ViewId;
@@ -134,6 +136,7 @@ interface AppState {
 }
 const state: AppState = {
   DB: undefined,
+  loadError: undefined,
   REG: { activeId: undefined, projects: [] },
   sheetId: undefined,
   view: "table",
@@ -1738,21 +1741,23 @@ function renderGraph(c: Caps, main: HTMLElement): void {
 // ================= overview =================
 type ProjectEntry = Registry["projects"][number];
 
+// A file that will not parse is there to be mended; one that is gone has to be found again.
+const projectMeta = (p: ProjectEntry): string => {
+  if (p.missing) return "file missing";
+  if (p.invalid) return "invalid";
+  return `${String(p.items)} items · ${String(p.sheets)} sheets`;
+};
+
 function projectSlot(p: ProjectEntry): HTMLDivElement {
   const isActive = p.id === state.REG.activeId;
   const slot = element("div", "pslot");
-  const b = element("button", `pcard${isActive ? " on" : ""}${p.missing ? " gone" : ""}`);
+  const hasNoBoard = p.missing || p.invalid;
+  const b = element("button", `pcard${isActive ? " on" : ""}${hasNoBoard ? " gone" : ""}`);
   const nm = element("div", "nm");
   if (isActive) nm.append(element("i"));
   nm.append(document.createTextNode(p.name));
   b.append(nm);
-  b.append(
-    element(
-      "div",
-      "meta",
-      p.missing ? "file missing" : `${String(p.items)} items · ${String(p.sheets)} sheets`,
-    ),
-  );
+  b.append(element("div", "meta", projectMeta(p)));
   b.title = p.path;
   if (!isActive) {
     b.addEventListener("click", () => {
@@ -2117,8 +2122,34 @@ function renderMain(c: Caps): void {
   window.scrollTo(scroll.windowX, scroll.windowY);
 }
 
+// The page without a board: the reason in the main area, and the overview's projects to move on.
+function renderLoadError(reason: string): void {
+  const active = state.REG.projects.find((p) => p.id === state.REG.activeId);
+  $("#proj", HTMLElement).textContent = active?.name ?? "";
+  $("#overview", HTMLElement).classList.toggle("on", state.dash);
+  for (const id of ["#views", "#tabs", "#sub"]) clear($(id, HTMLElement)).style.display = "none";
+  const main = clear($("#main", HTMLElement));
+  if (state.dash) {
+    const box = element("div");
+    box.id = "dash";
+    box.append(projectsSection());
+    main.append(box);
+    return;
+  }
+  const notice = element("div", "empty");
+  notice.role = "alert";
+  notice.append(element("i", undefined, "!"));
+  notice.append(element("p", undefined, reason));
+  if (active) notice.append(element("p", undefined, active.path));
+  main.append(notice);
+}
+
 function render(): void {
   readTheme();
+  if (state.loadError !== undefined) {
+    renderLoadError(state.loadError);
+    return;
+  }
   const c = caps();
   // a view whose shape has gone away falls back rather than rendering nothing
   if (
@@ -2487,7 +2518,16 @@ async function loadProjects(): Promise<void> {
 
 async function loadData(): Promise<void> {
   const response = await fetch("/api/data");
+  if (!response.ok) {
+    // No board in memory means nothing can be edited, so nothing is ever saved over the file.
+    const body = fromJson("failed", await replyJson(response));
+    state.DB = undefined;
+    state.etag = undefined;
+    state.loadError = or(body.error, `the board could not be read (${String(response.status)})`);
+    return;
+  }
   const board = fromJson("board", await response.json());
+  state.loadError = undefined;
   state.DB = board;
   state.etag = response.headers.get("ETag") ?? undefined;
   if (board.sheets.every((s) => s.id !== state.sheetId))
@@ -2829,7 +2869,9 @@ function toggleTheme(): void {
   render(); // re-reads --dark, then repaints every hue-derived colour for the new theme
 }
 async function toggleOverview(): Promise<void> {
-  if (!state.DB) return; // the overview summarises the board, so it waits until the board loads
+  // The overview summarises the board, so it waits until the board loads -- or until the server
+  // has said why it cannot, when the projects are the way on.
+  if (!state.DB && state.loadError === undefined) return;
   state.dash = !state.dash;
   if (state.dash) await loadProjects();
   render();
