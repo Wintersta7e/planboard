@@ -20,6 +20,7 @@
     "build:sea": "node scripts/build-sea.mjs",
     "build:sea:win": "node scripts/build-sea-win.mjs",
     "dev": "npm run build && node bin/gameplan.js --no-open",
+    "e2e": "node node_modules/@playwright/test/cli.js test",
     "format": "node node_modules/prettier/bin/prettier.cjs --write .",
     "format:check": "node node_modules/prettier/bin/prettier.cjs --check .",
     "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings 0",
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.0",
     "@types/node": "22.20.1",
     "@vitest/coverage-v8": "4.1.12",
     "esbuild": "0.28.1",

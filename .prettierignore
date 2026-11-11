@@ -5,3 +5,7 @@ src/fonts.css
 # so the formatter has to be told to leave it alone.
 CLAUDE.md
 docs/
+
+# Playwright run output.
+test-results/
+playwright-report/

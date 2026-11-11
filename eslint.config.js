@@ -6,7 +6,14 @@ export default tseslint.config(
   {
     // docs/ is local working material (never committed) and holds browser code from the design
     // handoff. It lives in the working tree, so the linter has to be told to skip it.
-    ignores: ["**/coverage/**", "**/dist/**", "**/node_modules/**", "docs/**"],
+    ignores: [
+      "**/coverage/**",
+      "**/dist/**",
+      "**/node_modules/**",
+      "docs/**",
+      "playwright-report/**",
+      "test-results/**",
+    ],
   },
   {
     files: ["**/*.{js,mjs}"],
