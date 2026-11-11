@@ -101,18 +101,31 @@ const trackedServer = (): http.Server => {
   return created;
 };
 
-// A server whose every listen() fails with `code`: EACCES and a run of taken ports cannot be
-// arranged on demand, and a real busy range would race other processes for those ports.
-const refusingServer = (code: string): { listen: MockInstance; server: http.Server } => {
+// A server whose listen() calls play out `outcomes` in turn, the last one repeating: an errno
+// code fails that call, "bound" succeeds without touching the network. EACCES and a run of taken
+// ports cannot be arranged on demand, and real ports would race other processes for them.
+const scriptedServer = (
+  ...outcomes: readonly string[]
+): { listen: MockInstance; server: http.Server } => {
   const server = trackedServer();
-  const listen = vi.spyOn(server, "listen").mockImplementation(() => {
+  let call = 0;
+  const listen = vi.spyOn(server, "listen").mockImplementation((...listenArguments: unknown[]) => {
+    const outcome = outcomes[Math.min(call, outcomes.length - 1)] ?? "bound";
+    call += 1;
     queueMicrotask(() => {
-      server.emit("error", Object.assign(new Error(`listen ${code}`), { code }));
+      if (outcome === "bound") {
+        (listenArguments.at(-1) as () => void)();
+      } else {
+        server.emit("error", Object.assign(new Error(`listen ${outcome}`), { code: outcome }));
+      }
     });
     return server;
   });
   return { listen, server };
 };
+
+const refusingServer = (code: string): { listen: MockInstance; server: http.Server } =>
+  scriptedServer(code);
 
 describe(parseArguments, () => {
   it("defaults to gameplan.json on port 7777 with the browser opened", () => {
@@ -419,12 +432,17 @@ describe(runGameplanCli, () => {
   describe(listenWithFallback, () => {
     // The default port being taken -- a second board, a stale process -- must not stop the tool
     // from opening. This is the whole reason a double-clicked .exe used to die in silence.
+    // Scripted, not real: a real taken port's neighbour can be held by any other socket on the
+    // machine, which made this walk land one port further on and the test fail now and then.
     it("steps past a busy default port", async () => {
       expect.hasAssertions();
 
-      const taken = await busyPort();
+      const { listen, server } = scriptedServer("EADDRINUSE", "bound");
 
-      await expect(listenWithFallback(trackedServer(), taken, false)).resolves.toBe(taken + 1);
+      await expect(listenWithFallback(server, 7777, false)).resolves.toBe(7778);
+      expect(listen).toHaveBeenCalledTimes(2);
+      expect(listen).toHaveBeenNthCalledWith(1, 7777, "127.0.0.1", expect.any(Function));
+      expect(listen).toHaveBeenNthCalledWith(2, 7778, "127.0.0.1", expect.any(Function));
     });
 
     it("takes the port it was given when that one is free", async () => {
