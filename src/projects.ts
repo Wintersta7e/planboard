@@ -59,6 +59,9 @@ export const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions =
 export const projectIdForPath = (filePath: string): string =>
   createHash("sha256").update(path.resolve(filePath)).digest("hex").slice(0, 16);
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const projectNameForPath = (filePath: string): string =>
   path.basename(path.dirname(path.resolve(filePath)));
 
@@ -73,6 +76,9 @@ export const readProjectRegistry = async (
   }
 };
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const writeProjectRegistry = async (
   registryPath: string,
   registry: ProjectRegistry,

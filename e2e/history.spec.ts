@@ -1,10 +1,30 @@
-import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import type { Page } from "@playwright/test";
+
+import { type Board, expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "Combat", f3: "building", id: "fe1" },
   { f1: "Boss fight", f4: "Combat", id: "fe2" },
   { f1: "Arena", id: "fe3" },
 ];
+
+/**
+Opens the seeded board with its first load held back, and returns what lets the load through.
+*/
+const openWithLoadHeld = async (board: Board, page: Page): Promise<() => void> => {
+  await seedRows(board, { features: FEATURES });
+  const { promise: held, resolve } = Promise.withResolvers<boolean>();
+  await page.route("**/api/data", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const loading = page.waitForRequest("**/api/data");
+  await page.goto(board.url, { waitUntil: "domcontentloaded" });
+  await loading;
+  return () => {
+    resolve(true);
+  };
+};
 
 test("the command palette filters rows and runs a command", async ({ board, page }) => {
   await seedRows(board, { features: FEATURES });
@@ -36,15 +56,7 @@ test("the command palette filters rows and runs a command", async ({ board, page
 });
 
 test("the palette waits for the board instead of failing", async ({ board, page }) => {
-  await seedRows(board, { features: FEATURES });
-  const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
-  await page.route("**/api/data", async (route) => {
-    await held;
-    await route.continue();
-  });
-  const loading = page.waitForRequest("**/api/data");
-  await page.goto(board.url, { waitUntil: "domcontentloaded" });
-  await loading;
+  const release = await openWithLoadHeld(board, page);
   const palette = page.locator("#palDlg");
 
   // Before the board arrives the shortcut and the button do nothing, as undo does.
@@ -52,7 +64,7 @@ test("the palette waits for the board instead of failing", async ({ board, page 
   await page.locator("#search").click();
   await expect(palette).toBeHidden();
 
-  release(true);
+  release();
   await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
@@ -63,15 +75,7 @@ test("the theme and overview buttons wait for the board instead of failing", asy
   board,
   page,
 }) => {
-  await seedRows(board, { features: FEATURES });
-  const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
-  await page.route("**/api/data", async (route) => {
-    await held;
-    await route.continue();
-  });
-  const loading = page.waitForRequest("**/api/data");
-  await page.goto(board.url, { waitUntil: "domcontentloaded" });
-  await loading;
+  const release = await openWithLoadHeld(board, page);
   const root = page.locator("html");
   const overview = page.locator("#overview");
 
@@ -81,7 +85,7 @@ test("the theme and overview buttons wait for the board instead of failing", asy
   await expect(root).not.toHaveAttribute("data-theme");
   await expect(overview).not.toHaveClass(/\bon\b/);
 
-  release(true);
+  release();
   await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
   await page.locator("#theme").click();
   await expect(root).toHaveAttribute("data-theme", /^(light|dark)$/);

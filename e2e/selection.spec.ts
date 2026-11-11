@@ -1,4 +1,7 @@
-import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import type { Page } from "@playwright/test";
+
+import type { Row } from "../src/types.js";
+import { type Board, expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "Arena one", id: "fe1" },
@@ -10,6 +13,16 @@ const FEATURES = [
 ];
 
 const grip = (rowId: string): string => `#main tbody tr[data-row-id="${rowId}"] td.grip`;
+
+/**
+Sets the selected rows' state to "live" through the bulk bar and returns the saved Features rows.
+*/
+const setSelectedLive = async (board: Board, page: Page): Promise<Row[] | undefined> => {
+  await page.locator("#bulk .states button", { hasText: "live" }).click();
+  await saved(page);
+  const data = await readJson(board);
+  return data.sheets.find((sheet) => sheet.id === "features")?.rows;
+};
 
 test("a shift-click range in a filtered sheet selects only the rows it spans", async ({
   board,
@@ -45,11 +58,7 @@ test("a row whose id is an Object.prototype name is selected only when it is pic
   await expect(page.locator("#bulk .count")).toHaveText("1 selected");
   await expect(page.locator("#main tbody tr.picked")).toHaveCount(1);
 
-  await page.locator("#bulk .states button", { hasText: "live" }).click();
-  await saved(page);
-  const data = await readJson(board);
-  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows;
-  expect(rows).toEqual([
+  expect(await setSelectedLive(board, page)).toEqual([
     { f1: "Arena one", f3: "live", id: "fe1" },
     { f1: "Boss one", id: "constructor" },
   ]);
@@ -76,11 +85,7 @@ test("a row whose id is __proto__ can be selected and bulk-edited alone", async 
   await expect(page.locator("#main tbody tr.picked")).toHaveCount(1);
   await expect(page.locator('#main tbody tr.picked[data-row-id="__proto__"]')).toHaveCount(1);
 
-  await page.locator("#bulk .states button", { hasText: "live" }).click();
-  await saved(page);
-  const data = await readJson(board);
-  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows;
-  expect(rows).toEqual([
+  expect(await setSelectedLive(board, page)).toEqual([
     { f1: "Arena one", id: "fe1" },
     { f1: "Boss one", f3: "live", id: "__proto__" },
   ]);

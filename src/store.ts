@@ -23,6 +23,7 @@ export const formatJson = (data: unknown): string => `${JSON.stringify(data, und
 The least a board can be and still load: an object with sheets. Structural on purpose -- column
 types, row shapes, ids and version belong to the board, not to the store. This exists only to
 stop a client replacing the plan with `null`, `[]` or `42` and losing it.
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export const isBoardShaped = (data: unknown): boolean =>
   typeof data === "object" &&

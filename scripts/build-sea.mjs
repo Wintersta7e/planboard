@@ -34,8 +34,9 @@ const run = async (command, commandArguments) =>
     });
   });
 
-const resolvePackageBin = async (packageName, binName) => {
-  const packageJsonPath = require.resolve(`${packageName}/package.json`);
+// The caller resolves the manifest with a literal specifier, so the dependency stays visible to
+// the unused-dependency check.
+const resolvePackageBin = async (packageJsonPath, packageName, binName) => {
   const packageRoot = path.dirname(packageJsonPath);
   const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
   const bin = packageJson.bin;
@@ -110,7 +111,11 @@ if (process.platform !== "win32") {
   await chmod(executablePath, 0o755);
 }
 
-const postjectCli = await resolvePackageBin("postject", "postject");
+const postjectCli = await resolvePackageBin(
+  require.resolve("postject/package.json"),
+  "postject",
+  "postject",
+);
 await run(process.execPath, [
   postjectCli,
   executablePath,

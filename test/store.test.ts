@@ -14,6 +14,25 @@ import { temporaryDirectory } from "./helpers.js";
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
+// A refused write must leave the board's bytes as they were and no temp file behind.
+const expectRefusedWriteKeepsBoard = async (
+  text: string,
+  error: string | (new (...arguments_: never[]) => Error),
+): Promise<void> => {
+  const directory = await temporaryDirectory();
+  const filePath = path.join(directory, "gameplan.json");
+  const original = '{\n  "sheets": []\n}\n';
+  await writeFile(filePath, original, "utf8");
+
+  await expect(writeBoardTextAtomic(filePath, text)).rejects.toThrow(error);
+
+  await expect(readFile(filePath, "utf8")).resolves.toBe(original);
+
+  const names = await readdir(directory);
+
+  expect(names.filter((name) => name.endsWith(".tmp"))).toStrictEqual([]);
+};
+
 const emptyBoard = { project: "DemoGame", sheets: [], version: 1 };
 
 describe("jSON store", () => {
@@ -61,18 +80,7 @@ describe("jSON store", () => {
   it("rejects malformed JSON without corrupting the existing board", async () => {
     expect.hasAssertions();
 
-    const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
-    const original = '{\n  "sheets": []\n}\n';
-    await writeFile(filePath, original, "utf8");
-
-    await expect(writeBoardTextAtomic(filePath, "{ nope")).rejects.toThrow(SyntaxError);
-
-    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
-
-    const names = await readdir(directory);
-
-    expect(names.filter((name) => name.endsWith(".tmp"))).toStrictEqual([]);
+    await expectRefusedWriteKeepsBoard("{ nope", SyntaxError);
   });
 
   it("creates the parent directory a nested board asks for", async () => {
@@ -112,18 +120,7 @@ describe("board shape guard", () => {
   it("leaves the board byte-for-byte intact when a write is refused", async () => {
     expect.hasAssertions();
 
-    const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
-    const original = '{\n  "sheets": []\n}\n';
-    await writeFile(filePath, original, "utf8");
-
-    await expect(writeBoardTextAtomic(filePath, "null")).rejects.toThrow('"sheets"');
-
-    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
-
-    const names = await readdir(directory);
-
-    expect(names.filter((name) => name.endsWith(".tmp"))).toStrictEqual([]);
+    await expectRefusedWriteKeepsBoard("null", '"sheets"');
   });
 });
 

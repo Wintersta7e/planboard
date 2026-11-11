@@ -195,6 +195,21 @@ const expectJsonError = async (response: Response): Promise<void> => {
 
 const sampleBoard = { project: "DemoGame", sheets: [], version: 1 };
 
+// A server whose board already holds the sample, plus that board's bytes to compare against.
+const startServerWithBoard = async (): Promise<Harness & { before: Buffer }> => {
+  const harness = await startServer();
+  await putBoard(harness.url, JSON.stringify(sampleBoard));
+  return { ...harness, before: await readFile(harness.filePath) };
+};
+
+// A server and a plain file beside its board, for paths that must name a directory.
+const startServerWithPlainFile = async (): Promise<Harness & { plainFile: string }> => {
+  const harness = await startServer();
+  const plainFile = path.join(harness.dir, "not-a-dir");
+  await writeFile(plainFile, "x", "utf8");
+  return { ...harness, plainFile };
+};
+
 describe("/ via GET", () => {
   it("serves the app html", async () => {
     expect.hasAssertions();
@@ -447,9 +462,7 @@ describe("/api/browse via GET", () => {
   it("rejects a dir nested inside a file with 400", async () => {
     expect.hasAssertions();
 
-    const { dir, url } = await startServer();
-    const filePath = path.join(dir, "not-a-dir");
-    await writeFile(filePath, "x", "utf8");
+    const { plainFile: filePath, url } = await startServerWithPlainFile();
 
     const response = await browse(url, path.join(filePath, "under"));
 
@@ -459,9 +472,7 @@ describe("/api/browse via GET", () => {
   it("rejects a file path with 400", async () => {
     expect.hasAssertions();
 
-    const { dir, url } = await startServer();
-    const filePath = path.join(dir, "not-a-dir");
-    await writeFile(filePath, "x", "utf8");
+    const { plainFile: filePath, url } = await startServerWithPlainFile();
 
     const response = await browse(url, filePath);
 
@@ -645,9 +656,7 @@ describe("/api/data via PUT", () => {
   it("rejects malformed JSON with 400 and leaves the file byte-for-byte intact", async () => {
     expect.hasAssertions();
 
-    const { dir, filePath, url } = await startServer();
-    await putBoard(url, JSON.stringify(sampleBoard));
-    const before = await readFile(filePath);
+    const { before, dir, filePath, url } = await startServerWithBoard();
 
     const response = await putBoard(url, '{"sheets": [ nope');
 
@@ -661,9 +670,7 @@ describe("/api/data via PUT", () => {
   it("rejects an empty body with 400", async () => {
     expect.hasAssertions();
 
-    const { filePath, url } = await startServer();
-    await putBoard(url, JSON.stringify(sampleBoard));
-    const before = await readFile(filePath);
+    const { before, filePath, url } = await startServerWithBoard();
 
     const response = await putBoard(url, "");
 
@@ -677,9 +684,7 @@ describe("/api/data via PUT", () => {
     async (body) => {
       expect.hasAssertions();
 
-      const { dir, filePath, url } = await startServer();
-      await putBoard(url, JSON.stringify(sampleBoard));
-      const before = await readFile(filePath);
+      const { before, dir, filePath, url } = await startServerWithBoard();
 
       const response = await putBoard(url, body);
 
@@ -775,9 +780,7 @@ describe("/api/data via PUT", () => {
   it("survives a client that dies mid-PUT", async () => {
     expect.hasAssertions();
 
-    const { dir, filePath, port, url } = await startServer();
-    await putBoard(url, JSON.stringify(sampleBoard));
-    const before = await readFile(filePath);
+    const { before, dir, filePath, port, url } = await startServerWithBoard();
 
     await abortMidRequest(
       port,
@@ -1031,9 +1034,7 @@ describe("/api/projects via POST", () => {
   it("rejects a file path instead of a directory with 400", async () => {
     expect.hasAssertions();
 
-    const { dir, url } = await startServer();
-    const filePath = path.join(dir, "not-a-dir");
-    await writeFile(filePath, "x", "utf8");
+    const { plainFile: filePath, url } = await startServerWithPlainFile();
 
     const response = await postProject(url, filePath);
 
@@ -1326,9 +1327,7 @@ describe("mutating request guards", () => {
   it("rejects text/plain on PUT /api/data with 415", async () => {
     expect.hasAssertions();
 
-    const { filePath, url } = await startServer();
-    await putBoard(url, JSON.stringify(sampleBoard));
-    const before = await readFile(filePath);
+    const { before, filePath, url } = await startServerWithBoard();
 
     const response = await fetch(`${url}/api/data`, {
       body: JSON.stringify({ project: "Pwned", sheets: [], version: 1 }),
@@ -1380,9 +1379,7 @@ describe("mutating request guards", () => {
   it("rejects a write that carries no Content-Type at all with 415", async () => {
     expect.hasAssertions();
 
-    const { filePath, port, url } = await startServer();
-    await putBoard(url, JSON.stringify(sampleBoard));
-    const before = await readFile(filePath);
+    const { before, filePath, port } = await startServerWithBoard();
     const body = '{"project":"pwned","sheets":[],"version":1}';
 
     const response = await rawRequest(
@@ -1505,9 +1502,7 @@ describe("routing", () => {
     async (method) => {
       expect.hasAssertions();
 
-      const { filePath, url } = await startServer();
-      await putBoard(url, JSON.stringify(sampleBoard));
-      const before = await readFile(filePath);
+      const { before, filePath, url } = await startServerWithBoard();
 
       const response = await fetch(`${url}/api/data`, { body: "[]", method });
 
@@ -1600,9 +1595,7 @@ describe("host allowlist", () => {
   it("refuses a write from a forged host and leaves the board untouched", async () => {
     expect.hasAssertions();
 
-    const { filePath, port, url } = await startServer();
-    await putBoard(url, JSON.stringify(sampleBoard));
-    const before = await readFile(filePath);
+    const { before, filePath, port } = await startServerWithBoard();
     const body = '{"project":"pwned","sheets":[],"version":1}';
 
     const response = await rawRequest(

@@ -8,6 +8,9 @@ import { createGameplanServer } from "./http.js";
 import { registerProject } from "./projects.js";
 import { ensureBoardFile, resolveBoardPath } from "./store.js";
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export interface ParsedArguments {
   fileName: string;
   help: boolean;
@@ -40,20 +43,30 @@ export interface GameplanCliResult {
   server: http.Server | undefined;
 }
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export interface BrowserOpener {
   args: string[];
   command: string;
 }
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export interface BrowserPlatform {
   isWsl: boolean;
   platform: NodeJS.Platform;
 }
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export type LaunchCommand = (command: string, commandArguments: readonly string[]) => void;
 
 /**
 A rejected command line. Reported on stderr with an exit code, never as a stack trace.
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export class UsageError extends Error {}
 
@@ -122,6 +135,9 @@ const applyFlag = (parsed: ParsedArguments, argv: readonly string[], index: numb
   }
 };
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const parseArguments = (argv: readonly string[]): ParsedArguments => {
   const parsed: ParsedArguments = {
     fileName: DEFAULT_FILE,
@@ -142,6 +158,9 @@ export const parseArguments = (argv: readonly string[]): ParsedArguments => {
   return parsed;
 };
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const detectBrowserOpener = (url: string, target: BrowserPlatform): BrowserOpener => {
   if (target.platform === "win32") {
     return { args: ["/c", "start", "", url], command: "cmd.exe" };
@@ -159,9 +178,15 @@ export const detectBrowserOpener = (url: string, target: BrowserPlatform): Brows
   return { args: [url], command: "xdg-open" };
 };
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const isWslProcVersion = (procVersion: string): boolean =>
   procVersion.toLowerCase().includes("microsoft");
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const currentBrowserPlatform = (): BrowserPlatform => ({
   isWsl: existsSync("/proc/version") && isWslProcVersion(readFileSync("/proc/version", "utf8")),
   platform: process.platform,
@@ -173,6 +198,9 @@ const spawnDetached: LaunchCommand = (command, commandArguments) => {
   });
 };
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export const openBrowser = (url: string, launch: LaunchCommand = spawnDetached): void => {
   const opener = detectBrowserOpener(url, currentBrowserPlatform());
   launch(opener.command, opener.args);
@@ -203,6 +231,7 @@ the error closes before anyone can read it.
 
 An explicit --port is never second-guessed. If you named a port you want that port, and being
 quietly served somewhere else would be worse than being told no.
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export const listenWithFallback = async (
   server: http.Server,

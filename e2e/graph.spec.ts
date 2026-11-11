@@ -1,7 +1,19 @@
 import { writeFile } from "node:fs/promises";
 
-import type { GameplanFile } from "../src/types.js";
-import { expect, readJson, seedRows, test } from "./fixtures.js";
+import type { Locator, Page } from "@playwright/test";
+
+import type { GameplanFile, Row } from "../src/types.js";
+import { type Board, expect, readJson, seedRows, test } from "./fixtures.js";
+
+/**
+Opens the graph view of a Features sheet holding these rows.
+*/
+const openGraph = async (board: Board, page: Page, features: Row[]): Promise<Locator> => {
+  await seedRows(board, { features });
+  await page.goto(board.url);
+  await page.getByRole("button", { name: "⋔ graph" }).click();
+  return page.locator("#graphwrap");
+};
 
 // A sheet that links to itself but has no select column, so it has no state to read. Its note
 // column's id is the text a missing column id turns into when used as a key.
@@ -40,17 +52,11 @@ test("Object.prototype names as row ids or blocker names do not move graph nodes
   board,
   page,
 }) => {
-  await seedRows(board, {
-    features: [
-      { f1: "Build", id: "constructor" },
-      { f1: "Ship", f4: "Build", id: "fe2" },
-      { f1: "Polish", f4: "toString", id: "fe3" },
-    ],
-  });
-  await page.goto(board.url);
-
-  await page.getByRole("button", { name: "⋔ graph" }).click();
-  const graph = page.locator("#graphwrap");
+  const graph = await openGraph(board, page, [
+    { f1: "Build", id: "constructor" },
+    { f1: "Ship", f4: "Build", id: "fe2" },
+    { f1: "Polish", f4: "toString", id: "fe3" },
+  ]);
   // Build and Polish start the chain (Polish names no row), Ship waits one step behind Build.
   const node = (name: string) => graph.locator(".node", { hasText: name });
   await expect(node("Build")).toHaveCSS("left", "12px");
@@ -63,17 +69,11 @@ test("Object.prototype names as row ids or blocker names do not move graph nodes
 });
 
 test("a row whose id is __proto__ takes its own place in the graph", async ({ board, page }) => {
-  await seedRows(board, {
-    features: [
-      { f1: "Build", id: "__proto__" },
-      { f1: "Ship", f4: "Build", id: "fe2" },
-      { f1: "Polish", f4: "Ship", id: "fe3" },
-    ],
-  });
-  await page.goto(board.url);
-
-  await page.getByRole("button", { name: "⋔ graph" }).click();
-  const graph = page.locator("#graphwrap");
+  const graph = await openGraph(board, page, [
+    { f1: "Build", id: "__proto__" },
+    { f1: "Ship", f4: "Build", id: "fe2" },
+    { f1: "Polish", f4: "Ship", id: "fe3" },
+  ]);
   const node = (name: string) => graph.locator(".node", { hasText: name });
   await expect(node("Build")).toHaveCSS("left", "12px");
   await expect(node("Ship")).toHaveCSS("left", "262px");

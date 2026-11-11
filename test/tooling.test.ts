@@ -1,8 +1,13 @@
+import { spawnSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
+
+import { temporaryDirectory } from "./helpers.js";
 
 const readRepositoryFile = (path: string): string =>
   readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -149,4 +154,109 @@ describe("tooling configuration", () => {
     expect(files.length, `${String(files.length)} files scanned`).toBeGreaterThan(0);
     expect(hits.map((hit) => hit.startsWith(ruled))).toStrictEqual([true]);
   });
+});
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+// Runs one of the repo's own tools the way its npm script does, from `cwd`.
+const runTool = (
+  script: string,
+  arguments_: readonly string[],
+  cwd = ROOT,
+): { output: string; status: number | null; stdout: string } => {
+  const result = spawnSync(process.execPath, [path.join(ROOT, script), ...arguments_], {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return {
+    output: `${result.stdout}${result.stderr}`,
+    status: result.status,
+    stdout: result.stdout,
+  };
+};
+
+const KNIP = "node_modules/knip/bin/knip.js";
+const DEPCRUISE = "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs";
+const JSCPD = "node_modules/jscpd/run-jscpd.js";
+const CRUISED = ["src", "e2e", "test", "scripts", "bin"];
+
+describe("hygiene gates", () => {
+  // Both passes: the whole repo, where tests are entries, then only what ships.
+  it.each([[[]], [["--strict"]]])(
+    "finds no dead file, export or dependency (knip %j)",
+    (mode: string[]) => {
+      expect.hasAssertions();
+
+      const config = JSON.parse(readRepositoryFile("knip.json")) as { entry: string[] };
+      const { output, status, stdout } = runTool(KNIP, [...mode, "--reporter", "json"]);
+      const report = JSON.parse(stdout) as { issues: unknown[] };
+
+      expect(config.entry.length).toBeGreaterThan(0);
+      expect({ issues: report.issues, output, status }).toMatchObject({ issues: [], status: 0 });
+    },
+    120_000,
+  );
+
+  it("cruises every module without a forbidden dependency", () => {
+    expect.hasAssertions();
+
+    const { output, status, stdout } = runTool(DEPCRUISE, [...CRUISED, "--output-type", "json"]);
+    const { summary } = JSON.parse(stdout) as {
+      summary: { error: number; totalCruised: number };
+    };
+
+    expect(summary.totalCruised).toBeGreaterThan(0);
+    expect({ errors: summary.error, output, status }).toMatchObject({ errors: 0, status: 0 });
+  }, 120_000);
+
+  // The rule sees paths relative to where it runs, so the fixture tree is built outside the repo.
+  it("refuses a Node import from the browser app", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    await mkdir(path.join(directory, "src", "app"), { recursive: true });
+    await writeFile(
+      path.join(directory, "src", "app", "leak.ts"),
+      'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n',
+    );
+    await writeFile(path.join(directory, "tsconfig.json"), "{}\n");
+
+    const cruise = ["--config", path.join(ROOT, ".dependency-cruiser.mjs"), "src"];
+    const { stdout } = runTool(DEPCRUISE, [...cruise, "--output-type", "json"], directory);
+    const { summary } = JSON.parse(stdout) as {
+      summary: { violations: { from: string; rule: { name: string }; to: string }[] };
+    };
+
+    expect(
+      summary.violations.map((violation) => [violation.rule.name, violation.from, violation.to]),
+    ).toContainEqual(["app-stays-in-the-browser", "src/app/leak.ts", "fs"]);
+
+    // The JSON reporter always exits 0; the gate's own reporter is what fails the build.
+    const gate = runTool(DEPCRUISE, cruise, directory);
+
+    expect(gate.status).not.toBe(0);
+    expect(gate.output).toContain("app-stays-in-the-browser");
+  }, 120_000);
+
+  it("keeps duplicated code under the threshold", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const { output, status } = runTool(JSCPD, ["--reporters", "json", "--output", directory]);
+    const report = JSON.parse(
+      await readFile(path.join(directory, "jscpd-report.json"), "utf8"),
+    ) as {
+      statistics: { total: { percentage: number; sources: number } };
+    };
+    const config = JSON.parse(readRepositoryFile(".jscpd.json")) as {
+      minTokens: number;
+      threshold: number;
+    };
+
+    expect(config).toMatchObject({ minTokens: 50, threshold: 1 });
+    expect(report.statistics.total.sources).toBeGreaterThan(0);
+    expect(report.statistics.total.percentage).toBeLessThanOrEqual(config.threshold);
+    expect({ output, status }).toMatchObject({ status: 0 });
+  }, 120_000);
 });

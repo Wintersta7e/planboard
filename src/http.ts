@@ -281,6 +281,7 @@ Quick-jump targets for the folder picker: the drives on Windows, root and home e
 
 The platform and the existence check are arguments rather than read from `process` and `fs` here,
 because the drive scan can never execute on the machine that tests it. Exported for that reason.
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export const browseRootsFor = async (
   platform: NodeJS.Platform,

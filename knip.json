@@ -1,0 +1,5 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/cli.ts!", "src/app/main.ts!", "scripts/*.mjs", "e2e/playwright.config.ts"],
+  "project": ["{bin,src}/**/*.{js,ts}!", "{e2e,scripts,test}/**/*.{mjs,ts}", "*.{js,mjs,ts}"]
+}

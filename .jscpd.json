@@ -1,0 +1,6 @@
+{
+  "minTokens": 50,
+  "threshold": 1,
+  "path": ["src", "test", "e2e", "scripts", "bin"],
+  "gitignore": true
+}
