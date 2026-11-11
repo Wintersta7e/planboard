@@ -217,3 +217,44 @@ test("the arrow keys move between lines of a multi-line cell and leave it from i
   await saved(page);
   expect(await featureRows(board)).toContainEqual({ f1: "Arena", f5: "two\nthree", id: "fe2" });
 });
+
+test("a link to a sheet named by numbers resolves and follows a rename", async ({
+  board,
+  page,
+}) => {
+  // The only column of Levels is a number column, so it names its rows and holds JSON numbers,
+  // while the link that points at a level stores the text it was picked as.
+  const data = await readJson(board);
+  for (const sheet of data.sheets) {
+    sheet.rows = [];
+    if (sheet.id !== "features") continue;
+    sheet.columns.push({ id: "f6", name: "Level", ref: "levels", type: "ref", w: 120 });
+    sheet.rows = [{ f1: "Combat", f6: "12", id: "fe1" }];
+  }
+  data.sheets.push({
+    columns: [{ id: "l1", name: "Level", type: "number", w: 90 }],
+    id: "levels",
+    name: "Levels",
+    rows: [{ id: "lv1", l1: 12 }],
+  });
+  await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
+  await page.goto(board.url);
+  const chip = page.locator('#main tbody tr[data-row-id="fe1"] td[data-col-id="f6"] .refchip');
+
+  await expect(chip).toHaveClass("refchip");
+  await page.getByRole("tab", { name: /Levels/ }).click();
+  await expect(page.locator('#main tbody tr[data-row-id="lv1"] .backlink')).toHaveText("↰ 1");
+  const level = page.locator('#main tbody tr[data-row-id="lv1"] input[aria-label="Level"]');
+  await level.fill("13");
+  await level.blur();
+  await saved(page);
+
+  const after = await readJson(board);
+  expect(after.sheets.find((sheet) => sheet.id === "levels")?.rows).toEqual([
+    { id: "lv1", l1: 13 },
+  ]);
+  expect(await featureRows(board)).toEqual([{ f1: "Combat", f6: "13", id: "fe1" }]);
+  await page.getByRole("tab", { name: /Features/ }).click();
+  await expect(chip).toHaveClass("refchip");
+  await expect(chip).toHaveText("13");
+});

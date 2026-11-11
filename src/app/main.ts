@@ -276,12 +276,16 @@ const stateCol = (s: Sheet): Column | undefined => {
 // A sheet whose columns were all deleted has none.
 const primaryText = (s: Sheet): Column | undefined =>
   s.columns.find((c) => c.type === "text" || c.type === "ref") ?? s.columns[0];
-const referenceValues = (targetId: string | undefined): Cell[] => {
+// A link stores its target's name as text, but a sheet named by a number column holds numbers,
+// so a link and the name it points at are always compared as text.
+const linkText = (value: Cell): string => String(value ?? "");
+const referenceValues = (targetId: string | undefined): string[] => {
   const t = loadedBoard().sheets.find((s) => s.id === targetId);
   if (!t) return [];
   const p = primaryText(t);
   // A sheet whose every column was deleted leaves nothing to link to.
-  return p ? [...new Set(t.rows.map((r) => r[p.id]).filter(Boolean))] : [];
+  const names = p ? t.rows.map((r) => r[p.id]).filter(Boolean) : [];
+  return [...new Set(names.map((name) => linkText(name)))];
 };
 // q holds what the user typed, case and all -- it is shown back in the filter box, and
 // jumping through a link seeds it with the target's real name. Matching lowercases here.
@@ -308,7 +312,7 @@ const backlinksFor = (s: Sheet, value: Cell): Backlinks => {
   for (const other of loadedBoard().sheets) {
     for (const c of other.columns) {
       if (c.type !== "ref" || c.ref !== s.id) continue;
-      const n = other.rows.filter((r) => r[c.id] === value).length;
+      const n = other.rows.filter((r) => linkText(r[c.id]) === linkText(value)).length;
       if (!n) continue;
       count += n;
       first = or(first, other.id);
@@ -326,7 +330,7 @@ const renameReferences = (target: Sheet, from: Cell, to: Cell): number => {
     for (const c of other.columns) {
       if (c.type !== "ref" || c.ref !== target.id) continue;
       for (const row of other.rows) {
-        if (row[c.id] !== from) continue;
+        if (linkText(row[c.id]) !== linkText(from)) continue;
         row[c.id] = to;
         moved += 1;
       }
@@ -719,7 +723,7 @@ function blockerState(target: Sheet | undefined, v: Cell): Cell {
   if (!target || !v) return undefined;
   const tp = primaryText(target);
   const tsc = stateCol(target);
-  const trow = target.rows.find((x) => x[present(tp).id] === v);
+  const trow = target.rows.find((x) => linkText(x[present(tp).id]) === linkText(v));
   const st = trow && tsc ? trow[tsc.id] : undefined;
   return st && !isDone(st) ? st : undefined;
 }
@@ -741,7 +745,7 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
   const v = or(r[c.id], "");
   const values = referenceValues(c.ref);
   const target = loadedBoard().sheets.find((x) => x.id === c.ref);
-  const isDangling = !!v && !values.includes(v);
+  const isDangling = !!v && !values.includes(linkText(v));
 
   const warnState = isDangling ? undefined : blockerState(target, v);
 
@@ -763,7 +767,7 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
 
   const picker = element("select");
   picker.append(new Option("—", ""));
-  for (const o of values) picker.append(new Option(String(o), String(o)));
+  for (const o of values) picker.append(new Option(o, o));
   picker.value = String(v);
   picker.setAttribute("aria-label", c.name);
   picker.addEventListener("change", () => {
@@ -868,7 +872,7 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     // Same undo step as the rename itself — the snapshot was taken before the first keystroke.
     if (c === pt && before && input.value && before !== input.value) {
       // While another row still has the old name, its links may mean that row: leave them.
-      const isShared = s.rows.some((x) => x !== r && x[c.id] === before);
+      const isShared = s.rows.some((x) => x !== r && linkText(x[c.id]) === linkText(before));
       const left = isShared ? backlinksFor(s, before).count : 0;
       if (!isShared) renameReferences(s, before, input.value);
       else if (left === 1)
@@ -1443,7 +1447,9 @@ const referrers = (s: Sheet, name: string): { sheet: Sheet; row: Row }[] =>
     other.columns
       .filter((col) => col.type === "ref" && col.ref === s.id)
       .flatMap((col) =>
-        other.rows.filter((rr) => rr[col.id] === name).map((row) => ({ row, sheet: other })),
+        other.rows
+          .filter((rr) => linkText(rr[col.id]) === name)
+          .map((row) => ({ row, sheet: other })),
       ),
   );
 
@@ -1798,7 +1804,7 @@ function blockedBy(s: Sheet, c: Column): ListEntry[] {
   for (const r of s.rows) {
     const v = r[c.id];
     if (!v) continue;
-    const trow = target.rows.find((x) => x[present(tp).id] === v);
+    const trow = target.rows.find((x) => linkText(x[present(tp).id]) === linkText(v));
     if (!trow || isDone(trow[tsc.id])) continue;
     blocked.push({
       sheet: s,
