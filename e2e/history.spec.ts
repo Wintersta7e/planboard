@@ -11,6 +11,8 @@ test("the command palette filters rows and runs a command", async ({ board, page
   await page.goto(board.url);
   const palette = page.locator("#palDlg");
   const query = page.locator("#palQ");
+  // The palette lists the loaded board, so the first shortcut waits until the board is drawn.
+  await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
 
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
