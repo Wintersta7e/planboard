@@ -9,19 +9,17 @@ import { defineConfig } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-// The files already held to the full rule set. The browser app follows.
+// The files held to the full rule set.
 const FULL = [
   "bin/**/*.js",
   "e2e/**/*.ts",
   "eslint.config.js",
   "scripts/**/*.mjs",
   "src/*.ts",
-  "src/app/tree.ts",
+  "src/app/**/*.ts",
   "test/**/*.ts",
   "vitest.config.ts",
 ];
-// The browser app, held to unicorn so far; the rest of the full set follows.
-const APP = ["src/app/**/*.ts"];
 
 export default defineConfig(
   {
@@ -117,14 +115,6 @@ export default defineConfig(
     },
   },
   {
-    files: APP,
-    extends: [unicorn.configs.recommended],
-    rules: {
-      // As in the full set above: fights Prettier. 2 findings in the browser app.
-      "unicorn/no-nested-ternary": "off",
-    },
-  },
-  {
     // A function handed to `page.evaluate` runs in the page, where the browser's globals exist.
     files: ["e2e/**/*.ts"],
     rules: {
@@ -154,7 +144,7 @@ export default defineConfig(
     },
   },
   {
-    files: [...FULL, ...APP],
+    files: FULL,
     extends: [prettier],
   },
 );
