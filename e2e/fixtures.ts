@@ -23,6 +23,8 @@ const BIN = fileURLToPath(new URL("../bin/gameplan.js", import.meta.url));
 const READY_TIMEOUT_MS = 15_000;
 // The port the user's own gameplan runs on. A test server there would block it.
 const RESERVED_PORT = 7777;
+// How many starts may lose their port to another process before the failure is reported.
+const MAX_START_ATTEMPTS = 5;
 
 const listenOnAnyPort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -37,7 +39,7 @@ const listenOnAnyPort = (): Promise<number> =>
     });
   });
 
-const freePort = async (): Promise<number> => {
+export const freePort = async (): Promise<number> => {
   let port: number;
   do {
     port = await listenOnAnyPort();
@@ -66,17 +68,67 @@ const waitUntilReady = (child: ChildProcess, url: string): Promise<void> =>
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
     });
-    child.once("exit", (code) => {
+    // "close", not "exit": it fires once stderr is drained, so the reason is in the message.
+    child.once("close", (code) => {
       clearTimeout(timer);
       reject(new Error(`gameplan exited with ${String(code)} before it was ready: ${stderr}`));
     });
   });
 
-const stop = async (child: ChildProcess): Promise<void> => {
+export const stop = async (child: ChildProcess): Promise<void> => {
   if (child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, "exit");
   child.kill("SIGTERM");
   await exited;
+};
+
+/**
+A running gameplan and the address it serves.
+*/
+export interface Started {
+  child: ChildProcess;
+  url: string;
+}
+
+const spawnGameplan = (directory: string, file: string, port: number): ChildProcess =>
+  // The registry lives under these; pointing all three into the temp dir keeps the user's
+  // real project list out of reach on every platform.
+  spawn(process.execPath, [BIN, "--no-open", "--port", String(port), "--file", file], {
+    cwd: directory,
+    env: {
+      ...process.env,
+      APPDATA: path.join(directory, "appdata"),
+      HOME: path.join(directory, "home"),
+      XDG_CONFIG_HOME: path.join(directory, "config"),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+/**
+Starts a gameplan serving `file`, on a port taken from `nextPort`.
+
+A picked port is free only until the probe closes; another process can bind it before the server
+does. The CLI cannot bind port 0 and report the port it got, so a start that loses that race is
+retried on a fresh port, a bounded number of times.
+*/
+export const startGameplan = async (
+  directory: string,
+  file: string,
+  nextPort: () => Promise<number> = freePort,
+): Promise<Started> => {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await nextPort();
+    const url = `http://127.0.0.1:${String(port)}`;
+    const child = spawnGameplan(directory, file, port);
+    try {
+      await waitUntilReady(child, url);
+      return { child, url };
+    } catch (error) {
+      await stop(child);
+      const hasLostThePort = error instanceof Error && error.message.includes("EADDRINUSE");
+      if (!hasLostThePort || attempt >= MAX_START_ATTEMPTS) throw error;
+    }
+  }
 };
 
 // Collects everything the page reports as broken. Read in the board fixture's teardown, so any
@@ -97,30 +149,15 @@ export const test = base.extend<{ board: Board }>({
     const errors = watchPageErrors(page);
     const directory = await mkdtemp(path.join(tmpdir(), "gameplan-e2e-"));
     const file = path.join(directory, "gameplan.json");
-    const port = await freePort();
-    const url = `http://127.0.0.1:${String(port)}`;
-    // The registry lives under these; pointing all three into the temp dir keeps the user's
-    // real project list out of reach on every platform.
-    const child = spawn(
-      process.execPath,
-      [BIN, "--no-open", "--port", String(port), "--file", file],
-      {
-        cwd: directory,
-        env: {
-          ...process.env,
-          APPDATA: path.join(directory, "appdata"),
-          HOME: path.join(directory, "home"),
-          XDG_CONFIG_HOME: path.join(directory, "config"),
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
     try {
-      await waitUntilReady(child, url);
-      await use({ file, readBoard: () => readFile(file, "utf8"), url });
-      expect(errors, "the page reported errors").toEqual([]);
+      const { child, url } = await startGameplan(directory, file);
+      try {
+        await use({ file, readBoard: () => readFile(file, "utf8"), url });
+        expect(errors, "the page reported errors").toEqual([]);
+      } finally {
+        await stop(child);
+      }
     } finally {
-      await stop(child);
       await rm(directory, { force: true, recursive: true });
     }
   },
