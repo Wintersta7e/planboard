@@ -20,6 +20,8 @@ const FULL = [
   "test/**/*.ts",
   "vitest.config.ts",
 ];
+// The browser app, held to unicorn so far; the rest of the full set follows.
+const APP = ["src/app/**/*.ts"];
 
 export default defineConfig(
   {
@@ -115,6 +117,14 @@ export default defineConfig(
     },
   },
   {
+    files: APP,
+    extends: [unicorn.configs.recommended],
+    rules: {
+      // As in the full set above: fights Prettier. 2 findings in the browser app.
+      "unicorn/no-nested-ternary": "off",
+    },
+  },
+  {
     // A function handed to `page.evaluate` runs in the page, where the browser's globals exist.
     files: ["e2e/**/*.ts"],
     rules: {
@@ -144,7 +154,7 @@ export default defineConfig(
     },
   },
   {
-    files: FULL,
+    files: [...FULL, ...APP],
     extends: [prettier],
   },
 );
