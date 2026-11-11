@@ -83,15 +83,43 @@ const sendJsonError = (response: ServerResponse, code: number, message: string):
   );
 };
 
+/**
+The most a request body may hold. Far above any real board, and far below the string length at
+which collecting it would crash the process.
+*/
+const MAX_BODY_BYTES = 64 * 1024 * 1024;
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("request body too large");
+  }
+}
+
+// Refuses a declared length over the cap before reading a byte, and an undeclared one (chunked) as
+// soon as the count passes it; what was collected is dropped either way.
 const readRequestBody = async (request: IncomingMessage): Promise<string> =>
   new Promise((resolve, reject) => {
-    let body = "";
-    request.setEncoding("utf8");
-    request.on("data", (chunk: string) => {
-      body += chunk;
-    });
+    if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) {
+      reject(new BodyTooLargeError());
+      return;
+    }
+
+    let chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        request.off("data", onData);
+        chunks = [];
+        reject(new BodyTooLargeError());
+        return;
+      }
+
+      chunks.push(chunk);
+    };
+    request.on("data", onData);
     request.on("end", () => {
-      resolve(body);
+      resolve(Buffer.concat(chunks).toString("utf8"));
     });
     request.on("error", (error: Error) => {
       reject(error);
@@ -131,8 +159,7 @@ const hasJsonContentType = (request: IncomingMessage): boolean => {
   return mediaType?.trim().toLowerCase() === "application/json";
 };
 
-const parseJsonBody = async (request: IncomingMessage): Promise<unknown> =>
-  JSON.parse(await readRequestBody(request)) as unknown;
+const parseJsonBody = (body: string): unknown => JSON.parse(body) as unknown;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -405,23 +432,49 @@ interface RouteContext {
 
 type RouteHandler = (context: RouteContext) => Promise<void>;
 
+interface BodyRouteContext extends RouteContext {
+  body: string;
+}
+
+type BodyRouteHandler = (context: BodyRouteContext) => Promise<void>;
+
 // application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
+// Every route that takes a body comes through here, so this is also where the body is read.
 const requireJson =
-  (handler: RouteHandler): RouteHandler =>
+  (handler: BodyRouteHandler): RouteHandler =>
   async (context) => {
     if (!hasJsonContentType(context.request)) {
       send(context.response, 415, "text/plain", "unsupported media type");
       return;
     }
 
-    await handler(context);
+    let body: string;
+    try {
+      body = await readRequestBody(context.request);
+    } catch (error) {
+      if (!(error instanceof BodyTooLargeError)) {
+        throw error;
+      }
+
+      // Close rather than drain whatever the client is still sending.
+      send(
+        context.response,
+        413,
+        "application/json",
+        JSON.stringify({ error: error.message } satisfies ErrorResponse),
+        { Connection: "close" },
+      );
+      return;
+    }
+
+    await handler({ ...context, body });
   };
 
 // The id a projects request names, or undefined once a body that is not JSON has been answered.
-const readBodyId = async ({ request, response }: RouteContext): Promise<string | undefined> => {
+const readBodyId = ({ body: text, response }: BodyRouteContext): string | undefined => {
   let body: unknown;
   try {
-    body = await parseJsonBody(request);
+    body = parseJsonBody(text);
   } catch (error) {
     sendJsonError(response, 400, errorMessage(error));
     return;
@@ -466,8 +519,7 @@ const readData: RouteHandler = async ({ response, state }) => {
 // If-Match is optional so scripts that PUT a board keep working; the page always sends it. The
 // file compared is the one active once the body has arrived, so a save meant for a project that
 // was switched away from meanwhile fails the check instead of landing in the wrong board.
-const writeData: RouteHandler = async ({ request, response, state }) => {
-  const body = await readRequestBody(request);
+const writeData: BodyRouteHandler = async ({ body, request, response, state }) => {
   try {
     const etag = await writeBoardTextAtomic(
       state.active.filePath,
@@ -501,9 +553,9 @@ const browse: RouteHandler = async ({ requestUrl, response, state }) => {
   }
 };
 
-const addProject: RouteHandler = async ({ request, response, state }) => {
+const addProject: BodyRouteHandler = async ({ body, response, state }) => {
   try {
-    const directory = await readProjectDirectory(await parseJsonBody(request));
+    const directory = await readProjectDirectory(parseJsonBody(body));
     const filePath = path.join(directory, "gameplan.json");
     const name = path.basename(directory);
     const wasCreated = (await createBoardIfMissing(filePath, name)) === "created";
@@ -519,8 +571,8 @@ const addProject: RouteHandler = async ({ request, response, state }) => {
   }
 };
 
-const switchProject: RouteHandler = async (context) => {
-  const id = await readBodyId(context);
+const switchProject: BodyRouteHandler = async (context) => {
+  const id = readBodyId(context);
   if (id === undefined) {
     return;
   }
@@ -537,8 +589,8 @@ const switchProject: RouteHandler = async (context) => {
   send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
 };
 
-const removeProject: RouteHandler = async (context) => {
-  const id = await readBodyId(context);
+const removeProject: BodyRouteHandler = async (context) => {
+  const id = readBodyId(context);
   if (id === undefined) {
     return;
   }

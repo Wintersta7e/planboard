@@ -124,7 +124,7 @@ export const busyPort = async (): Promise<number> => {
 Send bytes verbatim over a socket. fetch() and URL both collapse "/../" before it reaches the
 wire, so a real traversal attempt can only be made at this level.
 */
-export const rawRequest = async (port: number, raw: string): Promise<RawResponse> =>
+export const rawRequest = async (port: number, raw: Uint8Array | string): Promise<RawResponse> =>
   new Promise<RawResponse>((resolve, reject) => {
     let text = "";
     const socket = net.connect({ host: "127.0.0.1", port }, () => {

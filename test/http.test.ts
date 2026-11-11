@@ -15,6 +15,7 @@ import {
   captureStderr,
   listenOnEphemeralPort,
   rawRequest,
+  type RawResponse,
   temporaryDirectory,
 } from "./helpers.js";
 
@@ -1590,6 +1591,76 @@ describe("/api/projects via DELETE", () => {
     };
 
     expect(listed.projects.map((entry) => entry.id)).toContain(second.id);
+  });
+});
+
+const BODY_LIMIT = 64 * 1024 * 1024;
+
+const jsonWriteHead = (target: string, method: string, framing: string): string =>
+  `${method} ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n${framing}\r\n\r\n`;
+
+// An HTTP/1.1 reply with no length is chunked: one chunk, then the zero-length terminator.
+const unchunk = (body: string): string =>
+  /^[\da-f]+\r\n(?<data>.*)\r\n0\r\n\r\n$/su.exec(body)?.groups?.["data"] ?? body;
+
+const expectTooLarge = (response: RawResponse): void => {
+  expect(response.status).toBe(413);
+  expect(response.head).toMatch(/^connection: close$/imu);
+  expect(parseJson(unchunk(response.body))).toStrictEqual({ error: "request body too large" });
+};
+
+describe("request body size", () => {
+  it("answers 413 to a declared length over 64 MiB without reading the body", async () => {
+    expect.hasAssertions();
+
+    const { before, filePath, port, url } = await startServerWithBoard();
+    const head = jsonWriteHead("/api/data", "PUT", `Content-Length: ${String(BODY_LIMIT + 1)}`);
+
+    const response = await rawRequest(port, `${head}{"sheets":[`);
+
+    expectTooLarge(response);
+
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(sampleBoard);
+  });
+
+  // No length is declared, so the count has to be kept while reading. The body is sent one byte
+  // past the limit and then left open: a server that kept reading would never answer.
+  it("stops reading a chunked body at 64 MiB and answers 413, and keeps serving", async () => {
+    expect.hasAssertions();
+
+    const { before, filePath, port, url } = await startServerWithBoard();
+    const head = jsonWriteHead("/api/data", "PUT", "Transfer-Encoding: chunked");
+    const size = BODY_LIMIT + 1;
+    const request = Buffer.concat([
+      Buffer.from(`${head}${size.toString(16)}\r\n`),
+      Buffer.alloc(size, 0x20),
+    ]);
+
+    const response = await rawRequest(port, request);
+
+    expectTooLarge(response);
+
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(sampleBoard);
+  });
+
+  it("caps the project routes' bodies the same way", async () => {
+    expect.hasAssertions();
+
+    const { port, registryPath } = await startServerWithBoard();
+    const registryBefore = await readFile(registryPath, "utf8");
+    const head = jsonWriteHead(
+      "/api/projects",
+      "POST",
+      `Content-Length: ${String(BODY_LIMIT + 1)}`,
+    );
+
+    const response = await rawRequest(port, `${head}{"dir":`);
+
+    expectTooLarge(response);
+
+    await expect(readFile(registryPath, "utf8")).resolves.toBe(registryBefore);
   });
 });
 
