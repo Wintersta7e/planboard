@@ -192,8 +192,9 @@ const BAD = ["open", "broken", "crash", "dead", "blocked"];
 
 const hueOf = (v: Cell): number => {
   const k = String(or(v, "")).toLowerCase();
-  // Every own key holds a number; the fallback only satisfies the index type.
-  if (k in HUES) return HUES[k] ?? 0;
+  // Own keys only: `in` also matches inherited names such as "constructor". Every own key
+  // holds a number; the fallback only satisfies the index type.
+  if (Object.hasOwn(HUES, k)) return HUES[k] ?? 0;
   let h = 0;
   for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return h;
