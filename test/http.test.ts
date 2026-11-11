@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -194,8 +195,9 @@ const expectJsonError = async (response: Response): Promise<void> => {
 
 const sampleBoard = { project: "DemoGame", sheets: [], version: 1 };
 
-const etagOf = (bytes: Buffer | string): string =>
-  `"${createHash("sha256").update(bytes).digest("hex")}"`;
+// The board's resolved path and its bytes, as the server tags a revision.
+const etagOf = (filePath: string, bytes: Buffer | string): string =>
+  `"${createHash("sha256").update(realpathSync(filePath)).update("\0").update(bytes).digest("hex")}"`;
 
 // A server whose board already holds the sample, plus that board's bytes to compare against.
 const startServerWithBoard = async (): Promise<Harness & { before: Buffer }> => {
@@ -318,7 +320,7 @@ describe("/api/data via GET", () => {
     const response = await fetch(`${url}/api/data`);
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("etag")).toBe(etagOf(await readFile(filePath)));
+    expect(response.headers.get("etag")).toBe(etagOf(filePath, await readFile(filePath)));
     await expect(response.json()).resolves.toStrictEqual(sampleBoard);
   });
 
@@ -880,7 +882,7 @@ describe("board revisions via ETag and If-Match", () => {
     const response = await fetch(`${url}/api/data`);
 
     expect(response.status).toBe(200);
-    expect(response.headers.get("etag")).toBe(etagOf(await readFile(filePath)));
+    expect(response.headers.get("etag")).toBe(etagOf(filePath, await readFile(filePath)));
   });
 
   it("writes when If-Match names the current bytes, and tags the reply with the new ones", async () => {
@@ -896,8 +898,8 @@ describe("board revisions via ETag and If-Match", () => {
     const written = await readFile(filePath);
 
     expect(written.toString("utf8")).toBe(formatJson(next));
-    expect(response.headers.get("etag")).toBe(etagOf(written));
-    await expect(readEtag(url)).resolves.toBe(etagOf(written));
+    expect(response.headers.get("etag")).toBe(etagOf(filePath, written));
+    await expect(readEtag(url)).resolves.toBe(etagOf(filePath, written));
   });
 
   it("refuses with 412 and writes nothing when the file was edited on disk since the read", async () => {
@@ -963,6 +965,31 @@ describe("board revisions via ETag and If-Match", () => {
     await expect(readFile(filePath)).resolves.toStrictEqual(before);
   });
 
+  // A board copied between folders, or two fresh boards from folders of the same name, have the
+  // same bytes; a revision of the bytes alone would let a stale tab's save land in the other one.
+  it("refuses with 412 when the project switched to holds the very same bytes", async () => {
+    expect.hasAssertions();
+
+    const { before, dir, filePath, registryPath, url } = await startServerWithBoard();
+    const etag = await readEtag(url);
+    const copyPath = path.join(dir, "Copy", "gameplan.json");
+    await mkdir(path.dirname(copyPath));
+    await writeFile(copyPath, before);
+    const copy = await registerProject(copyPath, registryPath);
+    await putActiveProject(url, copy.id);
+
+    const response = await putBoardIfMatch(
+      url,
+      JSON.stringify({ ...sampleBoard, project: "meant for the first" }),
+      etag,
+    );
+
+    await expectStale(response);
+
+    await expect(readFile(copyPath)).resolves.toStrictEqual(before);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
+  });
+
   it("writes as before when no If-Match is sent, whatever changed on disk", async () => {
     expect.hasAssertions();
 
@@ -977,7 +1004,7 @@ describe("board revisions via ETag and If-Match", () => {
     const written = await readFile(filePath);
 
     expect(written.toString("utf8")).toBe(formatJson(next));
-    expect(response.headers.get("etag")).toBe(etagOf(written));
+    expect(response.headers.get("etag")).toBe(etagOf(filePath, written));
   });
 
   it("lets only one of two concurrent saves against the same revision land", async () => {

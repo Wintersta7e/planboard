@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { lstat, mkdir, readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -139,8 +140,9 @@ describe("board shape guard", () => {
   });
 });
 
-const etagOf = (bytes: Buffer | string): string =>
-  `"${createHash("sha256").update(bytes).digest("hex")}"`;
+// The board's resolved path and its bytes, as the server tags a revision.
+const etagOf = (filePath: string, bytes: Buffer | string): string =>
+  `"${createHash("sha256").update(realpathSync(filePath)).update("\0").update(bytes).digest("hex")}"`;
 
 // A board on disk in bytes the store would never write itself, and the revision of those bytes.
 const boardOnDisk = async (): Promise<{ etag: string; filePath: string; original: string }> => {
@@ -148,7 +150,7 @@ const boardOnDisk = async (): Promise<{ etag: string; filePath: string; original
   const filePath = path.join(directory, "gameplan.json");
   const original = '{"sheets":[] }';
   await writeFile(filePath, original, "utf8");
-  return { etag: etagOf(original), filePath, original };
+  return { etag: etagOf(filePath, original), filePath, original };
 };
 
 describe("board revisions", () => {
@@ -163,6 +165,19 @@ describe("board revisions", () => {
     });
   });
 
+  it("tags the same bytes in two files with two revisions", async () => {
+    expect.hasAssertions();
+
+    const { filePath, original } = await boardOnDisk();
+    const copyPath = path.join(path.dirname(filePath), "copy.json");
+    await writeFile(copyPath, original, "utf8");
+
+    const [board, copy] = await Promise.all([readBoardText(filePath), readBoardText(copyPath)]);
+
+    expect(copy.text).toBe(board.text);
+    expect(copy.etag).not.toBe(board.etag);
+  });
+
   it("writes against the current revision and returns the revision it wrote", async () => {
     expect.hasAssertions();
 
@@ -170,8 +185,8 @@ describe("board revisions", () => {
 
     const written = await writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etag);
 
-    expect(written).toBe(etagOf(await readFile(filePath)));
-    expect(written).toBe(etagOf(formatJson(emptyBoard)));
+    expect(written).toBe(etagOf(filePath, await readFile(filePath)));
+    expect(written).toBe(etagOf(filePath, formatJson(emptyBoard)));
   });
 
   it("refuses a stale revision and leaves the board as it was", async () => {
@@ -180,7 +195,7 @@ describe("board revisions", () => {
     const { filePath, original } = await boardOnDisk();
 
     await expect(
-      writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etagOf("older bytes")),
+      writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etagOf(filePath, "older bytes")),
     ).rejects.toThrow(StaleBoardError);
     await expect(readFile(filePath, "utf8")).resolves.toBe(original);
   });
@@ -192,7 +207,7 @@ describe("board revisions", () => {
     const filePath = path.join(directory, "gameplan.json");
 
     await expect(
-      writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etagOf("")),
+      writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), '"any revision"'),
     ).rejects.toThrow(StaleBoardError);
     await expect(readdir(directory)).resolves.toStrictEqual([]);
   });
@@ -201,7 +216,7 @@ describe("board revisions", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const save = writeBoardTextAtomic(directory, JSON.stringify(emptyBoard), etagOf(""));
+    const save = writeBoardTextAtomic(directory, JSON.stringify(emptyBoard), '"any revision"');
 
     await expect(save).rejects.toBeInstanceOf(SaveFailedError);
     await expect(save).rejects.toMatchObject({ cause: { code: "EISDIR" } });

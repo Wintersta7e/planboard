@@ -13,7 +13,8 @@ export interface BoardStore {
 
 export interface BoardRead {
   /**
-  The revision of the bytes read: a quoted sha256 of them, sent back as `If-Match` on a save.
+  The revision read: a quoted sha256 of the resolved board path and its bytes, sent back as
+  `If-Match` on a save.
   */
   etag: string;
   text: string;
@@ -67,8 +68,11 @@ export const parseJsonText = (text: string): unknown =>
 
 export const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
 
-const etagOf = (bytes: Uint8Array | string): string =>
-  `"${createHash("sha256").update(bytes).digest("hex")}"`;
+// The file is part of the revision, not only its bytes: a board copied to another folder, or two
+// fresh boards from folders of the same name, hold the same bytes, and a save tagged for one must
+// not pass the check of the other. `realFile` is the resolved path, the same on read and write.
+const etagOf = (realFile: string, bytes: Uint8Array | string): string =>
+  `"${createHash("sha256").update(realFile).update("\0").update(bytes).digest("hex")}"`;
 
 /**
 The least a board can be and still load: an object with sheets. Structural on purpose -- column
@@ -169,9 +173,11 @@ export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState
 };
 
 export const readBoardText = async (filePath: string): Promise<BoardRead> => {
+  let realFile: string;
   let bytes: Buffer;
   try {
-    bytes = await readFile(filePath);
+    realFile = await realpath(filePath);
+    bytes = await readFile(realFile);
   } catch (error) {
     throw isNoSuchPath(error) ? new MissingBoardError() : error;
   }
@@ -181,13 +187,13 @@ export const readBoardText = async (filePath: string): Promise<BoardRead> => {
     throw new InvalidBoardError();
   }
 
-  return { etag: etagOf(bytes), text };
+  return { etag: etagOf(realFile, bytes), text };
 };
 
-// The revision on disk now, or undefined when there is no file to have one.
+// The revision on disk now, or undefined when there is no file to have one. `filePath` is resolved.
 const currentEtag = async (filePath: string): Promise<string | undefined> => {
   try {
-    return etagOf(await readFile(filePath));
+    return etagOf(filePath, await readFile(filePath));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return;
@@ -251,7 +257,8 @@ export const writeBoardTextAtomic = async (
       }
 
       await writeTextAtomic(target, formatted);
-      return etagOf(formatted);
+      // A board written for the first time resolves only now that it exists.
+      return etagOf(await realpath(target), formatted);
     });
   } catch (error) {
     throw error instanceof StaleBoardError ? error : new SaveFailedError(error);
