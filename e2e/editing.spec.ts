@@ -155,3 +155,25 @@ test("renaming one of two rows that share a name leaves the links and says why",
     { f1: "South gate", f4: "South guard", id: "fe4" },
   ]);
 });
+
+test("renaming a shared name that one link points at says so in the singular", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Guard", id: "fe1" },
+      { f1: "Guard", id: "fe2" },
+      { f1: "North gate", f4: "Guard", id: "fe3" },
+    ],
+  });
+  await page.goto(board.url);
+  const name = page.locator('#main tbody tr[data-row-id="fe1"] [aria-label="Feature"]');
+
+  await name.fill("North guard");
+  await name.blur();
+  await saved(page);
+  await expect(page.getByRole("status")).toHaveText(
+    '1 link still points at "Guard" (another row has that name)',
+  );
+});
