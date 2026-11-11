@@ -37,10 +37,7 @@ test("the command palette filters rows and runs a command", async ({ board, page
 
 test("the palette waits for the board instead of failing", async ({ board, page }) => {
   await seedRows(board, { features: FEATURES });
-  let release = (): void => undefined;
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
   await page.route("**/api/data", async (route) => {
     await held;
     await route.continue();
@@ -55,7 +52,7 @@ test("the palette waits for the board instead of failing", async ({ board, page 
   await page.locator("#search").click();
   await expect(palette).toBeHidden();
 
-  release();
+  release(true);
   await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
@@ -71,7 +68,8 @@ test("undo puts the previous value back on screen and on disk", async ({ board, 
   await state.blur();
   await saved(page);
   await expect(state).toHaveValue("live");
-  expect((await readJson(board)).sheets[0]?.rows[0]).toEqual({
+  const edited = await readJson(board);
+  expect(edited.sheets[0]?.rows[0]).toEqual({
     f1: "Combat",
     f3: "live",
     id: "fe1",
@@ -80,7 +78,8 @@ test("undo puts the previous value back on screen and on disk", async ({ board, 
   await page.keyboard.press("Control+z");
   await saved(page);
   await expect(state).toHaveValue("building");
-  expect((await readJson(board)).sheets[0]?.rows).toEqual(FEATURES);
+  const undone = await readJson(board);
+  expect(undone.sheets[0]?.rows).toEqual(FEATURES);
 });
 
 test.describe("an edit undone saves the board byte for byte", () => {
@@ -105,7 +104,7 @@ test.describe("an edit undone saves the board byte for byte", () => {
   test("on a board with rows, in the server's own format", async ({ board, page }) => {
     await seedRows(board, { features: FEATURES });
     const original = await board.readBoard();
-    expect(original).toBe(`${JSON.stringify(JSON.parse(original), null, 2)}\n`);
+    expect(original).toBe(`${JSON.stringify(JSON.parse(original), undefined, 2)}\n`);
     await page.goto(board.url);
 
     const note = page.getByRole("textbox", { exact: true, name: "Note" }).nth(1);

@@ -8,17 +8,15 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const gameplanDir = root;
-const distDir = path.join(gameplanDir, "dist");
-const seaDir = path.join(distDir, "sea");
+const outputDirectory = path.join(root, "dist");
+const seaDirectory = path.join(outputDirectory, "sea");
 const require = createRequire(import.meta.url);
 
-const run = async (command, args, options = {}) =>
+const run = async (command, commandArguments) =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(command, commandArguments, {
       cwd: root,
       stdio: "inherit",
-      ...options,
     });
 
     child.on("error", reject);
@@ -28,7 +26,11 @@ const run = async (command, args, options = {}) =>
         return;
       }
 
-      reject(new Error(`${command} ${args.join(" ")} exited with ${code ?? "unknown status"}`));
+      reject(
+        new Error(
+          `${command} ${commandArguments.join(" ")} exited with ${code ?? "unknown status"}`,
+        ),
+      );
     });
   });
 
@@ -50,15 +52,15 @@ const resolvePackageBin = async (packageName, binName) => {
 };
 
 await run("npm", ["run", "build"]);
-await mkdir(seaDir, { recursive: true });
+await mkdir(seaDirectory, { recursive: true });
 
-const appHtml = await readFile(path.join(distDir, "app.html"), "utf8");
-const entryPath = path.join(seaDir, "sea-entry.mjs");
-const bundlePath = path.join(seaDir, "gameplan-sea.cjs");
-const blobPath = path.join(seaDir, "gameplan.blob");
-const configPath = path.join(seaDir, "sea-config.json");
+const appHtml = await readFile(path.join(outputDirectory, "app.html"), "utf8");
+const entryPath = path.join(seaDirectory, "sea-entry.mjs");
+const bundlePath = path.join(seaDirectory, "gameplan-sea.cjs");
+const blobPath = path.join(seaDirectory, "gameplan.blob");
+const configPath = path.join(seaDirectory, "sea-config.json");
 const executableName = process.platform === "win32" ? "gameplan.exe" : "gameplan";
-const executablePath = path.join(distDir, executableName);
+const executablePath = path.join(outputDirectory, executableName);
 
 await writeFile(
   entryPath,
@@ -96,7 +98,7 @@ await writeFile(
       output: blobPath,
       useCodeCache: true,
     },
-    null,
+    undefined,
     2,
   )}\n`,
 );

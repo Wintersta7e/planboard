@@ -152,7 +152,7 @@ describe("unregisterProject", () => {
     const kept = await registerProject(path.join(dir, "Keep", "gameplan.json"), registryPath);
     const dropped = await registerProject(path.join(dir, "Drop", "gameplan.json"), registryPath);
 
-    await expect(unregisterProject(dropped.id, registryPath)).resolves.toBe(true);
+    await expect(unregisterProject(dropped.id, registryPath)).resolves.toEqual(dropped);
 
     await expect(readProjectRegistry(registryPath)).resolves.toEqual({
       projects: [kept],
@@ -170,7 +170,7 @@ describe("unregisterProject", () => {
     await writeFile(boardPath, '{"sheets":[]}', "utf8");
     const entry = await registerProject(boardPath, registryPath);
 
-    await expect(unregisterProject(entry.id, registryPath)).resolves.toBe(true);
+    await expect(unregisterProject(entry.id, registryPath)).resolves.toEqual(entry);
 
     await expect(readFile(boardPath, "utf8")).resolves.toBe('{"sheets":[]}');
   });
@@ -181,7 +181,7 @@ describe("unregisterProject", () => {
     const registryPath = path.join(dir, "registry", "projects.json");
     const entry = await registerProject(path.join(dir, "Vanished", "gameplan.json"), registryPath);
 
-    await expect(unregisterProject(entry.id, registryPath)).resolves.toBe(true);
+    await expect(unregisterProject(entry.id, registryPath)).resolves.toEqual(entry);
 
     await expect(readProjectRegistry(registryPath)).resolves.toEqual({ projects: [], version: 1 });
   });
@@ -191,7 +191,7 @@ describe("unregisterProject", () => {
     const registryPath = path.join(dir, "registry", "projects.json");
     const entry = await registerProject(path.join(dir, "One", "gameplan.json"), registryPath);
 
-    await expect(unregisterProject("nosuchid", registryPath)).resolves.toBe(false);
+    await expect(unregisterProject("nosuchid", registryPath)).resolves.toBeUndefined();
 
     await expect(readProjectRegistry(registryPath)).resolves.toEqual({
       projects: [entry],
@@ -199,11 +199,11 @@ describe("unregisterProject", () => {
     });
   });
 
-  it("reports false against a registry that does not exist yet", async () => {
+  it("reports no entry against a registry that does not exist yet", async () => {
     const dir = await tempDir();
 
     await expect(
       unregisterProject("anything", path.join(dir, "none", "projects.json")),
-    ).resolves.toBe(false);
+    ).resolves.toBeUndefined();
   });
 });

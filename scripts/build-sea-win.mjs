@@ -23,35 +23,35 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const distDir = path.join(root, "dist");
-const seaDir = path.join(distDir, "sea");
+const outputDirectory = path.join(root, "dist");
+const seaDirectory = path.join(outputDirectory, "sea");
 
 const winNode = process.env["WIN_NODE"] ?? "node.exe";
-const run = (command, args) => execFileSync(command, args, { cwd: root, stdio: "inherit" });
+const run = (command, commandArguments) =>
+  execFileSync(command, commandArguments, { cwd: root, stdio: "inherit" });
 
 // Windows Node cannot read /mnt/... paths, so everything handed to it is translated first.
-const toWindows = (target) => execFileSync("wslpath", ["-w", target]).toString().trim();
+const toWindows = (target) => execFileSync("/usr/bin/wslpath", ["-w", target]).toString().trim();
 
-try {
-  execFileSync(winNode, ["--version"], { stdio: "ignore" });
-} catch {
-  console.error(
-    `Cannot run Windows Node ("${winNode}").\n` +
-      "This script builds a .exe and needs it. Set WIN_NODE=/path/to/node.exe, or run\n" +
-      "`npm run build:sea` under Windows Node directly.",
-  );
-  process.exit(1);
-}
+const canRunWindowsNode = () => {
+  try {
+    execFileSync(winNode, ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-mkdirSync(seaDir, { recursive: true });
+const buildExecutable = async () => {
+  mkdirSync(seaDirectory, { recursive: true });
 
-run("npm", ["run", "build"]);
+  run("npm", ["run", "build"]);
 
-const appHtml = readFileSync(path.join(distDir, "app.html"), "utf8");
-const entryPath = path.join(seaDir, "sea-entry.mjs");
-writeFileSync(
-  entryPath,
-  `import { runGameplanCli } from "../cli-runtime.js";
+  const appHtml = readFileSync(path.join(outputDirectory, "app.html"), "utf8");
+  const entryPath = path.join(seaDirectory, "sea-entry.mjs");
+  writeFileSync(
+    entryPath,
+    `import { runGameplanCli } from "../cli-runtime.js";
 
 const appHtml = ${JSON.stringify(appHtml)};
 
@@ -64,61 +64,73 @@ void runGameplanCli({
   process.exitCode = 1;
 });
 `,
-);
-
-const bundlePath = path.join(seaDir, "gameplan-sea.cjs");
-await build({
-  bundle: true,
-  entryPoints: [entryPath],
-  format: "cjs",
-  outfile: bundlePath,
-  platform: "node",
-  target: "node22",
-});
-
-const blobPath = path.join(seaDir, "gameplan.blob");
-const configPath = path.join(seaDir, "sea-config-win.json");
-writeFileSync(
-  configPath,
-  `${JSON.stringify(
-    {
-      disableExperimentalSEAWarning: true,
-      main: toWindows(bundlePath),
-      output: toWindows(blobPath),
-      useCodeCache: true,
-    },
-    null,
-    2,
-  )}\n`,
-);
-
-run(winNode, ["--experimental-sea-config", toWindows(configPath)]);
-
-// node.exe is read-only, and a plain copy inherits that -- which both blocks a rebuild and stops
-// postject writing the blob into it. Clear any previous build, then make the copy writable.
-const executablePath = path.join(distDir, "gameplan.exe");
-const winNodePath = execFileSync("which", [winNode]).toString().trim() || winNode;
-try {
-  rmSync(executablePath, { force: true });
-} catch (error) {
-  // Windows keeps a running executable locked, which surfaces over the mount as EIO.
-  console.error(
-    `Cannot replace ${executablePath}.\n` +
-      "It is most likely still running -- close it (taskkill /IM gameplan.exe) and try again.",
   );
-  throw error;
+
+  const bundlePath = path.join(seaDirectory, "gameplan-sea.cjs");
+  await build({
+    bundle: true,
+    entryPoints: [entryPath],
+    format: "cjs",
+    outfile: bundlePath,
+    platform: "node",
+    target: "node22",
+  });
+
+  const blobPath = path.join(seaDirectory, "gameplan.blob");
+  const configPath = path.join(seaDirectory, "sea-config-win.json");
+  writeFileSync(
+    configPath,
+    `${JSON.stringify(
+      {
+        disableExperimentalSEAWarning: true,
+        main: toWindows(bundlePath),
+        output: toWindows(blobPath),
+        useCodeCache: true,
+      },
+      undefined,
+      2,
+    )}\n`,
+  );
+
+  run(winNode, ["--experimental-sea-config", toWindows(configPath)]);
+
+  // node.exe is read-only, and a plain copy inherits that -- which both blocks a rebuild and stops
+  // postject writing the blob into it. Clear any previous build, then make the copy writable.
+  const executablePath = path.join(outputDirectory, "gameplan.exe");
+  const winNodePath = execFileSync("/usr/bin/which", [winNode]).toString().trim() || winNode;
+  try {
+    rmSync(executablePath, { force: true });
+  } catch (error) {
+    // Windows keeps a running executable locked, which surfaces over the mount as EIO.
+    console.error(
+      `Cannot replace ${executablePath}.\n` +
+        "It is most likely still running -- close it (taskkill /IM gameplan.exe) and try again.",
+    );
+    throw error;
+  }
+  copyFileSync(winNodePath, executablePath);
+  chmodSync(executablePath, 0o755);
+
+  const postjectCli = path.join(root, "node_modules", "postject", "dist", "cli.js");
+  run(winNode, [
+    toWindows(postjectCli),
+    toWindows(executablePath),
+    "NODE_SEA_BLOB",
+    toWindows(blobPath),
+    "--sentinel-fuse",
+    "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
+  ]);
+
+  console.log(`wrote ${executablePath}`);
+};
+
+if (canRunWindowsNode()) {
+  await buildExecutable();
+} else {
+  console.error(
+    `Cannot run Windows Node ("${winNode}").\n` +
+      "This script builds a .exe and needs it. Set WIN_NODE=/path/to/node.exe, or run\n" +
+      "`npm run build:sea` under Windows Node directly.",
+  );
+  process.exitCode = 1;
 }
-copyFileSync(winNodePath, executablePath);
-chmodSync(executablePath, 0o755);
-
-const postjectCli = path.join(root, "node_modules", "postject", "dist", "cli.js");
-run(winNode, [
-  toWindows(postjectCli),
-  toWindows(executablePath),
-  "NODE_SEA_BLOB",
-  toWindows(blobPath),
-  "--sentinel-fuse",
-  "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
-]);
-
-console.log(`wrote ${executablePath}`);

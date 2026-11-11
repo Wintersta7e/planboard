@@ -3,7 +3,7 @@ import { expect, seedRows, test } from "./fixtures.js";
 // The colour an unknown select value derives from its own text: the same hash the page uses.
 const derivedBackground = (value: string): string => {
   let hue = 0;
-  for (const ch of value.toLowerCase()) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  for (const ch of value.toLowerCase()) hue = (hue * 31 + (ch.codePointAt(0) ?? 0)) % 360;
   return `hsl(${String(hue)} 64% 50% / .16)`;
 };
 

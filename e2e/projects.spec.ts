@@ -10,15 +10,17 @@ import { type Board, expect, test } from "./fixtures.js";
 // depends on the platform it runs on. The file holds the list; which project is open lives in
 // the server, so that is read from the api.
 const readRegistry = async (board: Board): Promise<ProjectRegistry> => {
-  const dir = path.dirname(board.file);
-  const base = process.platform === "win32" ? path.join(dir, "appdata") : path.join(dir, "config");
+  const directory = path.dirname(board.file);
+  const base =
+    process.platform === "win32" ? path.join(directory, "appdata") : path.join(directory, "config");
   return JSON.parse(
     await readFile(path.join(base, "gameplan", "projects.json"), "utf8"),
   ) as ProjectRegistry;
 };
 
 const activeId = async (board: Board, page: Page): Promise<string> => {
-  const body = (await (await page.request.get(`${board.url}/api/projects`)).json()) as {
+  const response = await page.request.get(`${board.url}/api/projects`);
+  const body = (await response.json()) as {
     activeId: string;
   };
   return body.activeId;

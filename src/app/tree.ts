@@ -37,7 +37,9 @@ const rowRelations = <T extends TreeRow>(rows: readonly T[]): RowRelations<T> =>
   return { byId, children };
 };
 
-/** Includes the roots themselves and tolerates malformed cycles. */
+/**
+Includes the roots themselves and tolerates malformed cycles.
+*/
 export const collectRowFamilyIds = (
   rows: readonly TreeRow[],
   rootIds: Iterable<string>,
@@ -49,7 +51,8 @@ export const collectRowFamilyIds = (
   while (pending.length > 0) {
     const id = pending.pop();
     if (id === undefined) continue;
-    for (const child of children.get(id) ?? []) {
+    const kids = children.get(id) ?? [];
+    for (const child of kids) {
       if (family.has(child.id)) continue;
       family.add(child.id);
       pending.push(child.id);
@@ -59,10 +62,27 @@ export const collectRowFamilyIds = (
   return family;
 };
 
+// Adds every ancestor of each match, stopping at a cycle.
+const includeAncestors = <T extends TreeRow>(
+  matches: readonly T[],
+  byId: Map<string, T>,
+  included: Set<T>,
+): void => {
+  for (const match of matches) {
+    const seen = new Set([match.id]);
+    let parent = typeof match.parentId === "string" ? byId.get(match.parentId) : undefined;
+    while (parent !== undefined && !seen.has(parent.id)) {
+      included.add(parent);
+      seen.add(parent.id);
+      parent = typeof parent.parentId === "string" ? byId.get(parent.parentId) : undefined;
+    }
+  }
+};
+
 /**
- * Flattens parent/child rows for display without recursion. Filtering keeps matching rows plus
- * their ancestors, while sorting remains local to siblings so a child never leaves its parent.
- */
+Flattens parent/child rows for display without recursion. Filtering keeps matching rows plus
+their ancestors, while sorting remains local to siblings so a child never leaves its parent.
+*/
 export const flattenTreeRows = <T extends TreeRow>({
   filtering,
   matches,
@@ -73,22 +93,12 @@ export const flattenTreeRows = <T extends TreeRow>({
   const included = new Set(matches);
   const { byId, children } = rowRelations(rows);
 
-  if (filtering) {
-    for (const match of matches) {
-      const seen = new Set([match.id]);
-      let parent = typeof match.parentId === "string" ? byId.get(match.parentId) : undefined;
-      while (parent !== undefined && !seen.has(parent.id)) {
-        included.add(parent);
-        seen.add(parent.id);
-        parent = typeof parent.parentId === "string" ? byId.get(parent.parentId) : undefined;
-      }
-    }
-  }
+  if (filtering) includeAncestors(matches, byId, included);
 
   const result: VisibleTreeRow<T>[] = [];
   const seen = new Set<string>();
-  const visit = (root: T, rootDepth: number): void => {
-    const pending = [{ depth: rootDepth, row: root }];
+  const visit = (root: T): void => {
+    const pending = [{ depth: 0, row: root }];
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       const { depth, row } = next;
       if (seen.has(row.id) || !included.has(row)) continue;
@@ -114,7 +124,7 @@ export const flattenTreeRows = <T extends TreeRow>({
       }
 
       const ordered = sortRows(direct.filter((child) => included.has(child)));
-      for (const child of [...ordered].reverse()) {
+      for (const child of ordered.toReversed()) {
         pending.push({ depth: depth + 1, row: child });
       }
     }
@@ -125,12 +135,11 @@ export const flattenTreeRows = <T extends TreeRow>({
     const parent = typeof row.parentId === "string" ? byId.get(row.parentId) : undefined;
     return parent === undefined || parent === row || !included.has(parent);
   });
-  for (const row of sortRows(roots)) visit(row, 0);
+  for (const row of sortRows(roots)) visit(row);
 
   // Cycles have no natural root. Render their rows once instead of losing data.
-  for (const row of sortRows(rows.filter((item) => included.has(item) && !seen.has(item.id)))) {
-    visit(row, 0);
-  }
+  const orphans = sortRows(rows.filter((item) => included.has(item) && !seen.has(item.id)));
+  for (const row of orphans) visit(row);
 
   return result;
 };

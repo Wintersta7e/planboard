@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 
 import { runGameplanCli } from "./cli-runtime.js";
 
-const distDir = path.dirname(fileURLToPath(import.meta.url));
-const appHtml = await readFile(path.join(distDir, "app.html"), "utf8");
+const buildDirectory = path.dirname(fileURLToPath(import.meta.url));
+const appHtml = await readFile(path.join(buildDirectory, "app.html"), "utf8");
 
 const result = await runGameplanCli({
   appHtml,

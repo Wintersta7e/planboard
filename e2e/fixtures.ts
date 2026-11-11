@@ -10,7 +10,9 @@ import { test as base, expect, type Page } from "@playwright/test";
 
 import type { GameplanFile, Row } from "../src/types.js";
 
-/** One test's own server: its address, the board file it serves, and that file's bytes. */
+/**
+One test's own server: its address, the board file it serves, and that file's bytes.
+*/
 export interface Board {
   url: string;
   file: string;
@@ -54,10 +56,12 @@ const waitUntilReady = (child: ChildProcess, url: string): Promise<void> =>
     }, READY_TIMEOUT_MS);
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
-      if (stdout.includes(`gameplan  ${url}\n`)) {
-        clearTimeout(timer);
-        resolve();
+      if (!stdout.includes(`gameplan  ${url}\n`)) {
+        return;
       }
+
+      clearTimeout(timer);
+      resolve();
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
@@ -91,8 +95,8 @@ const watchPageErrors = (page: Page): string[] => {
 export const test = base.extend<{ board: Board }>({
   board: async ({ page }, use) => {
     const errors = watchPageErrors(page);
-    const dir = await mkdtemp(path.join(tmpdir(), "gameplan-e2e-"));
-    const file = path.join(dir, "gameplan.json");
+    const directory = await mkdtemp(path.join(tmpdir(), "gameplan-e2e-"));
+    const file = path.join(directory, "gameplan.json");
     const port = await freePort();
     const url = `http://127.0.0.1:${String(port)}`;
     // The registry lives under these; pointing all three into the temp dir keeps the user's
@@ -101,12 +105,12 @@ export const test = base.extend<{ board: Board }>({
       process.execPath,
       [BIN, "--no-open", "--port", String(port), "--file", file],
       {
-        cwd: dir,
+        cwd: directory,
         env: {
           ...process.env,
-          APPDATA: path.join(dir, "appdata"),
-          HOME: path.join(dir, "home"),
-          XDG_CONFIG_HOME: path.join(dir, "config"),
+          APPDATA: path.join(directory, "appdata"),
+          HOME: path.join(directory, "home"),
+          XDG_CONFIG_HOME: path.join(directory, "config"),
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -117,27 +121,31 @@ export const test = base.extend<{ board: Board }>({
       expect(errors, "the page reported errors").toEqual([]);
     } finally {
       await stop(child);
-      await rm(dir, { force: true, recursive: true });
+      await rm(directory, { force: true, recursive: true });
     }
   },
 });
 
-export { expect };
-
-/** The served board, parsed. */
+/**
+The served board, parsed.
+*/
 export const readJson = async (board: Board): Promise<GameplanFile> =>
   JSON.parse(await board.readBoard()) as GameplanFile;
 
 /**
- * Gives the named sheets these rows, written the way the server writes a board (two-space JSON
- * and a final newline). Call it before `page.goto`: the page reads the board when it loads.
- */
+Gives the named sheets these rows, written the way the server writes a board (two-space JSON
+and a final newline). Call it before `page.goto`: the page reads the board when it loads.
+*/
 export const seedRows = async (board: Board, rows: Record<string, Row[]>): Promise<void> => {
   const data = await readJson(board);
   for (const sheet of data.sheets) sheet.rows = rows[sheet.id] ?? [];
-  await writeFile(board.file, `${JSON.stringify(data, null, 2)}\n`);
+  await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
 };
 
-/** Waits until the page's debounced save has reached the server. */
+/**
+Waits until the page's debounced save has reached the server.
+*/
 export const saved = (page: Page): Promise<void> =>
   expect(page.locator("#saved")).toHaveText("saved");
+
+export { expect } from "@playwright/test";

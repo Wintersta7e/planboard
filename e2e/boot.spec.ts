@@ -77,7 +77,7 @@ test.describe("every view renders for a sheet shaped for it", () => {
     for (const sheet of seeded.sheets) {
       sheet.rows = SEED_ROWS[sheet.id] ?? [];
     }
-    await writeFile(board.file, `${JSON.stringify(seeded, null, 2)}\n`);
+    await writeFile(board.file, `${JSON.stringify(seeded, undefined, 2)}\n`);
     await page.goto(board.url);
   });
 

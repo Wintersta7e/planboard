@@ -13,7 +13,8 @@ test("renaming a sheet from its footer renames its tab and the saved sheet", asy
 
   await expect(page.getByRole("tab").first()).toContainText("Systems");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Systems");
-  const first = (await readJson(board)).sheets[0];
+  const renamed = await readJson(board);
+  const first = renamed.sheets[0];
   expect(first?.id).toBe("features");
   expect(first?.name).toBe("Systems");
 });
@@ -40,7 +41,7 @@ test("a duplicated sheet has the same columns, no rows, and draws its header", a
   }
   await expect(page.getByText("this sheet is empty")).toBeVisible();
 
-  const sheets = (await readJson(board)).sheets;
+  const { sheets } = await readJson(board);
   const source = sheets.find((sheet) => sheet.id === "characters");
   const copy = sheets.at(-1);
   expect(sheets).toHaveLength(7);
@@ -62,7 +63,8 @@ test("selected rows copy into another sheet by column name", async ({ board, pag
       { c1: "Cy", c6: "done", id: "ch3" },
     ],
   });
-  const before = JSON.stringify((await readJson(board)).sheets[1]);
+  const seeded = await readJson(board);
+  const before = JSON.stringify(seeded.sheets[1]);
   await page.goto(board.url);
   await page.getByRole("tab", { name: /Characters/ }).click();
 
@@ -90,7 +92,7 @@ test("selected rows copy into another sheet by column name", async ({ board, pag
     "lead",
   );
 
-  const sheets = (await readJson(board)).sheets;
+  const { sheets } = await readJson(board);
   expect(JSON.stringify(sheets[1])).toBe(before);
   const copied = sheets.find((sheet) => sheet.id === "interactions")?.rows ?? [];
   expect(copied).toEqual([

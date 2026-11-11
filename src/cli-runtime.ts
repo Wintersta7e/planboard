@@ -8,12 +8,14 @@ import { createGameplanServer } from "./http.js";
 import { registerProject } from "./projects.js";
 import { ensureBoardFile, resolveBoardPath } from "./store.js";
 
-export interface ParsedArgs {
+export interface ParsedArguments {
   fileName: string;
   help: boolean;
   noOpen: boolean;
   port: number;
-  /** True when --port named it. A port you asked for is honoured exactly; a default one gives way. */
+  /**
+  True when --port named it. A port you asked for is honoured exactly; a default one gives way.
+  */
   portExplicit: boolean;
 }
 
@@ -28,10 +30,14 @@ export interface RunGameplanCliOptions {
 }
 
 export interface GameplanCliResult {
-  /** 0 when the server started or --help was printed, 1 when the command line was rejected. */
+  /**
+  0 when the server started or --help was printed, 1 when the command line was rejected.
+  */
   exitCode: number;
-  /** The listening server, or null when nothing was started (--help, bad arguments). */
-  server: http.Server | null;
+  /**
+  The listening server, or undefined when nothing was started (--help, bad arguments).
+  */
+  server: http.Server | undefined;
 }
 
 export interface BrowserOpener {
@@ -44,15 +50,19 @@ export interface BrowserPlatform {
   platform: NodeJS.Platform;
 }
 
-export type LaunchCommand = (command: string, args: readonly string[]) => void;
+export type LaunchCommand = (command: string, commandArguments: readonly string[]) => void;
 
-/** A rejected command line. Reported on stderr with an exit code, never as a stack trace. */
+/**
+A rejected command line. Reported on stderr with an exit code, never as a stack trace.
+*/
 export class UsageError extends Error {}
 
 const DEFAULT_FILE = "gameplan.json";
 const DEFAULT_PORT = 7777;
-const MAX_PORT = 65535;
-/** How far past the default port to look for a free one before giving up. */
+const MAX_PORT = 65_535;
+/**
+How far past the default port to look for a free one before giving up.
+*/
 const PORT_SCAN = 20;
 
 const usage = `gameplan -- a local planning board for game projects.
@@ -81,56 +91,55 @@ const valueFor = (argv: readonly string[], index: number, flag: string): string 
 
 const parsePort = (value: string): number => {
   // Number() alone would quietly accept "0x1f", "1e3" and " 80 ".
-  const parsed = /^\d+$/.test(value) ? Number(value) : Number.NaN;
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
+  const parsed = /^\d+$/.test(value) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_PORT) {
     throw new UsageError(`invalid --port value: ${value}`);
   }
 
   return parsed;
 };
 
-export const parseArgs = (argv: readonly string[]): ParsedArgs => {
+// Applies the flag at argv[index] and returns how many entries it used: the flag and any value.
+const applyFlag = (parsed: ParsedArguments, argv: readonly string[], index: number): number => {
+  const flag = argv[index] ?? "";
+  switch (flag) {
+    case "--file": {
+      parsed.fileName = valueFor(argv, index, flag);
+      return 2;
+    }
+    case "--no-open": {
+      parsed.noOpen = true;
+      return 1;
+    }
+    case "--port": {
+      parsed.port = parsePort(valueFor(argv, index, flag));
+      parsed.portExplicit = true;
+      return 2;
+    }
+    default: {
+      throw new UsageError(`unknown option: ${flag}`);
+    }
+  }
+};
+
+export const parseArguments = (argv: readonly string[]): ParsedArguments => {
+  const parsed: ParsedArguments = {
+    fileName: DEFAULT_FILE,
+    help: false,
+    noOpen: false,
+    port: DEFAULT_PORT,
+    portExplicit: false,
+  };
   if (argv.includes("--help") || argv.includes("-h")) {
-    return {
-      fileName: DEFAULT_FILE,
-      help: true,
-      noOpen: false,
-      port: DEFAULT_PORT,
-      portExplicit: false,
-    };
+    return { ...parsed, help: true };
   }
 
-  let fileName = DEFAULT_FILE;
-  let noOpen = false;
-  let port = DEFAULT_PORT;
-  let portExplicit = false;
-  let skipValue = false;
-
-  for (const [index, arg] of argv.entries()) {
-    if (skipValue) {
-      skipValue = false;
-      continue;
-    }
-
-    switch (arg) {
-      case "--file":
-        fileName = valueFor(argv, index, arg);
-        skipValue = true;
-        break;
-      case "--no-open":
-        noOpen = true;
-        break;
-      case "--port":
-        port = parsePort(valueFor(argv, index, arg));
-        portExplicit = true;
-        skipValue = true;
-        break;
-      default:
-        throw new UsageError(`unknown option: ${arg}`);
-    }
+  let index = 0;
+  while (index < argv.length) {
+    index += applyFlag(parsed, argv, index);
   }
 
-  return { fileName, help: false, noOpen, port, portExplicit };
+  return parsed;
 };
 
 export const detectBrowserOpener = (url: string, target: BrowserPlatform): BrowserOpener => {
@@ -158,8 +167,10 @@ export const currentBrowserPlatform = (): BrowserPlatform => ({
   platform: process.platform,
 });
 
-const spawnDetached: LaunchCommand = (command, args) => {
-  execFile(command, args, () => undefined); // best effort; the URL is printed regardless
+const spawnDetached: LaunchCommand = (command, commandArguments) => {
+  execFile(command, commandArguments, () => {
+    // best effort; the URL is printed regardless
+  });
 };
 
 export const openBrowser = (url: string, launch: LaunchCommand = spawnDetached): void => {
@@ -184,21 +195,21 @@ const isPortTaken = (error: unknown): boolean =>
   error instanceof Error && (error as NodeJS.ErrnoException).code === "EADDRINUSE";
 
 /**
- * Bind a port, walking forward when the default one is taken.
- *
- * A second board -- or anything else already sitting on 7777 -- should not stop the tool from
- * opening, and least of all for the double-clicked executable, where the console window carrying
- * the error closes before anyone can read it.
- *
- * An explicit --port is never second-guessed. If you named a port you want that port, and being
- * quietly served somewhere else would be worse than being told no.
- */
+Bind a port, walking forward when the default one is taken.
+
+A second board -- or anything else already sitting on 7777 -- should not stop the tool from
+opening, and least of all for the double-clicked executable, where the console window carrying
+the error closes before anyone can read it.
+
+An explicit --port is never second-guessed. If you named a port you want that port, and being
+quietly served somewhere else would be worse than being told no.
+*/
 export const listenWithFallback = async (
   server: http.Server,
   first: number,
-  explicit: boolean,
+  isExplicit: boolean,
 ): Promise<number> => {
-  const last = explicit ? first : Math.min(first + PORT_SCAN, MAX_PORT);
+  const last = isExplicit ? first : Math.min(first + PORT_SCAN, MAX_PORT);
 
   for (let port = first; ; port += 1) {
     try {
@@ -216,11 +227,11 @@ const startGameplan = async (
   options: RunGameplanCliOptions,
   stdout: NodeJS.WritableStream,
 ): Promise<GameplanCliResult> => {
-  const parsed = parseArgs(options.argv);
+  const parsed = parseArguments(options.argv);
 
   if (parsed.help) {
     stdout.write(usage);
-    return { exitCode: 0, server: null };
+    return { exitCode: 0, server: undefined };
   }
 
   const filePath = resolveBoardPath(options.cwd, parsed.fileName);
@@ -239,8 +250,8 @@ const startGameplan = async (
 
   await new Promise<void>((resolve, reject) => {
     void (async () => {
-      const created = await ensureBoardFile({ filePath, projectName });
-      if (created) {
+      const state = await ensureBoardFile({ filePath, projectName });
+      if (state === "created") {
         stdout.write(`created ${filePath}\n`);
       }
 
@@ -281,6 +292,6 @@ export const runGameplanCli = async (
 
     stderr.write(`gameplan: ${error.message}\n`);
     stderr.write("try: gameplan --help\n");
-    return { exitCode: 1, server: null };
+    return { exitCode: 1, server: undefined };
   }
 };

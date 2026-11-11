@@ -12,7 +12,8 @@ test("an edited text cell shows the new text and is saved to disk", async ({ boa
   await expect(page.getByRole("textbox", { exact: true, name: "Note" })).toHaveValue(
     "needs a second pass",
   );
-  const features = (await readJson(board)).sheets.find((sheet) => sheet.id === "features");
+  const data = await readJson(board);
+  const features = data.sheets.find((sheet) => sheet.id === "features");
   expect(features?.rows).toEqual([{ f1: "Combat", f5: "needs a second pass", id: "fe1" }]);
 });
 
@@ -46,7 +47,7 @@ test("renaming a row carries the new name into every link to it", async ({ board
   await page.getByRole("tab", { name: /Interactions/ }).click();
   await expect(page.getByRole("combobox", { exact: true, name: "Character" })).toHaveValue("Mira");
 
-  const sheets = (await readJson(board)).sheets;
+  const { sheets } = await readJson(board);
   const rowsOf = (id: string) => sheets.find((sheet) => sheet.id === id)?.rows;
   expect(rowsOf("features")).toEqual([
     { f1: "Melee", id: "fe1" },

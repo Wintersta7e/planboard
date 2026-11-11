@@ -61,14 +61,14 @@ export interface BrowseRoot {
   path: string;
 }
 
-export interface BrowseDir {
+export interface BrowseDirectory {
   hasBoard: boolean;
   name: string;
   path: string;
 }
 
 export interface BrowseResponse {
-  dirs: BrowseDir[];
+  dirs: BrowseDirectory[];
   parent: string | null;
   path: string;
   roots: BrowseRoot[];

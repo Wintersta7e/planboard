@@ -17,41 +17,45 @@ export interface BoardRead {
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
-export const formatJson = (data: unknown): string => `${JSON.stringify(data, null, 2)}\n`;
+export const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
 
 /**
- * The least a board can be and still load: an object with sheets. Structural on purpose -- column
- * types, row shapes, ids and version belong to the board, not to the store. This exists only to
- * stop a client replacing the plan with `null`, `[]` or `42` and losing it.
- */
-export const isBoardShaped = (data: unknown): boolean => {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return false;
-  }
-
-  return "sheets" in data && Array.isArray(data.sheets);
-};
+The least a board can be and still load: an object with sheets. Structural on purpose -- column
+types, row shapes, ids and version belong to the board, not to the store. This exists only to
+stop a client replacing the plan with `null`, `[]` or `42` and losing it.
+*/
+export const isBoardShaped = (data: unknown): boolean =>
+  typeof data === "object" &&
+  data !== null &&
+  !Array.isArray(data) &&
+  "sheets" in data &&
+  Array.isArray(data.sheets);
 
 export const writeJsonAtomic = async (filePath: string, data: unknown): Promise<void> => {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`;
-  await writeFile(tmpPath, formatJson(data), { encoding: "utf8", flag: "wx" });
-  await rename(tmpPath, filePath);
+  const temporaryPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`;
+  await writeFile(temporaryPath, formatJson(data), { encoding: "utf8", flag: "wx" });
+  await rename(temporaryPath, filePath);
 };
 
-export const ensureBoardFile = async (store: BoardStore): Promise<boolean> => {
+/**
+Whether a call found the board file already there or had to write it from the template.
+*/
+export type BoardFileState = "created" | "existing";
+
+export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState> => {
   if (existsSync(store.filePath)) {
-    return false;
+    return "existing";
   }
 
   await writeJsonAtomic(store.filePath, defaultTemplate(store.projectName));
-  return true;
+  return "created";
 };
 
 export const readBoardText = async (store: BoardStore): Promise<BoardRead> => {
-  const created = await ensureBoardFile(store);
+  const state = await ensureBoardFile(store);
   const text = await readFile(store.filePath, "utf8");
-  return { created, text };
+  return { created: state === "created", text };
 };
 
 // Write via a temp file + rename, so a crash mid-save cannot leave a truncated

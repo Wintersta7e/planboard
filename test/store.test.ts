@@ -21,8 +21,8 @@ describe("JSON store", () => {
     const dir = await tempDir();
     const filePath = path.join(dir, "gameplan.json");
 
-    await expect(ensureBoardFile({ filePath, projectName: "DemoGame" })).resolves.toBe(true);
-    await expect(ensureBoardFile({ filePath, projectName: "DemoGame" })).resolves.toBe(false);
+    await expect(ensureBoardFile({ filePath, projectName: "DemoGame" })).resolves.toBe("created");
+    await expect(ensureBoardFile({ filePath, projectName: "DemoGame" })).resolves.toBe("existing");
 
     const board = parseJson(await readFile(filePath, "utf8"));
     expect(board).toMatchObject({ project: "DemoGame", version: 1 });
@@ -64,7 +64,7 @@ describe("JSON store", () => {
     const dir = await tempDir();
     const filePath = path.join(dir, "plan", "chapters", "story.json");
 
-    await expect(ensureBoardFile({ filePath, projectName: "Nested" })).resolves.toBe(true);
+    await expect(ensureBoardFile({ filePath, projectName: "Nested" })).resolves.toBe("created");
 
     expect(parseJson(await readFile(filePath, "utf8"))).toMatchObject({ project: "Nested" });
   });

@@ -13,7 +13,7 @@ import {
   isWslProcVersion,
   listenWithFallback,
   openBrowser,
-  parseArgs,
+  parseArguments,
   runGameplanCli,
   UsageError,
 } from "../src/cli-runtime.js";
@@ -68,7 +68,7 @@ const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => 
   });
 
   const { server } = result;
-  if (server !== null) {
+  if (server !== undefined) {
     onTestFinished(async () => {
       await closeHttpServer(server);
     });
@@ -77,9 +77,9 @@ const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => 
   return { opened, result, stderr: err.text, stdout: out.text };
 };
 
-describe("parseArgs", () => {
+describe("parseArguments", () => {
   it("defaults to gameplan.json on port 7777 with the browser opened", () => {
-    expect(parseArgs([])).toEqual({
+    expect(parseArguments([])).toEqual({
       fileName: "gameplan.json",
       help: false,
       noOpen: false,
@@ -89,7 +89,7 @@ describe("parseArgs", () => {
   });
 
   it("reads --port, --file and --no-open in any order", () => {
-    expect(parseArgs(["--no-open", "--port", "8080", "--file", "plan/story.json"])).toEqual({
+    expect(parseArguments(["--no-open", "--port", "8080", "--file", "plan/story.json"])).toEqual({
       fileName: "plan/story.json",
       help: false,
       noOpen: true,
@@ -99,23 +99,23 @@ describe("parseArgs", () => {
   });
 
   it("accepts the lowest and highest valid ports", () => {
-    expect(parseArgs(["--port", "1"]).port).toBe(1);
-    expect(parseArgs(["--port", "65535"]).port).toBe(65535);
+    expect(parseArguments(["--port", "1"]).port).toBe(1);
+    expect(parseArguments(["--port", "65535"]).port).toBe(65535);
   });
 
   it.each(["--help", "-h"])("treats %s as help", (flag) => {
-    expect(parseArgs([flag]).help).toBe(true);
+    expect(parseArguments([flag]).help).toBe(true);
   });
 
   it("prints help rather than failing when help is mixed with junk", () => {
-    expect(parseArgs(["--help", "--port", "abc"]).help).toBe(true);
+    expect(parseArguments(["--help", "--port", "abc"]).help).toBe(true);
   });
 
   it.each(["abc", "", "0", "-1", "99999", "65536", "1e3", "0x10", "8080.5", " 8080 "])(
     "rejects --port '%s' instead of falling back to the default",
     (value) => {
-      expect(() => parseArgs(["--port", value])).toThrow(UsageError);
-      expect(() => parseArgs(["--port", value])).toThrow(`invalid --port value: ${value}`);
+      expect(() => parseArguments(["--port", value])).toThrow(UsageError);
+      expect(() => parseArguments(["--port", value])).toThrow(`invalid --port value: ${value}`);
     },
   );
 
@@ -125,13 +125,13 @@ describe("parseArgs", () => {
     [["--port", "--no-open"], "--port"],
     [["--file", "--port", "8080"], "--file"],
   ])("rejects %s: a flag with no value is not a default", (argv, flag) => {
-    expect(() => parseArgs(argv)).toThrow(UsageError);
-    expect(() => parseArgs(argv)).toThrow(`missing value after ${flag}`);
+    expect(() => parseArguments(argv)).toThrow(UsageError);
+    expect(() => parseArguments(argv)).toThrow(`missing value after ${flag}`);
   });
 
   it.each(["--port=8080", "--prot", "-x", "board.json"])("rejects the unknown option %s", (arg) => {
-    expect(() => parseArgs([arg])).toThrow(UsageError);
-    expect(() => parseArgs([arg])).toThrow(`unknown option: ${arg}`);
+    expect(() => parseArguments([arg])).toThrow(UsageError);
+    expect(() => parseArguments([arg])).toThrow(`unknown option: ${arg}`);
   });
 });
 
@@ -213,7 +213,7 @@ describe("runGameplanCli", () => {
 
     const run = await runCli(["--help"], cwd);
 
-    expect(run.result).toEqual({ exitCode: 0, server: null });
+    expect(run.result).toEqual({ exitCode: 0, server: undefined });
     expect(run.stdout()).toContain("gameplan -- a local planning board for game projects.");
     expect(run.stderr()).toBe("");
     await expect(readdir(cwd)).resolves.toEqual([]);
@@ -224,7 +224,7 @@ describe("runGameplanCli", () => {
 
     const run = await runCli(["--port", "abc"], cwd);
 
-    expect(run.result).toEqual({ exitCode: 1, server: null });
+    expect(run.result).toEqual({ exitCode: 1, server: undefined });
     expect(run.stderr()).toBe("gameplan: invalid --port value: abc\ntry: gameplan --help\n");
     expect(run.stdout()).toBe("");
     await expect(readdir(cwd)).resolves.toEqual([]);
@@ -251,7 +251,7 @@ describe("runGameplanCli", () => {
     const run = await runCli(["--no-open", "--port", String(port)], cwd);
 
     expect(run.result.exitCode).toBe(0);
-    expect(run.result.server).not.toBeNull();
+    expect(run.result.server).toBeDefined();
     expect(run.stdout()).toBe(
       [
         `created ${filePath}`,

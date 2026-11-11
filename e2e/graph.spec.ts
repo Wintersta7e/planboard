@@ -25,7 +25,7 @@ test("the graph of a sheet without a state column marks every blocker as not don
 }) => {
   const data = await readJson(board);
   data.sheets = [STATELESS];
-  await writeFile(board.file, `${JSON.stringify(data, null, 2)}\n`);
+  await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
   await page.goto(board.url);
 
   await page.getByRole("button", { name: "⋔ graph" }).click();

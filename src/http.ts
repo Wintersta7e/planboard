@@ -13,9 +13,9 @@ import {
   resolveProjectRegistryPath,
   unregisterProject,
 } from "./projects.js";
-import { formatJson, readBoardText, writeBoardTextAtomic } from "./store.js";
+import { type BoardFileState, formatJson, readBoardText, writeBoardTextAtomic } from "./store.js";
 import type {
-  BrowseDir,
+  BrowseDirectory,
   BrowseResponse,
   BrowseRoot,
   ErrorResponse,
@@ -31,7 +31,7 @@ export interface GameplanServerOptions {
   onCreated?: (filePath: string) => void;
   projectName: string;
   /** Tests point this at a temp file; the CLI forwards its own optional flag, so undefined is a
-   * value the caller can legitimately pass and means "use the real per-user registry". */
+  value the caller can legitimately pass and means "use the real per-user registry". */
   registryPath?: string | undefined;
 }
 
@@ -51,11 +51,7 @@ interface NodeErrorWithCode extends Error {
 }
 
 const errorMessage = (error: unknown): string => {
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return String(error);
+  return error instanceof Error ? error.message : String(error);
 };
 
 const send = (response: ServerResponse, code: number, type: string, body: string): void => {
@@ -110,13 +106,13 @@ const isLoopbackOrigin = (origin: string | undefined): boolean => {
   }
 };
 
-const hasApplicationJsonContentType = (request: IncomingMessage): boolean => {
+const hasJsonContentType = (request: IncomingMessage): boolean => {
   const contentType = request.headers["content-type"];
   if (typeof contentType !== "string") {
     return false;
   }
 
-  const [mediaType] = contentType.split(";");
+  const [mediaType] = contentType.split(";", 1);
   return mediaType?.trim().toLowerCase() === "application/json";
 };
 
@@ -133,12 +129,12 @@ const isErrorCode = (error: unknown, code: string): error is NodeErrorWithCode =
 
 const statIfExists = async (
   targetPath: string,
-): Promise<Awaited<ReturnType<typeof stat>> | null> => {
+): Promise<Awaited<ReturnType<typeof stat>> | undefined> => {
   try {
     return await stat(targetPath);
   } catch (error) {
     if (isErrorCode(error, "ENOENT")) {
-      return null;
+      return;
     }
 
     throw error;
@@ -177,34 +173,35 @@ const readProjectOverviews = async (registryPath: string): Promise<ProjectOvervi
   );
 };
 
-const readBrowseTargetDir = async (requestUrl: string, active: ActiveProject): Promise<string> => {
+const readBrowseTarget = async (requestUrl: string, active: ActiveProject): Promise<string> => {
   if (!requestUrl.includes("?")) {
     return path.dirname(active.filePath);
   }
 
   const browseUrl = new URL(requestUrl, "http://127.0.0.1");
-  const dirValues = browseUrl.searchParams.getAll("dir");
-  if (dirValues.length === 0) {
+  const directoryValues = browseUrl.searchParams.getAll("dir");
+  if (directoryValues.length === 0) {
     throw new Error("dir must be provided");
   }
 
-  if (dirValues.length !== 1) {
+  if (directoryValues.length !== 1) {
     throw new Error("dir must be a single string");
   }
 
-  const dirValue = dirValues.join("");
-  if (dirValue.length === 0) {
+  const directoryValue = directoryValues.join("");
+  if (directoryValue.length === 0) {
     throw new Error("dir must be a non-empty string");
   }
 
-  if (dirValue.includes("\0")) {
+  if (directoryValue.includes("\0")) {
     throw new Error("dir must not contain NUL bytes");
   }
 
-  const dir = path.resolve(dirValue);
+  const directory = path.resolve(directoryValue);
   try {
-    if ((await stat(dir)).isDirectory()) {
-      return dir;
+    const target = await stat(directory);
+    if (target.isDirectory()) {
+      return directory;
     }
   } catch (error) {
     if (isErrorCode(error, "ENOENT") || isErrorCode(error, "ENOTDIR")) {
@@ -221,35 +218,40 @@ const readBrowseTargetDir = async (requestUrl: string, active: ActiveProject): P
   throw new Error("dir must be an existing directory");
 };
 
-const readHasBoard = async (dir: string): Promise<boolean> => {
+const hasBoardFile = async (directory: string): Promise<boolean> => {
   try {
-    return (await stat(path.join(dir, "gameplan.json"))).isFile();
+    const board = await stat(path.join(directory, "gameplan.json"));
+    return board.isFile();
   } catch {
     return false;
   }
 };
 
-const readBrowseEntry = async (dir: string, name: string): Promise<BrowseDir | null> => {
-  const entryPath = path.join(dir, name);
+const readBrowseEntry = async (
+  directory: string,
+  name: string,
+): Promise<BrowseDirectory | undefined> => {
+  const entryPath = path.join(directory, name);
   try {
-    if (!(await stat(entryPath)).isDirectory()) {
-      return null;
+    const entry = await stat(entryPath);
+    if (!entry.isDirectory()) {
+      return;
     }
   } catch {
-    return null;
+    return;
   }
 
-  return { hasBoard: await readHasBoard(entryPath), name, path: entryPath };
+  return { hasBoard: await hasBoardFile(entryPath), name, path: entryPath };
 };
 
-const compareBrowseDirs = (left: BrowseDir, right: BrowseDir): number =>
+const compareBrowseEntries = (left: BrowseDirectory, right: BrowseDirectory): number =>
   left.name.toLowerCase().localeCompare(right.name.toLowerCase()) ||
   left.name.localeCompare(right.name);
 
-const readBrowseDirs = async (dir: string): Promise<BrowseDir[]> => {
+const readBrowseEntries = async (directory: string): Promise<BrowseDirectory[]> => {
   let names: string[];
   try {
-    names = await readdir(dir);
+    names = await readdir(directory);
   } catch (error) {
     if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
       throw new Error("dir is unreadable", { cause: error });
@@ -258,16 +260,16 @@ const readBrowseDirs = async (dir: string): Promise<BrowseDir[]> => {
     throw error;
   }
 
-  const dirs = (await Promise.all(names.map((name) => readBrowseEntry(dir, name)))).filter(
-    (entry): entry is BrowseDir => entry !== null,
-  );
-  dirs.sort(compareBrowseDirs);
-  return dirs;
+  const entries = await Promise.all(names.map((name) => readBrowseEntry(directory, name)));
+  const directories = entries.filter((entry): entry is BrowseDirectory => entry !== undefined);
+  directories.sort(compareBrowseEntries);
+  return directories;
 };
 
 const isDirectoryPath = async (target: string): Promise<boolean> => {
   try {
-    return (await stat(target)).isDirectory();
+    const info = await stat(target);
+    return info.isDirectory();
   } catch {
     // A missing, empty or inaccessible drive is not a useful jump target.
     return false;
@@ -275,11 +277,11 @@ const isDirectoryPath = async (target: string): Promise<boolean> => {
 };
 
 /**
- * Quick-jump targets for the folder picker: the drives on Windows, root and home elsewhere.
- *
- * The platform and the existence check are arguments rather than read from `process` and `fs` here,
- * because the drive scan can never execute on the machine that tests it. Exported for that reason.
- */
+Quick-jump targets for the folder picker: the drives on Windows, root and home elsewhere.
+
+The platform and the existence check are arguments rather than read from `process` and `fs` here,
+because the drive scan can never execute on the machine that tests it. Exported for that reason.
+*/
 export const browseRootsFor = async (
   platform: NodeJS.Platform,
   isDirectory: (target: string) => Promise<boolean> = isDirectoryPath,
@@ -309,39 +311,43 @@ const readBrowseResponse = async (
   requestUrl: string,
   active: ActiveProject,
 ): Promise<BrowseResponse> => {
-  const dir = await readBrowseTargetDir(requestUrl, active);
-  const root = path.parse(dir).root;
+  const directory = await readBrowseTarget(requestUrl, active);
+  const root = path.parse(directory).root;
   return {
-    dirs: await readBrowseDirs(dir),
-    parent: dir === root ? null : path.dirname(dir),
-    path: dir,
+    dirs: await readBrowseEntries(directory),
+    // eslint-disable-next-line unicorn/no-null -- JSON wire value: the browse reply must carry "parent": null at a root (C1)
+    parent: directory === root ? null : path.dirname(directory),
+    path: directory,
     roots: await readBrowseRoots(),
     sep: path.sep,
   };
 };
 
-const readProjectDir = async (body: unknown): Promise<string> => {
-  const dirValue = isRecord(body) ? body["dir"] : undefined;
-  if (typeof dirValue !== "string" || dirValue.length === 0) {
+const readProjectDirectory = async (body: unknown): Promise<string> => {
+  const directoryValue = isRecord(body) ? body["dir"] : undefined;
+  if (typeof directoryValue !== "string" || directoryValue.length === 0) {
     throw new Error("dir must be a non-empty string");
   }
 
-  if (dirValue.includes("\0")) {
+  if (directoryValue.includes("\0")) {
     throw new Error("dir must not contain NUL bytes");
   }
 
-  const dir = path.resolve(dirValue);
-  const dirStat = await statIfExists(dir);
-  if (dirStat?.isDirectory() !== true) {
+  const directory = path.resolve(directoryValue);
+  const directoryStat = await statIfExists(directory);
+  if (directoryStat?.isDirectory() !== true) {
     throw new Error("dir must be an existing directory");
   }
 
-  return dir;
+  return directory;
 };
 
-const createBoardIfMissing = async (filePath: string, projectName: string): Promise<boolean> => {
-  if ((await statIfExists(filePath)) !== null) {
-    return false;
+const createBoardIfMissing = async (
+  filePath: string,
+  projectName: string,
+): Promise<BoardFileState> => {
+  if ((await statIfExists(filePath)) !== undefined) {
+    return "existing";
   }
 
   try {
@@ -349,14 +355,178 @@ const createBoardIfMissing = async (filePath: string, projectName: string): Prom
       encoding: "utf8",
       flag: "wx",
     });
-    return true;
+    return "created";
   } catch (error) {
     if (isErrorCode(error, "EEXIST")) {
-      return false;
+      return "existing";
     }
 
     throw error;
   }
+};
+
+interface RouteContext {
+  options: GameplanServerOptions;
+  request: IncomingMessage;
+  requestUrl: string;
+  response: ServerResponse;
+  state: GameplanServerState;
+}
+
+type RouteHandler = (context: RouteContext) => Promise<void>;
+
+// application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
+const requireJson =
+  (handler: RouteHandler): RouteHandler =>
+  async (context) => {
+    if (!hasJsonContentType(context.request)) {
+      send(context.response, 415, "text/plain", "unsupported media type");
+      return;
+    }
+
+    await handler(context);
+  };
+
+// The id a projects request names, or undefined once a body that is not JSON has been answered.
+const readBodyId = async ({ request, response }: RouteContext): Promise<string | undefined> => {
+  let body: unknown;
+  try {
+    body = await parseJsonBody(request);
+  } catch (error) {
+    sendJsonError(response, 400, errorMessage(error));
+    return;
+  }
+
+  const bodyId = isRecord(body) ? body["id"] : undefined;
+  return typeof bodyId === "string" ? bodyId : "";
+};
+
+const sendProjectList = async ({ response, state }: RouteContext): Promise<void> => {
+  send(
+    response,
+    200,
+    "application/json",
+    JSON.stringify({
+      activeId: state.active.id,
+      projects: await readProjectOverviews(state.registryPath),
+    } satisfies ProjectListResponse),
+  );
+};
+
+const readData: RouteHandler = async ({ options, response, state }) => {
+  const board = await readBoardText({
+    filePath: state.active.filePath,
+    projectName: state.active.projectName,
+  });
+  if (board.created) {
+    options.onCreated?.(state.active.filePath);
+  }
+  send(response, 200, "application/json", board.text);
+};
+
+const writeData: RouteHandler = async ({ request, response, state }) => {
+  const body = await readRequestBody(request);
+  try {
+    await writeBoardTextAtomic(state.active.filePath, body);
+    send(response, 200, "application/json", '{"ok":true}');
+  } catch (error) {
+    send(response, 400, "application/json", JSON.stringify({ error: errorMessage(error) }));
+  }
+};
+
+// A cross-site page can issue this GET, but the global Host/Origin guard still runs, the response
+// carries no CORS opt-in, and this exposes directory names plus a board marker only: no file
+// contents and no non-directory filenames.
+const browse: RouteHandler = async ({ requestUrl, response, state }) => {
+  try {
+    send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify(await readBrowseResponse(requestUrl, state.active)),
+    );
+  } catch (error) {
+    sendJsonError(response, 400, errorMessage(error));
+  }
+};
+
+const addProject: RouteHandler = async ({ request, response, state }) => {
+  try {
+    const directory = await readProjectDirectory(await parseJsonBody(request));
+    const filePath = path.join(directory, "gameplan.json");
+    const name = path.basename(directory);
+    const wasCreated = (await createBoardIfMissing(filePath, name)) === "created";
+    const project = await registerProject(filePath, state.registryPath);
+    send(
+      response,
+      200,
+      "application/json",
+      JSON.stringify({ ...project, created: wasCreated } satisfies ProjectCreateResponse),
+    );
+  } catch (error) {
+    sendJsonError(response, 400, errorMessage(error));
+  }
+};
+
+const switchProject: RouteHandler = async (context) => {
+  const id = await readBodyId(context);
+  if (id === undefined) {
+    return;
+  }
+
+  const { response, state } = context;
+  const registry = await readProjectRegistry(state.registryPath);
+  const project = registry.projects.find((entry) => entry.id === id);
+  if (project === undefined) {
+    sendJsonError(response, 404, "unknown project");
+    return;
+  }
+
+  state.active = {
+    filePath: project.path,
+    id: project.id,
+    projectName: project.name,
+  };
+  send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
+};
+
+const removeProject: RouteHandler = async (context) => {
+  const id = await readBodyId(context);
+  if (id === undefined) {
+    return;
+  }
+
+  const { response, state } = context;
+  // Dropping the board that is open would leave the header naming a project the switcher no
+  // longer lists, and nothing to switch back to. Make them move off it first.
+  if (id === state.active.id) {
+    sendJsonError(response, 400, "cannot remove the project that is open");
+    return;
+  }
+
+  // This forgets the bookmark. The board file is the user's plan and is never touched.
+  if ((await unregisterProject(id, state.registryPath)) === undefined) {
+    sendJsonError(response, 404, "unknown project");
+    return;
+  }
+
+  await sendProjectList(context);
+};
+
+// Keyed by method and path. Only /api/browse takes a query; every other API path matches exactly.
+const ROUTES = new Map<string, RouteHandler>([
+  ["GET /api/data", readData],
+  ["PUT /api/data", requireJson(writeData)],
+  ["GET /api/browse", browse],
+  ["GET /api/projects", sendProjectList],
+  ["POST /api/projects", requireJson(addProject)],
+  ["PUT /api/projects/active", requireJson(switchProject)],
+  ["DELETE /api/projects", requireJson(removeProject)],
+]);
+
+const routeKey = (requestUrl: string, method = ""): string => {
+  const routePath = requestUrl.startsWith("/api/browse?") ? "/api/browse" : requestUrl;
+  return `${method} ${routePath}`;
 };
 
 const handleRequest = async (
@@ -385,170 +555,13 @@ const handleRequest = async (
       return;
     }
 
-    if (requestUrl === "/api/data" && request.method === "GET") {
-      const board = await readBoardText({
-        filePath: state.active.filePath,
-        projectName: state.active.projectName,
-      });
-      if (board.created) {
-        options.onCreated?.(state.active.filePath);
-      }
-      send(response, 200, "application/json", board.text);
+    const handler = ROUTES.get(routeKey(requestUrl, request.method));
+    if (handler === undefined) {
+      send(response, 404, "text/plain", "not found");
       return;
     }
 
-    if (requestUrl === "/api/data" && request.method === "PUT") {
-      // application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
-      if (!hasApplicationJsonContentType(request)) {
-        send(response, 415, "text/plain", "unsupported media type");
-        return;
-      }
-
-      const body = await readRequestBody(request);
-      try {
-        await writeBoardTextAtomic(state.active.filePath, body);
-        send(response, 200, "application/json", '{"ok":true}');
-      } catch (error) {
-        send(response, 400, "application/json", JSON.stringify({ error: errorMessage(error) }));
-      }
-      return;
-    }
-
-    if (
-      (requestUrl === "/api/browse" || requestUrl.startsWith("/api/browse?")) &&
-      request.method === "GET"
-    ) {
-      // A cross-site page can issue this GET, but the global Host/Origin guard above still runs,
-      // the response carries no CORS opt-in, and this exposes directory names plus a board marker
-      // only: no file contents and no non-directory filenames.
-      try {
-        send(
-          response,
-          200,
-          "application/json",
-          JSON.stringify(await readBrowseResponse(requestUrl, state.active)),
-        );
-      } catch (error) {
-        sendJsonError(response, 400, errorMessage(error));
-      }
-      return;
-    }
-
-    if (requestUrl === "/api/projects" && request.method === "GET") {
-      send(
-        response,
-        200,
-        "application/json",
-        JSON.stringify({
-          activeId: state.active.id,
-          projects: await readProjectOverviews(state.registryPath),
-        } satisfies ProjectListResponse),
-      );
-      return;
-    }
-
-    if (requestUrl === "/api/projects" && request.method === "POST") {
-      // application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
-      if (!hasApplicationJsonContentType(request)) {
-        send(response, 415, "text/plain", "unsupported media type");
-        return;
-      }
-
-      try {
-        const dir = await readProjectDir(await parseJsonBody(request));
-        const filePath = path.join(dir, "gameplan.json");
-        const name = path.basename(dir);
-        const created = await createBoardIfMissing(filePath, name);
-        const project = await registerProject(filePath, state.registryPath);
-        send(
-          response,
-          200,
-          "application/json",
-          JSON.stringify({ ...project, created } satisfies ProjectCreateResponse),
-        );
-      } catch (error) {
-        sendJsonError(response, 400, errorMessage(error));
-      }
-      return;
-    }
-
-    if (requestUrl === "/api/projects/active" && request.method === "PUT") {
-      // application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
-      if (!hasApplicationJsonContentType(request)) {
-        send(response, 415, "text/plain", "unsupported media type");
-        return;
-      }
-
-      let body: unknown;
-      try {
-        body = await parseJsonBody(request);
-      } catch (error) {
-        sendJsonError(response, 400, errorMessage(error));
-        return;
-      }
-
-      const bodyId = isRecord(body) ? body["id"] : undefined;
-      const id = typeof bodyId === "string" ? bodyId : "";
-      const registry = await readProjectRegistry(state.registryPath);
-      const project = registry.projects.find((entry) => entry.id === id);
-      if (project === undefined) {
-        sendJsonError(response, 404, "unknown project");
-        return;
-      }
-
-      state.active = {
-        filePath: project.path,
-        id: project.id,
-        projectName: project.name,
-      };
-      send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
-      return;
-    }
-
-    if (requestUrl === "/api/projects" && request.method === "DELETE") {
-      // application/json is not a CORS-simple content type, so browser CSRF writes must preflight.
-      if (!hasApplicationJsonContentType(request)) {
-        send(response, 415, "text/plain", "unsupported media type");
-        return;
-      }
-
-      let body: unknown;
-      try {
-        body = await parseJsonBody(request);
-      } catch (error) {
-        sendJsonError(response, 400, errorMessage(error));
-        return;
-      }
-
-      const bodyId = isRecord(body) ? body["id"] : undefined;
-      const id = typeof bodyId === "string" ? bodyId : "";
-
-      // Dropping the board that is open would leave the header naming a project the switcher no
-      // longer lists, and nothing to switch back to. Make them move off it first.
-      if (id === state.active.id) {
-        sendJsonError(response, 400, "cannot remove the project that is open");
-        return;
-      }
-
-      // This forgets the bookmark. The board file is the user's plan and is never touched.
-      if (!(await unregisterProject(id, state.registryPath))) {
-        sendJsonError(response, 404, "unknown project");
-        return;
-      }
-
-      send(
-        response,
-        200,
-        "application/json",
-        JSON.stringify({
-          activeId: state.active.id,
-          projects: await readProjectOverviews(state.registryPath),
-        } satisfies ProjectListResponse),
-      );
-      return;
-    }
-
-    send(response, 404, "text/plain", "not found");
+    await handler({ options, request, requestUrl, response, state });
   } catch (error) {
     send(response, 500, "text/plain", errorMessage(error));
   }

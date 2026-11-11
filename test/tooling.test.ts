@@ -1,5 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
+import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
 const readRepoFile = (path: string): string =>
@@ -80,5 +83,38 @@ describe("tooling configuration", () => {
       scripts: Record<string, string>;
     };
     expect(manifest.scripts["typecheck"]).toContain("-p src/app/tsconfig.json");
+  });
+
+  // A suppression comment that no longer suppresses anything must fail the lint, not linger.
+  it("reports unused suppression comments as errors", async () => {
+    const eslint = new ESLint({ cwd: fileURLToPath(new URL("..", import.meta.url)) });
+    const config = (await eslint.calculateConfigForFile("src/cli.ts")) as {
+      linterOptions?: Record<string, unknown>;
+    };
+    expect(config.linterOptions).toMatchObject({
+      reportUnusedDisableDirectives: 2,
+      reportUnusedInlineConfigs: 2,
+    });
+  });
+
+  // Findings are fixed in code. The one exception: JSON has no undefined, so the browse reply keeps
+  // "parent": null at a root, and only that line in src/http.ts may silence unicorn/no-null.
+  it("has no lint suppression comment in any source file but the ruled one", () => {
+    const files = execFileSync("git", ["ls-files", "*.ts", "*.js", "*.mjs"], {
+      cwd: fileURLToPath(new URL("..", import.meta.url)),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter(Boolean);
+    const directive = ["eslint", "disable"].join("-");
+    const hits = files.flatMap((file) =>
+      readRepoFile(file)
+        .split("\n")
+        .filter((line) => line.includes(directive))
+        .map((line) => `${file}: ${line.trim()}`),
+    );
+    const ruled = `src/http.ts: // ${directive}-next-line unicorn/no-null -- JSON wire value:`;
+    expect(files.length, `${String(files.length)} files scanned`).toBeGreaterThan(0);
+    expect(hits.map((hit) => hit.startsWith(ruled))).toEqual([true]);
   });
 });

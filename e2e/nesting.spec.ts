@@ -13,14 +13,16 @@ test("a nested row collapses, stays collapsed across a reload, and expands", asy
   await names.nth(1).blur();
   await saved(page);
   await expect(names).toHaveCount(2);
-  const child = (await readJson(board)).sheets[0]?.rows[1];
+  const added = await readJson(board);
+  const child = added.sheets[0]?.rows[1];
   expect(child).toEqual({ f1: "Combo chains", id: expect.any(String), parentId: "fe1" });
 
   await page.getByRole("button", { exact: true, name: "Collapse 1 sub-row" }).click();
   await saved(page);
   await expect(names).toHaveCount(1);
   await expect(names).toHaveValue("Combat");
-  expect((await readJson(board)).sheets[0]?.rows[0]).toEqual({
+  const collapsed = await readJson(board);
+  expect(collapsed.sheets[0]?.rows[0]).toEqual({
     collapsed: true,
     f1: "Combat",
     id: "fe1",
@@ -36,5 +38,6 @@ test("a nested row collapses, stays collapsed across a reload, and expands", asy
   await expect(names).toHaveCount(2);
   await expect(names.nth(1)).toHaveValue("Combo chains");
   await expect(page.getByRole("button", { exact: true, name: "Collapse 1 sub-row" })).toBeVisible();
-  expect((await readJson(board)).sheets[0]?.rows[0]).toEqual({ f1: "Combat", id: "fe1" });
+  const expanded = await readJson(board);
+  expect(expanded.sheets[0]?.rows[0]).toEqual({ f1: "Combat", id: "fe1" });
 });
