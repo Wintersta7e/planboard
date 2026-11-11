@@ -111,3 +111,47 @@ test("the arrow keys after an edit move to the cell above or below", async ({ bo
     { f1: "Arena", f5: "second", id: "fe2" },
   ]);
 });
+
+test("renaming one of two rows that share a name leaves the links and says why", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Guard", id: "fe1" },
+      { f1: "Guard", id: "fe2" },
+      { f1: "North gate", f4: "Guard", id: "fe3" },
+      { f1: "South gate", f4: "Guard", id: "fe4" },
+    ],
+  });
+  await page.goto(board.url);
+  const name = (rowId: string) =>
+    page.locator(`#main tbody tr[data-row-id="${rowId}"] [aria-label="Feature"]`);
+
+  await name("fe1").fill("North guard");
+  await name("fe1").blur();
+  await saved(page);
+  let data = await readJson(board);
+  expect(data.sheets.find((sheet) => sheet.id === "features")?.rows).toEqual([
+    { f1: "North guard", id: "fe1" },
+    { f1: "Guard", id: "fe2" },
+    { f1: "North gate", f4: "Guard", id: "fe3" },
+    { f1: "South gate", f4: "Guard", id: "fe4" },
+  ]);
+  await expect(page.getByRole("status")).toHaveText(
+    '2 links still point at "Guard" (another row has that name)',
+  );
+
+  // The name is unique now, so renaming the other row carries its links along.
+  await name("fe2").fill("South guard");
+  await name("fe2").blur();
+  await saved(page);
+  await expect(page.getByRole("status")).toHaveText("");
+  data = await readJson(board);
+  expect(data.sheets.find((sheet) => sheet.id === "features")?.rows).toEqual([
+    { f1: "North guard", id: "fe1" },
+    { f1: "South guard", id: "fe2" },
+    { f1: "North gate", f4: "South guard", id: "fe3" },
+    { f1: "South gate", f4: "South guard", id: "fe4" },
+  ]);
+});

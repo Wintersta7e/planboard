@@ -287,6 +287,11 @@ header {
   color: var(--text);
 }
 
+#status {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 #saved {
   font-family: var(--mono);
   font-size: 11px;

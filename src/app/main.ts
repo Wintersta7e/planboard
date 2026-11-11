@@ -380,7 +380,13 @@ const setSaved = (text: string, cls = ""): void => {
   n.className = cls;
 };
 
+// A one-line notice beside the save state. It stands until the next edit.
+const setStatus = (text: string): void => {
+  $("#status", HTMLElement).textContent = text;
+};
+
 function save(): void {
+  setStatus("");
   state.dirty = true;
   setSaved("saving…", "busy");
   clearTimeout(state.saveTimer);
@@ -860,8 +866,18 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     // A link stores the target's primary text, so renaming a row would strand every
     // reference to it. Carry the rename across instead of leaving dangling links behind.
     // Same undo step as the rename itself — the snapshot was taken before the first keystroke.
-    if (c === pt && before && input.value && before !== input.value)
-      renameReferences(s, before, input.value);
+    if (c === pt && before && input.value && before !== input.value) {
+      // While another row still has the old name, its links may mean that row: leave them.
+      const isShared = s.rows.some((x) => x !== r && x[c.id] === before);
+      const left = isShared ? backlinksFor(s, before).count : 0;
+      if (!isShared) renameReferences(s, before, input.value);
+      else if (left === 1)
+        setStatus(`1 link still points at "${String(before)}" (another row has that name)`);
+      else if (left)
+        setStatus(
+          `${String(left)} links still point at "${String(before)}" (another row has that name)`,
+        );
+    }
     // Committed: refresh anything derived from this text. Deferred, because this fires on the
     // blur of a redraw or a move to another cell, and drawing inside it would remove the nodes
     // that redraw or move is still working on.
@@ -2450,6 +2466,7 @@ async function switchProject(id: string): Promise<void> {
   state.sel = undefined;
   state.q = "";
   state.view = "table";
+  setStatus("");
   await Promise.all([loadData(), loadProjects()]);
   state.dash = false;
   render();
