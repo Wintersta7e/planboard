@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -106,12 +106,32 @@ const renameWithRetry = async (from: string, to: string): Promise<void> => {
   await rename(from, to);
 };
 
+const isNoSuchPath = (error: unknown): boolean => {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+// The file a path names, through any symlink: renaming onto a link replaces the link with a plain
+// file and leaves the file it named behind, stale. A path with nothing there yet stays as given.
+const resolveWriteTarget = async (filePath: string): Promise<string> => {
+  try {
+    return await realpath(filePath);
+  } catch (error) {
+    if (isNoSuchPath(error)) {
+      return filePath;
+    }
+
+    throw error;
+  }
+};
+
 const writeTextAtomic = async (filePath: string, text: string): Promise<void> => {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`;
+  const target = await resolveWriteTarget(filePath);
+  await mkdir(path.dirname(target), { recursive: true });
+  const temporaryPath = `${target}.${String(process.pid)}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx" });
-    await renameWithRetry(temporaryPath, filePath);
+    await renameWithRetry(temporaryPath, target);
   } catch (error) {
     await rm(temporaryPath, { force: true });
     throw error;
@@ -146,11 +166,6 @@ export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState
 
   await writeJsonAtomic(store.filePath, defaultTemplate(store.projectName));
   return "created";
-};
-
-const isNoSuchPath = (error: unknown): boolean => {
-  const { code } = error as NodeJS.ErrnoException;
-  return code === "ENOENT" || code === "ENOTDIR";
 };
 
 export const readBoardText = async (filePath: string): Promise<BoardRead> => {
@@ -223,19 +238,20 @@ export const writeBoardTextAtomic = async (
   }
 
   const formatted = formatJson(data);
-  return serializeByFile(filePath, async () => {
-    try {
-      if (ifMatch !== undefined && (await currentEtag(filePath)) !== ifMatch) {
+  try {
+    // Queued by the file itself, so a save through a symlink waits behind one to its target.
+    const target = await resolveWriteTarget(filePath);
+    return await serializeByFile(target, async () => {
+      if (ifMatch !== undefined && (await currentEtag(target)) !== ifMatch) {
         throw new StaleBoardError();
       }
 
-      await writeTextAtomic(filePath, formatted);
-    } catch (error) {
-      throw error instanceof StaleBoardError ? error : new SaveFailedError(error);
-    }
-
-    return etagOf(formatted);
-  });
+      await writeTextAtomic(target, formatted);
+      return etagOf(formatted);
+    });
+  } catch (error) {
+    throw error instanceof StaleBoardError ? error : new SaveFailedError(error);
+  }
 };
 
 export const resolveBoardPath = (cwd: string, fileName: string): string =>

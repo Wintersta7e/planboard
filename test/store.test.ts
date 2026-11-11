@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -248,5 +248,70 @@ describe(resolveBoardPath, () => {
   it("normalises a path that climbs out of the working directory", () => {
     expect.hasAssertions();
     expect(resolveBoardPath("/work/game", "../shared/board.json")).toBe("/work/shared/board.json");
+  });
+});
+
+// The link is the user's choice -- a board kept in another folder, or in a synced one -- and a
+// save must reach the file it names instead of replacing the link with a copy.
+const linkedBoard = async (): Promise<{ link: string; target: string }> => {
+  const directory = await temporaryDirectory();
+  const target = path.join(directory, "real", "gameplan.json");
+  const link = path.join(directory, "board", "gameplan.json");
+  await mkdir(path.dirname(target));
+  await mkdir(path.dirname(link));
+  await writeFile(target, formatJson(emptyBoard), "utf8");
+  await symlink(target, link);
+  return { link, target };
+};
+
+describe("a symlinked board", () => {
+  it("saves into the file the link names and keeps the link", async () => {
+    expect.hasAssertions();
+
+    const { link, target } = await linkedBoard();
+    const edited = { ...emptyBoard, project: "Edited" };
+
+    await writeBoardTextAtomic(link, JSON.stringify(edited));
+
+    const stats = await lstat(link);
+
+    expect(stats.isSymbolicLink()).toBe(true);
+    await expect(readlink(link)).resolves.toBe(target);
+    await expect(readFile(target, "utf8")).resolves.toBe(formatJson(edited));
+    await expect(readdir(path.dirname(link))).resolves.toStrictEqual(["gameplan.json"]);
+  });
+
+  it("queues a save through the link behind one to the file itself", async () => {
+    expect.hasAssertions();
+
+    const { link, target } = await linkedBoard();
+    const { etag } = await readBoardText(target);
+    const boards = ["Link", "Target"].map((project) => ({ ...emptyBoard, project }));
+
+    const results = await Promise.allSettled(
+      [link, target].map(async (filePath, index) =>
+        writeBoardTextAtomic(filePath, JSON.stringify(boards[index]), etag),
+      ),
+    );
+
+    expect(
+      results.map((result) => result.status).toSorted((left, right) => left.localeCompare(right)),
+    ).toStrictEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")?.reason).toBeInstanceOf(
+      StaleBoardError,
+    );
+  });
+
+  it("refuses a link that loops rather than write over it", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const link = path.join(directory, "gameplan.json");
+    await symlink(link, link);
+    const save = writeBoardTextAtomic(link, JSON.stringify(emptyBoard));
+
+    await expect(save).rejects.toBeInstanceOf(SaveFailedError);
+    await expect(save).rejects.toMatchObject({ cause: { code: "ELOOP" } });
+    await expect(readlink(link)).resolves.toBe(link);
   });
 });
