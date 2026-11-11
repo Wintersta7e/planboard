@@ -133,7 +133,7 @@ export const startGameplan = async (
 
 // Collects everything the page reports as broken. Read in the board fixture's teardown, so any
 // uncaught exception or console.error fails the test that caused it.
-const watchPageErrors = (page: Page): string[] => {
+export const watchPageErrors = (page: Page): string[] => {
   const errors: string[] = [];
   page.on("pageerror", (error) => {
     errors.push(`pageerror: ${error.message}`);

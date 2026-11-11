@@ -124,6 +124,10 @@ interface AppState {
   DARK: boolean; // read back from the stylesheet -- see readTheme
   saveTimer: number | undefined;
   dirty: boolean; // an edit has not reached the server yet
+  edits: number; // how many edits were made -- see put
+  etag: string | undefined; // the revision of the board file this page last read or wrote
+  stale: boolean; // the board file changed elsewhere, so this page no longer saves
+  saving: Promise<void>; // the latest save; the next one waits for it -- see flush
   pickPath: string; // the folder the picker shows -- see browseTo
   pickParent: string; // the folder above it, "" at a root
   pickRequest: number; // the latest listing asked for -- see browseTo
@@ -147,6 +151,10 @@ const state: AppState = {
   DARK: true,
   saveTimer: undefined,
   dirty: false,
+  edits: 0,
+  etag: undefined,
+  stale: false,
+  saving: Promise.resolve(),
   pickPath: "",
   pickParent: "",
   pickRequest: 0,
@@ -392,21 +400,48 @@ const setStatus = (text: string): void => {
 function save(): void {
   setStatus("");
   state.dirty = true;
+  state.edits += 1;
+  // The board file changed elsewhere: the edit stays in the page, and so does the notice.
+  if (state.stale) return;
   setSaved("saving…", "busy");
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(flush, 550);
 }
 
+// Saves run one after another, so each one sends the revision the one before it answered with.
+// Whatever is still unsaved once it resolves leaves the page dirty.
 async function flush(): Promise<void> {
   clearTimeout(state.saveTimer);
-  if (!state.dirty) return;
+  state.saving = putAfter(state.saving);
+  await state.saving;
+}
+
+async function putAfter(previous: Promise<void>): Promise<void> {
+  await previous;
+  await put();
+}
+
+async function put(): Promise<void> {
+  if (!state.dirty || state.stale) return;
+  // An edit made once the body is taken is not in it, so it keeps the page dirty.
+  const edits = state.edits;
+  const headers = new Headers({ "Content-Type": "application/json" });
+  // The server writes only while its file still holds the revision this page last saw.
+  if (state.etag !== undefined) headers.set("If-Match", state.etag);
   try {
     const response = await fetch("/api/data", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(state.DB),
     });
+    if (response.status === 412) {
+      state.stale = true;
+      setSaved("changed elsewhere — reload", "failed");
+      return;
+    }
     if (!response.ok) throw new Error(String(response.status));
+    state.etag = response.headers.get("ETag") ?? undefined;
+    if (edits !== state.edits) return; // the newer edit's own save is already due
     state.dirty = false;
     setSaved("saved");
   } catch {
@@ -2454,18 +2489,25 @@ async function loadData(): Promise<void> {
   const response = await fetch("/api/data");
   const board = fromJson("board", await response.json());
   state.DB = board;
+  state.etag = response.headers.get("ETag") ?? undefined;
   if (board.sheets.every((s) => s.id !== state.sheetId))
     state.sheetId = present(board.sheets[0]).id;
 }
 
 async function switchProject(id: string): Promise<void> {
-  await flush(); // never carry an unsaved edit across a project switch
+  // Never carry an unsaved edit across a project switch, and never drop one unasked.
+  await flush();
+  if (state.dirty && !confirm("Your last change was not saved. Switch anyway and lose it?")) return;
   const response = await fetch("/api/projects/active", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }),
   });
   if (!response.ok) return;
+  // The other project starts clean: the unsaved edit and its failure stay behind.
+  state.dirty = false;
+  state.stale = false;
+  setSaved("saved");
   undoStack.length = 0;
   state.sheetId = undefined;
   state.sort = undefined;
