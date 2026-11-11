@@ -196,3 +196,19 @@ test("the palette shortcut does not open over another dialog", async ({ board, p
   await expect(page.locator("#palDlg")).toBeHidden();
   await expect(prompt.locator("#promptTitle")).toHaveText("Rename sheet");
 });
+
+test("one undo takes back a row added and left blank", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  const original = await board.readBoard();
+  await page.goto(board.url);
+  const rows = page.locator("#main tbody tr");
+
+  await page.getByRole("button", { exact: true, name: "+ row" }).click();
+  await expect(rows).toHaveCount(4);
+  // Leave the new row's field without typing, so the shortcut reaches the board.
+  await page.locator("h1").click();
+  await page.keyboard.press("Control+z");
+  await expect(rows).toHaveCount(3);
+  await saved(page);
+  expect(await board.readBoard()).toBe(original);
+});

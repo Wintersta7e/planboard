@@ -788,21 +788,26 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
   input.value = String(r[c.id] ?? "");
   if (ci === 0) input.placeholder = "—";
   input.setAttribute("aria-label", c.name);
-  // Snapshot on focus, not per keystroke, so one typed edit is one undo step. The model
-  // updates live but we do NOT re-render — that would eat the caret.
+  // Snapshot on the first keystroke after focus, not on every one, so one typed edit is one
+  // undo step. Not on focus itself: a field focused and left, as a new row's is, would add a
+  // step that undoes nothing. The model updates live but we do NOT re-render — that would eat
+  // the caret.
   let before: Cell = r[c.id] ?? "";
+  let hasSnapshot = false;
   input.addEventListener("focus", () => {
-    snapshot();
+    hasSnapshot = false;
     before = input.value;
   });
   input.addEventListener("input", () => {
+    if (!hasSnapshot) snapshot();
+    hasSnapshot = true;
     r[c.id] = input.value;
     save();
   });
   input.addEventListener("change", () => {
     // A link stores the target's primary text, so renaming a row would strand every
     // reference to it. Carry the rename across instead of leaving dangling links behind.
-    // Same undo step as the rename itself — the snapshot was taken on focus.
+    // Same undo step as the rename itself — the snapshot was taken before the first keystroke.
     if (c === pt && before && input.value && before !== input.value)
       renameReferences(s, before, input.value);
     // Committed: refresh anything derived from this text. Deferred, because this fires on the
