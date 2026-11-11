@@ -469,6 +469,20 @@ describe("/api/browse via GET", () => {
     await expectJsonError(response);
   });
 
+  // stat() fails with ENAMETOOLONG: no directory can have that name, so it does not exist.
+  it("rejects a directory name longer than the file system allows with 400", async () => {
+    expect.hasAssertions();
+
+    const { dir, url } = await startServer();
+
+    const response = await browse(url, path.join(dir, "a".repeat(300)));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "dir must be an existing directory",
+    });
+  });
+
   it("rejects a file path with 400", async () => {
     expect.hasAssertions();
 
@@ -1080,8 +1094,8 @@ describe("/api/projects via POST", () => {
     expect(parseJson(await response.text())).toHaveProperty("error");
   });
 
-  // stat() fails with ENOTDIR, not ENOENT: the "does it exist?" probe has to answer 400 rather
-  // than let an unexpected errno escape as a 500.
+  // stat() fails with ENOTDIR, not ENOENT: the "does it exist?" probe has to answer the route's
+  // own not-found error rather than the system's message.
   it("rejects a directory nested inside a file with 400", async () => {
     expect.hasAssertions();
 
@@ -1092,7 +1106,41 @@ describe("/api/projects via POST", () => {
     const response = await postRawBody(url, JSON.stringify({ dir: path.join(filePath, "under") }));
 
     expect(response.status).toBe(400);
-    expect(parseJson(await response.text())).toHaveProperty("error");
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "dir must be an existing directory",
+    });
+  });
+
+  // stat() fails with ENAMETOOLONG: no directory can have that name, so it does not exist.
+  it("rejects a directory name longer than the file system allows with 400", async () => {
+    expect.hasAssertions();
+
+    const { dir, url } = await startServer();
+
+    const response = await postProject(url, path.join(dir, "a".repeat(300)));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "dir must be an existing directory",
+    });
+  });
+
+  it.skipIf(isWindows)("reports a directory below an unreadable one as unreadable", async () => {
+    expect.hasAssertions();
+
+    const { dir, url } = await startServer();
+    const locked = path.join(dir, "locked");
+    await mkdir(path.join(locked, "inside"), { recursive: true });
+    await chmod(locked, 0o000);
+    onTestFinished(async () => {
+      await chmod(locked, 0o755);
+    });
+
+    // stat() of a path *below* an unsearchable directory fails with EACCES, not ENOENT.
+    const response = await postProject(url, path.join(locked, "inside"));
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({ error: "dir is unreadable" });
   });
 
   // A planted symlink is the one way the exclusive create loses to a file stat() cannot see:

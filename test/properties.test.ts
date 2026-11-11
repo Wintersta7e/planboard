@@ -9,7 +9,7 @@ import { collectRowFamilyIds, flattenTreeRows } from "../src/app/tree.js";
 import type { TreeRow } from "../src/app/tree.js";
 import { parseArguments, UsageError } from "../src/cli-runtime.js";
 import type { ParsedArguments } from "../src/cli-runtime.js";
-import { readBrowseTarget } from "../src/http.js";
+import { readBrowseTarget, readProjectDirectory } from "../src/http.js";
 import { isBoardShaped, readBoardText, writeBoardTextAtomic } from "../src/store.js";
 import { temporaryDirectory } from "./helpers.js";
 
@@ -399,6 +399,54 @@ describe(readBrowseTarget, () => {
       await fc.assert(
         fc.asyncProperty(pathText(fixture), async (directory) => {
           expect(isNamedFailure(await browseFailure(directory))).toBe(true);
+        }),
+      );
+    } finally {
+      // Let the temp dir's removal enter it again.
+      await chmod(locked, 0o700);
+    }
+  });
+});
+
+// What the project guard answered: "ok" for an absolute, existing directory, else the error text.
+const projectOutcome = async (body: unknown): Promise<string> => {
+  const failure = await failureOf(async () => {
+    const target = await readProjectDirectory(body);
+    const info = await stat(target);
+    const isDirectory = path.isAbsolute(target) && info.isDirectory();
+    if (!isDirectory) throw new Error(`not an absolute directory: ${target}`);
+  });
+  if (failure === undefined) return "ok";
+  return failure instanceof Error ? failure.message : "something other than an Error was thrown";
+};
+
+describe(readProjectDirectory, () => {
+  const allowed = [
+    "ok",
+    "dir must be a non-empty string",
+    "dir must not contain NUL bytes",
+    "dir must be an existing directory",
+    "dir is unreadable",
+  ];
+
+  it("answers an existing absolute directory or one of its named errors", async () => {
+    expect.hasAssertions();
+
+    const fixture = await temporaryDirectory();
+    await mkdir(path.join(fixture, "sub", "unicodé ✓"), { recursive: true });
+    await writeFile(path.join(fixture, "file.txt"), "not a directory\n");
+    // A directory nobody may enter: anything below it fails with EACCES.
+    const locked = path.join(fixture, "locked");
+    await mkdir(locked, { mode: 0o000 });
+    const body = fc.oneof(
+      pathText(fixture).map((directory) => ({ dir: directory })),
+      fc.jsonValue(),
+    );
+
+    try {
+      await fc.assert(
+        fc.asyncProperty(body, async (value) => {
+          expect(allowed).toContain(await projectOutcome(value));
         }),
       );
     } finally {

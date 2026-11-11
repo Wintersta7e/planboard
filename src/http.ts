@@ -127,14 +127,24 @@ const isUnknownArray = (value: unknown): value is unknown[] => Array.isArray(val
 const isErrorCode = (error: unknown, code: string): error is NodeErrorWithCode =>
   error instanceof Error && (error as NodeErrorWithCode).code === code;
 
+// ENOTDIR and ENAMETOOLONG say no such path can exist, the same as ENOENT. A refused stat() answers
+// a named error: the system's message would hand the client raw errno text.
 const statIfExists = async (
   targetPath: string,
 ): Promise<Awaited<ReturnType<typeof stat>> | undefined> => {
   try {
     return await stat(targetPath);
   } catch (error) {
-    if (isErrorCode(error, "ENOENT")) {
+    if (
+      isErrorCode(error, "ENOENT") ||
+      isErrorCode(error, "ENOTDIR") ||
+      isErrorCode(error, "ENAMETOOLONG")
+    ) {
       return;
+    }
+
+    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+      throw new Error("dir is unreadable", { cause: error });
     }
 
     throw error;
@@ -204,24 +214,12 @@ export const readBrowseTarget = async (
   }
 
   const directory = path.resolve(directoryValue);
-  try {
-    const target = await stat(directory);
-    if (target.isDirectory()) {
-      return directory;
-    }
-  } catch (error) {
-    if (isErrorCode(error, "ENOENT") || isErrorCode(error, "ENOTDIR")) {
-      throw new Error("dir must be an existing directory", { cause: error });
-    }
-
-    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
-      throw new Error("dir is unreadable", { cause: error });
-    }
-
-    throw error;
+  const target = await statIfExists(directory);
+  if (target?.isDirectory() !== true) {
+    throw new Error("dir must be an existing directory");
   }
 
-  throw new Error("dir must be an existing directory");
+  return directory;
 };
 
 const hasBoardFile = async (directory: string): Promise<boolean> => {
@@ -330,7 +328,10 @@ const readBrowseResponse = async (
   };
 };
 
-const readProjectDirectory = async (body: unknown): Promise<string> => {
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
+export const readProjectDirectory = async (body: unknown): Promise<string> => {
   const directoryValue = isRecord(body) ? body["dir"] : undefined;
   if (typeof directoryValue !== "string" || directoryValue.length === 0) {
     throw new Error("dir must be a non-empty string");
