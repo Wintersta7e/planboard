@@ -1346,9 +1346,8 @@ function renderGraph(c: Caps, main: HTMLElement): void {
     const from = pos[blocker.id];
     const to = pos[r.id];
     if (!from || !to) continue;
-    // Without a state column this reads the cell keyed "undefined" -- unset, so the edge
-    // counts as blocked.
-    edges.push({ from, to, blocked: !isDone(blocker[String(sc?.id)]) });
+    // Without a state column no blocker can be done, so the edge counts as blocked.
+    edges.push({ from, to, blocked: !(sc && isDone(blocker[sc.id])) });
   }
 
   if (!edges.length) {
