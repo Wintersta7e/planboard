@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type * as http from "node:http";
 import path from "node:path";
@@ -504,6 +504,22 @@ describe(runGameplanCli, () => {
     expect(run.stderr()).toBe(`gameplan: port ${String(port)} is already in use\n`);
     expect(run.stdout()).toBe("");
     await expect(readdir(cwd)).resolves.not.toContain("gameplan.json");
+  });
+
+  // A folder cannot be read as a board: serving it would answer every load with a raw EISDIR
+  // and list the folder as a project.
+  it("refuses a --file that names a folder, before serving or registering it", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    await mkdir(path.join(cwd, "boards"));
+    const argv = ["--no-open", "--port", String(await freePort()), "--file", "boards"];
+    const run = await runCli(argv, cwd);
+
+    expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
+    expect(run.stderr()).toBe("gameplan: --file must name a file, not a folder\n");
+    expect(run.stdout()).toBe("");
+    await expect(readdir(cwd)).resolves.toStrictEqual(["boards"]);
   });
 
   describe(listenWithFallback, () => {

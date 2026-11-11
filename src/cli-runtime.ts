@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import type { ChildProcess, ExecFileException } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import type * as http from "node:http";
 import path from "node:path";
 // The default export is the live process object; a namespace import's properties are read-only,
@@ -81,11 +82,14 @@ A rejected command line. Reported on stderr with an exit code, never as a stack 
 */
 export class UsageError extends Error {}
 
+// A start that cannot happen for a reason the user can fix. The message is the whole report.
+class StartupError extends Error {}
+
 /**
 No port to serve on: taken, or not one this user may bind. The message is the whole report.
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export class PortUnavailableError extends Error {}
+export class PortUnavailableError extends StartupError {}
 
 const DEFAULT_FILE = "gameplan.json";
 const DEFAULT_PORT = 7777;
@@ -316,6 +320,16 @@ export const listenWithFallback = async (
   }
 };
 
+// A path that is missing or cannot be looked at is left to the board code, as before.
+const isFolder = async (target: string): Promise<boolean> => {
+  try {
+    const found = await stat(target);
+    return found.isDirectory();
+  } catch {
+    return false;
+  }
+};
+
 const startGameplan = async (
   options: RunGameplanCliOptions,
   stdout: NodeJS.WritableStream,
@@ -328,6 +342,11 @@ const startGameplan = async (
   }
 
   const filePath = resolveBoardPath(options.cwd, parsed.fileName);
+  // A folder would be served as a board that answers every read with EISDIR.
+  if (await isFolder(filePath)) {
+    throw new StartupError("--file must name a file, not a folder");
+  }
+
   const projectName = path.basename(options.cwd);
   const server = createGameplanServer({
     appHtml: options.appHtml,
@@ -378,7 +397,7 @@ export const runGameplanCli = async (
   try {
     return await startGameplan(options, stdout);
   } catch (error) {
-    if (error instanceof PortUnavailableError) {
+    if (error instanceof StartupError) {
       stderr.write(`gameplan: ${error.message}\n`);
       return { exitCode: 1, server: undefined };
     }
