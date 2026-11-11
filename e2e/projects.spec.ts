@@ -1,7 +1,7 @@
 import { access, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 
 import type { ProjectRegistry } from "../src/projects.js";
 import { type Board, expect, test } from "./fixtures.js";
@@ -90,3 +90,59 @@ test("the picker's up button goes to the folder above the one it shows", async (
   await picker.locator("#pickUp").click();
   await expect(folder).toHaveValue(home);
 });
+
+// A reply that fails to parse takes the picker's error path without an HTTP error status,
+// which the browser would log and the board fixture would fail the test on.
+const lateAnswers: [string, (route: Route) => Promise<void>][] = [
+  ["listing", (route) => route.continue()],
+  ["broken listing", (route) => route.fulfill({ body: "{", contentType: "application/json" })],
+];
+
+for (const [answer, reply] of lateAnswers) {
+  test(`the picker keeps the folder clicked last when an earlier ${answer} answers late`, async ({
+    board,
+    page,
+  }) => {
+    const home = path.dirname(board.file);
+    const slow = path.join(home, "aaa-slow");
+    const fast = path.join(home, "bbb-fast");
+    await mkdir(path.join(slow, "inside-slow"), { recursive: true });
+    await mkdir(fast);
+    const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
+    await page.route(
+      (url) => url.pathname === "/api/browse" && url.searchParams.get("dir") === slow,
+      async (route) => {
+        await held;
+        await reply(route);
+      },
+    );
+    // Marks the page once it has read the late reply's body. The picker acts on it in the same
+    // turn, so by the time the mark is seen, whatever that reply would draw is drawn.
+    await page.addInitScript(() => {
+      Response.prototype.json = async function json(this: Response): Promise<unknown> {
+        const text = await this.text();
+        try {
+          return JSON.parse(text) as unknown;
+        } finally {
+          if (this.url.includes("aaa-slow")) document.documentElement.dataset["lateRead"] = "1";
+        }
+      };
+    });
+    await page.goto(board.url);
+
+    await page.getByRole("button", { exact: true, name: "◧ overview" }).click();
+    await page.getByRole("button", { exact: true, name: "+ new project" }).click();
+    const picker = page.locator("#pickDlg");
+    const folder = picker.getByRole("textbox", { name: "Folder path" });
+    await expect(folder).toHaveValue(home);
+    await picker.getByRole("button", { name: /aaa-slow/ }).click();
+    await picker.getByRole("button", { name: /bbb-fast/ }).click();
+    await expect(folder).toHaveValue(fast);
+
+    release(true);
+    await expect(page.locator("html")).toHaveAttribute("data-late-read", "1");
+    await expect(folder).toHaveValue(fast);
+    await expect(picker.locator("#pickList")).toHaveText("no sub-folders here");
+    await expect(picker.locator("#pickNote")).toHaveText("");
+  });
+}

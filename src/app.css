@@ -96,7 +96,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -284,6 +285,11 @@ header {
 #theme:hover {
   border-color: var(--brand-dim);
   color: var(--text);
+}
+
+#status {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 #saved {
@@ -697,6 +703,11 @@ td.mid {
 .flat:focus {
   background: var(--bg2);
   box-shadow: inset 0 0 0 2px var(--brand);
+}
+
+textarea.flat {
+  display: block;
+  resize: none;
 }
 
 input[type="number"].flat {
@@ -1162,7 +1173,8 @@ td.rowactions {
   padding: 0;
 }
 
-.dgrid .cell input {
+.dgrid .cell input,
+.dgrid .cell textarea {
   width: 100%;
   border: 0;
   background: transparent;
@@ -1170,13 +1182,16 @@ td.rowactions {
   font-family: var(--mono);
   font-size: 12px;
   outline: none;
+  resize: none;
 }
 
-.dgrid .cell input:focus {
+.dgrid .cell input:focus,
+.dgrid .cell textarea:focus {
   background: var(--bg2);
 }
 
-.dgrid .cell input:placeholder-shown {
+.dgrid .cell input:placeholder-shown,
+.dgrid .cell textarea:placeholder-shown {
   color: var(--faint);
 }
 
@@ -1565,7 +1580,7 @@ td.rowactions {
   font-size: 13px;
 }
 
-/* A missing project's name (project strip above), placed after .scard .nm, which it outranks. */
+/* The name of a project whose board is missing or invalid (project strip above), placed after .scard .nm, which it outranks. */
 .pcard.gone .nm {
   color: var(--faint);
 }

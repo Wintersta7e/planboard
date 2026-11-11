@@ -153,3 +153,62 @@ test.describe("an edit undone saves the board byte for byte", () => {
     expect(await board.readBoard()).toBe(original);
   });
 });
+
+test("undo and redo keys do nothing to the board while a dialog is open", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+  const state = page.getByRole("combobox", { exact: true, name: "State" }).first();
+  await state.selectOption("live");
+  await state.blur();
+  await saved(page);
+
+  await page.locator("#main thead th", { hasText: "Note" }).locator(".pencil").click();
+  const editor = page.locator("#colDlg");
+  await editor.locator("#colName").fill("Notes");
+  // Picking a type redraws the type buttons, which leaves the focus on the page body.
+  await editor.locator("#colTypes button", { hasText: "text" }).click();
+  // Undo last: the browser's own undo would take back the name typed into the dialog.
+  for (const key of ["Control+Shift+z", "Control+y", "Meta+z", "Control+z"]) {
+    await page.keyboard.press(key);
+  }
+  await expect(state).toHaveValue("live");
+  await expect(editor.locator("#colName")).toHaveValue("Notes");
+  await editor.locator("#colSave").click();
+  await saved(page);
+
+  const data = await readJson(board);
+  const features = data.sheets.find((sheet) => sheet.id === "features");
+  expect(features?.columns.find((column) => column.id === "f5")?.name).toBe("Notes");
+  expect(features?.rows[0]).toEqual({ f1: "Combat", f3: "live", id: "fe1" });
+});
+
+test("the palette shortcut does not open over another dialog", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+
+  await page.getByRole("button", { exact: true, name: "rename sheet" }).click();
+  const prompt = page.locator("#promptDlg");
+  await expect(prompt).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(page.locator("#palDlg")).toBeHidden();
+  await expect(prompt.locator("#promptTitle")).toHaveText("Rename sheet");
+});
+
+test("one undo takes back a row added and left blank", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  const original = await board.readBoard();
+  await page.goto(board.url);
+  const rows = page.locator("#main tbody tr");
+
+  await page.getByRole("button", { exact: true, name: "+ row" }).click();
+  await expect(rows).toHaveCount(4);
+  // Leave the new row's field without typing, so the shortcut reaches the board.
+  await page.locator("h1").click();
+  await page.keyboard.press("Control+z");
+  await expect(rows).toHaveCount(3);
+  await saved(page);
+  expect(await board.readBoard()).toBe(original);
+});

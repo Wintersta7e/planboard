@@ -1,4 +1,6 @@
-import { expect, seedRows, test } from "./fixtures.js";
+import { writeFile } from "node:fs/promises";
+
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "beta", f3: "live", id: "fe1" },
@@ -42,4 +44,48 @@ test("a link chip names a missing target, an unfinished blocker or the sheet it 
   await expect(chip("fe4")).toHaveAttribute("title", "open in Features");
   await expect(chip("fe1")).toHaveClass("refchip unset");
   await expect(chip("fe1")).toHaveAttribute("title", "open in Features");
+});
+
+test("a link to a sheet whose columns were all deleted draws with nothing to pick", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, {
+    characters: [{ c1: "Ari", id: "ch1" }],
+    interactions: [{ i1: "Ari", i2: "Talk", id: "in1" }],
+  });
+  const data = await readJson(board);
+  for (const sheet of data.sheets) if (sheet.id === "characters") sheet.columns = [];
+  await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
+  await page.goto(board.url);
+
+  await page.getByRole("tab", { name: /Interactions/ }).click();
+  await expect(page.getByRole("textbox", { exact: true, name: "Action" })).toHaveValue("Talk");
+  const link = page.getByRole("combobox", { exact: true, name: "Character" });
+  await expect(link.locator("option")).toHaveText(["—"]);
+  await expect(page.locator("#main tbody .refchip")).toHaveClass("refchip dangling");
+});
+
+test("a link picker lists its sheet's rows only once it is focused", async ({ board, page }) => {
+  const names = ["N0", "N1", "N2", "N3", "N4"];
+  await seedRows(board, {
+    features: names.map((name, k) => ({ f1: name, f4: names[k - 1] ?? "", id: `fe${String(k)}` })),
+  });
+  await page.goto(board.url);
+  const link = (rowId: string) =>
+    page.locator(`#main tbody tr[data-row-id="${rowId}"] select[aria-label="Blocked by"]`);
+
+  // Until then each picker holds only what it shows, so a render costs one option per cell.
+  await expect(link("fe0").locator("option")).toHaveText(["—"]);
+  await expect(link("fe4").locator("option")).toHaveText(["—", "N3"]);
+  await expect(link("fe4")).toHaveValue("N3");
+
+  await link("fe4").focus();
+  await expect(link("fe4").locator("option")).toHaveText(["—", ...names]);
+  await expect(link("fe4")).toHaveValue("N3");
+  await link("fe4").selectOption("N1");
+  await saved(page);
+  const data = await readJson(board);
+  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows;
+  expect(rows?.map((row) => row["f4"])).toEqual(["", "N0", "N1", "N2", "N1"]);
 });

@@ -95,6 +95,7 @@ interface JsonShapes {
   board: GameplanFile;
   browse: Answer<BrowseResponse>;
   created: Answer<ProjectCreateResponse>;
+  failed: Partial<ErrorResponse>;
   projects: ProjectListResponse;
   removed: Answer<ProjectListResponse>;
 }
@@ -107,6 +108,7 @@ const fromJson = <K extends keyof JsonShapes>(_shape: K, json: unknown): JsonSha
 // instead of rebinding a module variable.
 interface AppState {
   DB: GameplanFile | undefined; // the whole gameplan.json
+  loadError: string | undefined; // why the server would not serve the board; DB is then unset
   REG: Registry; // project registry
   sheetId: string | undefined;
   view: ViewId;
@@ -124,11 +126,17 @@ interface AppState {
   DARK: boolean; // read back from the stylesheet -- see readTheme
   saveTimer: number | undefined;
   dirty: boolean; // an edit has not reached the server yet
+  edits: number; // how many edits were made -- see put
+  etag: string | undefined; // the revision of the board file this page last read or wrote
+  stale: boolean; // the board file changed elsewhere, so this page no longer saves
+  saving: Promise<void>; // the latest save; the next one waits for it -- see flush
   pickPath: string; // the folder the picker shows -- see browseTo
   pickParent: string; // the folder above it, "" at a root
+  pickRequest: number; // the latest listing asked for -- see browseTo
 }
 const state: AppState = {
   DB: undefined,
+  loadError: undefined,
   REG: { activeId: undefined, projects: [] },
   sheetId: undefined,
   view: "table",
@@ -146,8 +154,13 @@ const state: AppState = {
   DARK: true,
   saveTimer: undefined,
   dirty: false,
+  edits: 0,
+  etag: undefined,
+  stale: false,
+  saving: Promise.resolve(),
   pickPath: "",
   pickParent: "",
+  pickRequest: 0,
 };
 const undoStack: string[] = [];
 
@@ -274,11 +287,16 @@ const stateCol = (s: Sheet): Column | undefined => {
 // A sheet whose columns were all deleted has none.
 const primaryText = (s: Sheet): Column | undefined =>
   s.columns.find((c) => c.type === "text" || c.type === "ref") ?? s.columns[0];
-const referenceValues = (targetId: string | undefined): Cell[] => {
+// A link stores its target's name as text, but a sheet named by a number column holds numbers,
+// so a link and the name it points at are always compared as text.
+const linkText = (value: Cell): string => String(value ?? "");
+const referenceValues = (targetId: string | undefined): string[] => {
   const t = loadedBoard().sheets.find((s) => s.id === targetId);
   if (!t) return [];
   const p = primaryText(t);
-  return [...new Set(t.rows.map((r) => r[present(p).id]).filter(Boolean))];
+  // A sheet whose every column was deleted leaves nothing to link to.
+  const names = p ? t.rows.map((r) => r[p.id]).filter(Boolean) : [];
+  return [...new Set(names.map((name) => linkText(name)))];
 };
 // q holds what the user typed, case and all -- it is shown back in the filter box, and
 // jumping through a link seeds it with the target's real name. Matching lowercases here.
@@ -305,7 +323,7 @@ const backlinksFor = (s: Sheet, value: Cell): Backlinks => {
   for (const other of loadedBoard().sheets) {
     for (const c of other.columns) {
       if (c.type !== "ref" || c.ref !== s.id) continue;
-      const n = other.rows.filter((r) => r[c.id] === value).length;
+      const n = other.rows.filter((r) => linkText(r[c.id]) === linkText(value)).length;
       if (!n) continue;
       count += n;
       first = or(first, other.id);
@@ -323,7 +341,7 @@ const renameReferences = (target: Sheet, from: Cell, to: Cell): number => {
     for (const c of other.columns) {
       if (c.type !== "ref" || c.ref !== target.id) continue;
       for (const row of other.rows) {
-        if (row[c.id] !== from) continue;
+        if (linkText(row[c.id]) !== linkText(from)) continue;
         row[c.id] = to;
         moved += 1;
       }
@@ -377,23 +395,56 @@ const setSaved = (text: string, cls = ""): void => {
   n.className = cls;
 };
 
+// A one-line notice beside the save state. It stands until the next edit.
+const setStatus = (text: string): void => {
+  $("#status", HTMLElement).textContent = text;
+};
+
 function save(): void {
+  setStatus("");
   state.dirty = true;
+  state.edits += 1;
+  // The board file changed elsewhere: the edit stays in the page, and so does the notice.
+  if (state.stale) return;
   setSaved("saving…", "busy");
   clearTimeout(state.saveTimer);
   state.saveTimer = setTimeout(flush, 550);
 }
 
+// Saves run one after another, so each one sends the revision the one before it answered with.
+// Whatever is still unsaved once it resolves leaves the page dirty.
 async function flush(): Promise<void> {
   clearTimeout(state.saveTimer);
-  if (!state.dirty) return;
+  state.saving = putAfter(state.saving);
+  await state.saving;
+}
+
+async function putAfter(previous: Promise<void>): Promise<void> {
+  await previous;
+  await put();
+}
+
+async function put(): Promise<void> {
+  if (!state.dirty || state.stale) return;
+  // An edit made once the body is taken is not in it, so it keeps the page dirty.
+  const edits = state.edits;
+  const headers = new Headers({ "Content-Type": "application/json" });
+  // The server writes only while its file still holds the revision this page last saw.
+  if (state.etag !== undefined) headers.set("If-Match", state.etag);
   try {
     const response = await fetch("/api/data", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(state.DB),
     });
+    if (response.status === 412) {
+      state.stale = true;
+      setSaved("changed elsewhere — reload", "failed");
+      return;
+    }
     if (!response.ok) throw new Error(String(response.status));
+    state.etag = response.headers.get("ETag") ?? undefined;
+    if (edits !== state.edits) return; // the newer edit's own save is already due
     state.dirty = false;
     setSaved("saved");
   } catch {
@@ -638,11 +689,11 @@ function navCell(event: KeyboardEvent, direction: 1 | -1): void {
   const column = [...tr.children].indexOf(td);
   const rows = [...present(tr.parentElement).children];
   const next = rows[rows.indexOf(tr) + direction];
-  const field = next?.children[column]?.querySelector("input,select");
+  const field = next?.children[column]?.querySelector("input,select,textarea");
   if (!(field instanceof HTMLElement)) return;
   event.preventDefault();
   field.focus();
-  if (field instanceof HTMLInputElement) field.select();
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
 }
 
 function treeCell(s: Sheet, r: Row, meta: VisibleTreeRow<Row>, node: HTMLElement): HTMLElement {
@@ -710,7 +761,7 @@ function blockerState(target: Sheet | undefined, v: Cell): Cell {
   if (!target || !v) return undefined;
   const tp = primaryText(target);
   const tsc = stateCol(target);
-  const trow = target.rows.find((x) => x[present(tp).id] === v);
+  const trow = target.rows.find((x) => linkText(x[present(tp).id]) === linkText(v));
   const st = trow && tsc ? trow[tsc.id] : undefined;
   return st && !isDone(st) ? st : undefined;
 }
@@ -732,7 +783,7 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
   const v = or(r[c.id], "");
   const values = referenceValues(c.ref);
   const target = loadedBoard().sheets.find((x) => x.id === c.ref);
-  const isDangling = !!v && !values.includes(v);
+  const isDangling = !!v && !values.includes(linkText(v));
 
   const warnState = isDangling ? undefined : blockerState(target, v);
 
@@ -752,10 +803,17 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
   chip.append(document.createTextNode(textOr(v, "link…")));
   chip.title = referenceTitle(v, c, target, isDangling, warnState);
 
+  // Every ref cell listing every target row made each render quadratic in the rows, so the
+  // picker holds only its own value until it is focused, which opening it by mouse or key does.
   const picker = element("select");
-  picker.append(new Option("—", ""));
-  for (const o of values) picker.append(new Option(String(o), String(o)));
-  picker.value = String(v);
+  const fill = (options: string[]): void => {
+    picker.replaceChildren(new Option("—", ""), ...options.map((o) => new Option(o, o)));
+    picker.value = String(v);
+  };
+  fill(isDangling || !v ? [] : [linkText(v)]);
+  picker.addEventListener("focus", () => {
+    fill(values);
+  });
   picker.setAttribute("aria-label", c.name);
   picker.addEventListener("change", () => {
     mutate(() => {
@@ -778,45 +836,120 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
   return box;
 }
 
+// An <input> drops line breaks, so a value that has any is edited in a textarea, one row per line.
+function textField(value: string, cls?: string): HTMLInputElement | HTMLTextAreaElement {
+  if (!value.includes("\n")) {
+    const input = element("input", cls);
+    input.type = "text";
+    input.value = value;
+    return input;
+  }
+  const area = element("textarea", cls);
+  area.value = value;
+  const fit = (): void => {
+    area.rows = area.value.split("\n").length;
+  };
+  fit();
+  area.addEventListener("input", fit);
+  return area;
+}
+
+// The number a number input would read from this text, judged by such an input itself so the
+// cell shows and stores the same thing.
+const asNumber = (text: string): number | undefined => {
+  const probe = element("input");
+  probe.type = "number";
+  probe.value = text;
+  return text !== "" && probe.value === text ? probe.valueAsNumber : undefined;
+};
+
+// A number column's cell. A value that is no number, left by retyping the column, shows as the
+// text it is rather than as a blank number field.
+function numberField(value: Cell): HTMLInputElement {
+  const text = String(value ?? "");
+  const input = element("input", "flat");
+  input.type = text === "" || asNumber(text) !== undefined ? "number" : "text";
+  input.value = text;
+  return input;
+}
+
+// A caret on the field's first line (up) or last line (down) leaves it with that arrow key.
+const isAtEdgeLine = (
+  field: HTMLInputElement | HTMLTextAreaElement,
+  direction: 1 | -1,
+): boolean => {
+  if (field instanceof HTMLInputElement) return true;
+  const { selectionEnd, selectionStart, value } = field;
+  return direction < 0
+    ? !value.slice(0, selectionStart).includes("\n")
+    : !value.slice(selectionEnd).includes("\n");
+};
+
 function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefined): HTMLDivElement {
   const row = element("div", "cellrow");
-  const input = element("input", "flat");
-  input.type = c.type === "number" ? "number" : "text";
-  input.value = String(r[c.id] ?? "");
+  const input =
+    c.type === "number" ? numberField(r[c.id]) : textField(String(r[c.id] ?? ""), "flat");
   if (ci === 0) input.placeholder = "—";
   input.setAttribute("aria-label", c.name);
-  // Snapshot on focus, not per keystroke, so one typed edit is one undo step. The model
-  // updates live but we do NOT re-render — that would eat the caret.
+  // Snapshot on the first keystroke after focus, not on every one, so one typed edit is one
+  // undo step. Not on focus itself: a field focused and left, as a new row's is, would add a
+  // step that undoes nothing. The model updates live but we do NOT re-render — that would eat
+  // the caret.
   let before: Cell = r[c.id] ?? "";
+  let hasSnapshot = false;
   input.addEventListener("focus", () => {
-    snapshot();
+    hasSnapshot = false;
     before = input.value;
   });
   input.addEventListener("input", () => {
-    r[c.id] = input.value;
+    // A partial or invalid number ("1e", "-") keeps the stored value until it is a number.
+    if (input instanceof HTMLInputElement && input.validity.badInput) return;
+    if (!hasSnapshot) snapshot();
+    hasSnapshot = true;
+    // A number column stores a number; cleared it stores "", as a cleared text cell does, and
+    // text that is no number (typed into a cell shown as text) stays text.
+    r[c.id] = c.type === "number" ? (asNumber(input.value) ?? input.value) : input.value;
     save();
   });
   input.addEventListener("change", () => {
     // A link stores the target's primary text, so renaming a row would strand every
     // reference to it. Carry the rename across instead of leaving dangling links behind.
-    // Same undo step as the rename itself — the snapshot was taken on focus.
-    if (c === pt && before && input.value && before !== input.value)
-      renameReferences(s, before, input.value);
-    render(); // committed: refresh anything derived from this text
+    // Same undo step as the rename itself — the snapshot was taken before the first keystroke.
+    if (c === pt && before && input.value && before !== input.value) {
+      // While another row still has the old name, its links may mean that row: leave them.
+      const isShared = s.rows.some((x) => x !== r && linkText(x[c.id]) === linkText(before));
+      const left = isShared ? backlinksFor(s, before).count : 0;
+      if (!isShared) renameReferences(s, before, input.value);
+      else if (left === 1)
+        setStatus(`1 link still points at "${String(before)}" (another row has that name)`);
+      else if (left)
+        setStatus(
+          `${String(left)} links still point at "${String(before)}" (another row has that name)`,
+        );
+    }
+    // Committed: refresh anything derived from this text. Deferred, because this fires on the
+    // blur of a redraw or a move to another cell, and drawing inside it would remove the nodes
+    // that redraw or move is still working on.
+    queueMicrotask(render);
   });
-  input.addEventListener("keydown", (event) => {
+  // Listened to as an HTMLElement: on the input-or-textarea union, TS types the event as Event.
+  const field: HTMLElement = input;
+  field.addEventListener("keydown", (event) => {
+    if (event.isComposing) return; // the key belongs to the input method
     switch (event.key) {
       case "Enter": {
+        // Shift+Enter breaks a line in a multi-line cell; Enter still adds a row everywhere.
+        if (event.shiftKey && input instanceof HTMLTextAreaElement) break;
         event.preventDefault();
         addRow();
         break;
       }
       case "ArrowDown": {
-        navCell(event, 1);
+        if (isAtEdgeLine(input, 1)) navCell(event, 1);
         break;
       }
       case "ArrowUp": {
-        navCell(event, -1);
+        if (isAtEdgeLine(input, -1)) navCell(event, -1);
         break;
       }
     }
@@ -846,6 +979,7 @@ function cellNode(
   tree: VisibleTreeRow<Row>,
 ): HTMLTableCellElement {
   const td = element("td");
+  td.dataset["colId"] = c.id;
   let node: HTMLElement;
   switch (c.type) {
     case "check": {
@@ -973,11 +1107,20 @@ function tableRow(
 
 function renderTable(c: Caps, main: HTMLElement): void {
   const s = c.s;
+  const rows = tableRows(s);
+  // A selected row the filter hides would still take bulk actions it is not shown under.
+  if (state.sel) {
+    const kept: Selection = new Set();
+    for (const { row } of rows) if (state.sel.has(row.id)) kept.add(row.id);
+    if (kept.size < state.sel.size) {
+      storeSel(kept);
+      state.selAnchor = undefined;
+    }
+  }
 
   if (state.sel) main.append(bulkBar(c));
 
   const panel = element("div", "panel");
-  const rows = tableRows(s);
 
   if (rows.length === 0) {
     emptyTable(s, panel);
@@ -1165,10 +1308,9 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     .filter((x) => x !== sc && x !== pt && (x.type === "select" || x.type === "check"))
     .slice(0, 3);
 
-  const column = (value: string, label: string): HTMLDivElement => {
+  const column = (value: string, label: string, cards: Row[]): HTMLDivElement => {
     const sw = swatch(value);
     const col = element("div", "bcol");
-    const cards = rows.filter((r) => (r[sc.id] ?? "") === value);
 
     const head = element("div", "bhead");
     const dot = element("span", "dot");
@@ -1180,6 +1322,8 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     const add = element("button", "add", "+");
     add.title = "add card";
     add.addEventListener("click", () => {
+      // A blank card cannot match an active filter; clear it, as the table's "+ row" does.
+      state.q = "";
       mutate(() => {
         s.rows.push({ id: uid(), [sc.id]: value, [pt.id]: "" });
       });
@@ -1207,7 +1351,8 @@ function renderBoard(c: Caps, main: HTMLElement): void {
       const id = (state.dragId ?? "") || present(event.dataTransfer).getData("text/plain");
       const row = s.rows.find((x) => x.id === id);
       state.dragId = undefined;
-      if (row) {
+      // A card already here stays as it is: in the trailing column that keeps a stray state.
+      if (row && !cards.includes(row)) {
         mutate(() => {
           row[sc.id] = value;
         });
@@ -1217,9 +1362,15 @@ function renderBoard(c: Caps, main: HTMLElement): void {
   };
 
   const stateOptions = sc.options ?? [];
-  for (const o of stateOptions) board.append(column(o, o));
-  const states = rows.map((r) => r[sc.id]);
-  if (states.some((v) => !v)) board.append(column("", "· unassigned"));
+  const isIn = (r: Row, o: string): boolean => (r[sc.id] ?? "") === o;
+  for (const o of stateOptions) {
+    const cards = rows.filter((r) => isIn(r, o));
+    board.append(column(o, o, cards));
+  }
+  // Every row no option column holds -- no state, or one the options no longer list -- so that
+  // no card silently drops off the board. A card dropped here loses its state.
+  const others = rows.filter((r) => stateOptions.every((o) => !isIn(r, o)));
+  if (others.length > 0) board.append(column("", "—", others));
   main.append(board);
 }
 
@@ -1235,18 +1386,17 @@ function renderDay(c: Caps, main: HTMLElement): void {
   box.id = "day";
   const grid = `display:grid;grid-template-columns:170px repeat(${String(c.slotCols.length)},minmax(122px,1fr))`;
 
-  const days = dayCol.options ?? [];
-  for (const day of days) {
-    const rows = visible(s).filter((r) => or(r[dayCol.id], "") === day);
-    if (rows.length === 0) continue;
-
+  // `day` is "" for the rows on no listed day.
+  const section = (day: string, rows: Row[]): void => {
     const sec = element("div", "dsec");
     const head = element("div", "dhead");
     const pill = element("span", "chip");
-    pill.textContent = day;
+    pill.textContent = day || "unscheduled";
     paint(pill, day);
     head.append(pill);
-    head.append(element("span", "count", `${String(rows.length)} scheduled`));
+    head.append(
+      element("span", "count", `${String(rows.length)} ${day ? "scheduled" : "without a day"}`),
+    );
     sec.append(head);
 
     const panel = element("div", "panel");
@@ -1271,9 +1421,7 @@ function renderDay(c: Caps, main: HTMLElement): void {
       for (const [index, col] of c.slotCols.entries()) {
         const h = String(RAMP[index % RAMP.length]);
         const cellBox = element("div", "cell");
-        const input = element("input");
-        input.type = "text";
-        input.value = textOr(r[col.id], "");
+        const input = textField(textOr(r[col.id], ""));
         input.placeholder = "—";
         input.setAttribute("aria-label", `${textOr(r[pt.id], "row")} · ${col.name}`);
         input.style.borderLeft = `2px solid hsl(${h} 55% 50% / .35)`;
@@ -1289,7 +1437,18 @@ function renderDay(c: Caps, main: HTMLElement): void {
     }
     sec.append(panel);
     box.append(sec);
+  };
+
+  const days = dayCol.options ?? [];
+  const shown = visible(s);
+  const isOn = (r: Row, day: string): boolean => or(r[dayCol.id], "") === day;
+  for (const day of days) {
+    const onDay = shown.filter((r) => isOn(r, day));
+    if (onDay.length > 0) section(day, onDay);
   }
+  // No day, or one the options no longer list: still shown, so that no row silently drops out.
+  const unscheduled = shown.filter((r) => days.every((day) => !isOn(r, day)));
+  if (unscheduled.length > 0) section("", unscheduled);
   main.append(box);
 }
 
@@ -1349,7 +1508,9 @@ const referrers = (s: Sheet, name: string): { sheet: Sheet; row: Row }[] =>
     other.columns
       .filter((col) => col.type === "ref" && col.ref === s.id)
       .flatMap((col) =>
-        other.rows.filter((rr) => rr[col.id] === name).map((row) => ({ row, sheet: other })),
+        other.rows
+          .filter((rr) => linkText(rr[col.id]) === name)
+          .map((row) => ({ row, sheet: other })),
       ),
   );
 
@@ -1603,21 +1764,23 @@ function renderGraph(c: Caps, main: HTMLElement): void {
 // ================= overview =================
 type ProjectEntry = Registry["projects"][number];
 
+// A file that will not parse is there to be mended; one that is gone has to be found again.
+const projectMeta = (p: ProjectEntry): string => {
+  if (p.missing) return "file missing";
+  if (p.invalid) return "invalid";
+  return `${String(p.items)} items · ${String(p.sheets)} sheets`;
+};
+
 function projectSlot(p: ProjectEntry): HTMLDivElement {
   const isActive = p.id === state.REG.activeId;
   const slot = element("div", "pslot");
-  const b = element("button", `pcard${isActive ? " on" : ""}${p.missing ? " gone" : ""}`);
+  const hasNoBoard = p.missing || p.invalid;
+  const b = element("button", `pcard${isActive ? " on" : ""}${hasNoBoard ? " gone" : ""}`);
   const nm = element("div", "nm");
   if (isActive) nm.append(element("i"));
   nm.append(document.createTextNode(p.name));
   b.append(nm);
-  b.append(
-    element(
-      "div",
-      "meta",
-      p.missing ? "file missing" : `${String(p.items)} items · ${String(p.sheets)} sheets`,
-    ),
-  );
+  b.append(element("div", "meta", projectMeta(p)));
   b.title = p.path;
   if (!isActive) {
     b.addEventListener("click", () => {
@@ -1704,7 +1867,7 @@ function blockedBy(s: Sheet, c: Column): ListEntry[] {
   for (const r of s.rows) {
     const v = r[c.id];
     if (!v) continue;
-    const trow = target.rows.find((x) => x[present(tp).id] === v);
+    const trow = target.rows.find((x) => linkText(x[present(tp).id]) === linkText(v));
     if (!trow || isDone(trow[tsc.id])) continue;
     blocked.push({
       sheet: s,
@@ -1880,6 +2043,50 @@ function listCard(
 }
 
 // ================= render =================
+// The table row drawn for this row id. Ids come from the file, so they are compared as strings
+// rather than spliced into a selector.
+const drawnRow = (rowId: string): HTMLElement | undefined =>
+  [...document.querySelectorAll("#main tbody tr")].find(
+    (node): node is HTMLElement => node instanceof HTMLElement && node.dataset["rowId"] === rowId,
+  );
+
+// A table cell being typed in, by row and column, with its selection.
+interface TypingAt {
+  rowId: string;
+  colId: string;
+  start: number | null;
+  end: number | null;
+}
+
+function typingAt(): TypingAt | undefined {
+  const active = document.activeElement;
+  const isTextField =
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLInputElement && active.type !== "checkbox");
+  if (!isTextField) return undefined;
+  const td = active.closest("#main tbody td");
+  if (!(td instanceof HTMLElement) || !(td.parentElement instanceof HTMLElement)) return undefined;
+  const rowId = td.parentElement.dataset["rowId"];
+  const colId = td.dataset["colId"];
+  return rowId === undefined || colId === undefined
+    ? undefined
+    : { rowId, colId, start: active.selectionStart, end: active.selectionEnd };
+}
+
+// A redraw replaces every input, so the cell being typed in gets focus back by name.
+function resumeTyping(at: TypingAt | undefined): void {
+  if (!at) return;
+  const td = [...(drawnRow(at.rowId)?.children ?? [])].find(
+    (node) => node instanceof HTMLElement && node.dataset["colId"] === at.colId,
+  );
+  const input = td?.querySelector("input, textarea");
+  if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return;
+  input.focus({ preventScroll: true });
+  // A number field has no selection to restore, and setting one there throws.
+  const canSelect = input.selectionStart !== null;
+  if (canSelect && at.start !== null && at.end !== null) input.setSelectionRange(at.start, at.end);
+}
+
 function renderMain(c: Caps): void {
   const isSameSurface =
     state.mainRenderState !== undefined &&
@@ -1896,6 +2103,7 @@ function renderMain(c: Caps): void {
         panelTop: oldPanel ? oldPanel.scrollTop : undefined,
       }
     : undefined;
+  const typing = typingAt();
   const main = clear($("#main", HTMLElement));
   if (state.dash) renderDash(main);
   else
@@ -1927,6 +2135,7 @@ function renderMain(c: Caps): void {
     view: state.view,
     dash: state.dash,
   };
+  resumeTyping(typing);
   if (!scroll) return;
   const newPanel = main.querySelector(".panel");
   if (newPanel && scroll.panelLeft !== undefined && scroll.panelTop !== undefined) {
@@ -1936,8 +2145,34 @@ function renderMain(c: Caps): void {
   window.scrollTo(scroll.windowX, scroll.windowY);
 }
 
+// The page without a board: the reason in the main area, and the overview's projects to move on.
+function renderLoadError(reason: string): void {
+  const active = state.REG.projects.find((p) => p.id === state.REG.activeId);
+  $("#proj", HTMLElement).textContent = active?.name ?? "";
+  $("#overview", HTMLElement).classList.toggle("on", state.dash);
+  for (const id of ["#views", "#tabs", "#sub"]) clear($(id, HTMLElement)).style.display = "none";
+  const main = clear($("#main", HTMLElement));
+  if (state.dash) {
+    const box = element("div");
+    box.id = "dash";
+    box.append(projectsSection());
+    main.append(box);
+    return;
+  }
+  const notice = element("div", "empty");
+  notice.role = "alert";
+  notice.append(element("i", undefined, "!"));
+  notice.append(element("p", undefined, reason));
+  if (active) notice.append(element("p", undefined, active.path));
+  main.append(notice);
+}
+
 function render(): void {
   readTheme();
+  if (state.loadError !== undefined) {
+    renderLoadError(state.loadError);
+    return;
+  }
   const c = caps();
   // a view whose shape has gone away falls back rather than rendering nothing
   if (
@@ -1955,10 +2190,7 @@ function render(): void {
 
 // ================= actions =================
 function focusRow(rowId: string): void {
-  const row = [...document.querySelectorAll("#main tbody tr")].find(
-    (node) => node instanceof HTMLElement && node.dataset["rowId"] === rowId,
-  );
-  const field = row?.querySelector("input, select");
+  const field = drawnRow(rowId)?.querySelector("input, select");
   if (!(field instanceof HTMLElement)) return;
   field.focus();
   if (field instanceof HTMLInputElement) field.select();
@@ -2283,7 +2515,7 @@ $("#promptCancel", HTMLElement).addEventListener("click", () => {
   $("#promptDlg", HTMLDialogElement).close();
 });
 $("#promptVal", HTMLInputElement).addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
+  if (event.key !== "Enter" || event.isComposing) return;
   event.preventDefault();
   okPrompt();
 });
@@ -2309,26 +2541,43 @@ async function loadProjects(): Promise<void> {
 
 async function loadData(): Promise<void> {
   const response = await fetch("/api/data");
+  if (!response.ok) {
+    // No board in memory means nothing can be edited, so nothing is ever saved over the file.
+    const body = fromJson("failed", await replyJson(response));
+    state.DB = undefined;
+    state.etag = undefined;
+    state.loadError = or(body.error, `the board could not be read (${String(response.status)})`);
+    return;
+  }
   const board = fromJson("board", await response.json());
+  state.loadError = undefined;
   state.DB = board;
+  state.etag = response.headers.get("ETag") ?? undefined;
   if (board.sheets.every((s) => s.id !== state.sheetId))
     state.sheetId = present(board.sheets[0]).id;
 }
 
 async function switchProject(id: string): Promise<void> {
-  await flush(); // never carry an unsaved edit across a project switch
+  // Never carry an unsaved edit across a project switch, and never drop one unasked.
+  await flush();
+  if (state.dirty && !confirm("Your last change was not saved. Switch anyway and lose it?")) return;
   const response = await fetch("/api/projects/active", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }),
   });
   if (!response.ok) return;
+  // The other project starts clean: the unsaved edit and its failure stay behind.
+  state.dirty = false;
+  state.stale = false;
+  setSaved("saved");
   undoStack.length = 0;
   state.sheetId = undefined;
   state.sort = undefined;
   state.sel = undefined;
   state.q = "";
   state.view = "table";
+  setStatus("");
   await Promise.all([loadData(), loadProjects()]);
   state.dash = false;
   render();
@@ -2369,15 +2618,21 @@ const setNote = (text: string, isError?: boolean): void => {
 
 async function browseTo(directory: string | null): Promise<void> {
   const url = directory ? `/api/browse?dir=${encodeURIComponent(directory)}` : "/api/browse";
+  // Listings can answer out of order; only the one asked for last may draw, or a slow earlier
+  // folder would replace the one the user moved on to, and "use this folder" would take it.
+  state.pickRequest += 1;
+  const request = state.pickRequest;
   let data: Answer<BrowseResponse>;
   try {
     const response = await fetch(url);
     data = fromJson("browse", await response.json());
     if (!response.ok) throw new Error(or(data.error, String(response.status)));
   } catch (error) {
+    if (request !== state.pickRequest) return;
     setNote((error instanceof Error ? error.message : "") || "cannot read that folder", true);
     return;
   }
+  if (request !== state.pickRequest) return;
   setNote("");
   state.pickPath = data.path;
   $("#pickPath", HTMLInputElement).value = data.path;
@@ -2444,7 +2699,7 @@ $("#pickCancel", HTMLElement).addEventListener("click", () => {
   $("#pickDlg", HTMLDialogElement).close();
 });
 $("#pickPath", HTMLInputElement).addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
+  if (event.key !== "Enter" || event.isComposing) return;
   event.preventDefault();
   void browseTo($("#pickPath", HTMLInputElement).value.trim());
 });
@@ -2604,6 +2859,7 @@ $("#palQ", HTMLInputElement).addEventListener("input", () => {
   drawPalette();
 });
 $("#palQ", HTMLInputElement).addEventListener("keydown", (event) => {
+  if (event.isComposing) return; // the key belongs to the input method
   const items = palItems();
   switch (event.key) {
     case "ArrowDown": {
@@ -2636,7 +2892,9 @@ function toggleTheme(): void {
   render(); // re-reads --dark, then repaints every hue-derived colour for the new theme
 }
 async function toggleOverview(): Promise<void> {
-  if (!state.DB) return; // the overview summarises the board, so it waits until the board loads
+  // The overview summarises the board, so it waits until the board loads -- or until the server
+  // has said why it cannot, when the projects are the way on.
+  if (!state.DB && state.loadError === undefined) return;
   state.dash = !state.dash;
   if (state.dash) await loadProjects();
   render();
@@ -2648,16 +2906,23 @@ $("#overview", HTMLElement).addEventListener("click", () => {
 });
 
 addEventListener("keydown", (event) => {
+  if (!event.metaKey && !event.ctrlKey) return;
   const isTyping =
     event.target instanceof Element && /^(?:INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+  // A dialog holds objects from the board it opened on: undo would swap the board out from
+  // under it, and the palette's commands would act behind it.
+  const isInDialog = document.querySelector("dialog[open]") !== null;
+  const key = event.key.toLowerCase();
+  if (key === "k") {
     event.preventDefault();
     if ($("#palDlg", HTMLDialogElement).open) $("#palDlg", HTMLDialogElement).close();
-    else openPalette();
-  } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+    else if (!isInDialog) openPalette();
+  } else if (key === "z" || key === "y") {
     if (isTyping) return; // let the field handle its own undo
-    event.preventDefault();
-    undo();
+    // Kept from the browser too: with the focus on no field, its own undo and redo still
+    // rewrite the field typed in last, which in a dialog is the dialog's.
+    if (key === "z" || isInDialog) event.preventDefault();
+    if (key === "z" && !isInDialog) undo();
   }
 });
 
