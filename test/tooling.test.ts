@@ -17,6 +17,10 @@ const isPatched = (version: string): boolean => {
   return major > 11 || (major === 11 && (minor > 0 || patch >= 1));
 };
 
+// The first ESLint instance in a run imports every plugin the config names; on a Windows-mounted
+// checkout that alone took about 40 s. Shuffling decides which ESLint test pays it, so all get this.
+const ESLINT_TIMEOUT_MS = 120_000;
+
 describe("tooling configuration", () => {
   it("pins every installed package to an exact version", () => {
     expect.hasAssertions();
@@ -131,49 +135,57 @@ describe("tooling configuration", () => {
   });
 
   // A suppression comment that no longer suppresses anything must fail the lint, not linger.
-  it("reports unused suppression comments as errors", async () => {
-    expect.hasAssertions();
+  it(
+    "reports unused suppression comments as errors",
+    async () => {
+      expect.hasAssertions();
 
-    const eslint = new ESLint({ cwd: fileURLToPath(new URL("..", import.meta.url)) });
-    const config = (await eslint.calculateConfigForFile("src/cli.ts")) as {
-      linterOptions?: Record<string, unknown>;
-    };
+      const eslint = new ESLint({ cwd: fileURLToPath(new URL("..", import.meta.url)) });
+      const config = (await eslint.calculateConfigForFile("src/cli.ts")) as {
+        linterOptions?: Record<string, unknown>;
+      };
 
-    expect(config.linterOptions).toMatchObject({
-      reportUnusedDisableDirectives: 2,
-      reportUnusedInlineConfigs: 2,
-    });
-  });
+      expect(config.linterOptions).toMatchObject({
+        reportUnusedDisableDirectives: 2,
+        reportUnusedInlineConfigs: 2,
+      });
+    },
+    ESLINT_TIMEOUT_MS,
+  );
 
   // Findings are fixed in code. The one exception: JSON has no undefined, so the browse reply keeps
   // "parent": null at a root, and only that line in src/http.ts may silence unicorn/no-null.
   // The scan covers every file the linter reads, found the way the linter finds them.
-  it("has no lint suppression comment in any linted file but the ruled one", async () => {
-    expect.hasAssertions();
+  it(
+    "has no lint suppression comment in any linted file but the ruled one",
+    async () => {
+      expect.hasAssertions();
 
-    const root = fileURLToPath(new URL("..", import.meta.url));
-    const eslint = new ESLint({ cwd: root });
-    const candidates = globSync("**/*.{js,mjs,ts}", {
-      cwd: root,
-      exclude: (name) =>
-        name === ".git" || name === "node_modules" || name.endsWith("/node_modules"),
-    });
-    const checked = await Promise.all(
-      candidates.map(async (file) => ({ file, ignored: await eslint.isPathIgnored(file) })),
-    );
-    const files = checked.filter((entry) => !entry.ignored).map((entry) => entry.file);
-    const directive = ["eslint", "disable"].join("-");
-    const hits = files.flatMap((file) =>
-      readRepositoryFile(file)
-        .split("\n")
-        .filter((line) => line.includes(directive))
-        .map((line) => `${file}: ${line.trim()}`),
-    );
-    const ruled = `src/http.ts: // ${directive}-next-line unicorn/no-null -- JSON wire value:`;
+      const root = fileURLToPath(new URL("..", import.meta.url));
+      const eslint = new ESLint({ cwd: root });
+      const candidates = globSync("**/*.{js,mjs,ts}", {
+        cwd: root,
+        exclude: (name) =>
+          name === ".git" || name === "node_modules" || name.endsWith("/node_modules"),
+      });
+      const checked = await Promise.all(
+        candidates.map(async (file) => ({ file, ignored: await eslint.isPathIgnored(file) })),
+      );
+      const files = checked.filter((entry) => !entry.ignored).map((entry) => entry.file);
+      const directive = ["eslint", "disable"].join("-");
+      const hits = files.flatMap((file) =>
+        readRepositoryFile(file)
+          .split("\n")
+          .filter((line) => line.includes(directive))
+          .map((line) => `${file}: ${line.trim()}`),
+      );
+      const ruled = `src/http.ts: // ${directive}-next-line unicorn/no-null -- JSON wire value:`;
 
-    expect(files.length, `${String(files.length)} files scanned`).toBeGreaterThan(0);
-    expect(hits.map((hit) => hit.startsWith(ruled))).toStrictEqual([true]);
-  });
+      expect(files.length, `${String(files.length)} files scanned`).toBeGreaterThan(0);
+      expect(hits.map((hit) => hit.startsWith(ruled))).toStrictEqual([true]);
+    },
+    ESLINT_TIMEOUT_MS,
+  );
 });
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -490,21 +502,25 @@ describe("mutation testing", () => {
     expect(base.test?.exclude ?? []).not.toStrictEqual(expect.arrayContaining(TOOLING_SUITES));
   });
 
-  it("keeps Stryker's reports and sandbox out of git, the formatter and the linter", async () => {
-    expect.hasAssertions();
+  it(
+    "keeps Stryker's reports and sandbox out of git, the formatter and the linter",
+    async () => {
+      expect.hasAssertions();
 
-    const eslint = new ESLint({ cwd: ROOT });
+      const eslint = new ESLint({ cwd: ROOT });
 
-    await expect(eslint.isPathIgnored("reports/mutation/mutation.js")).resolves.toBe(true);
-    await expect(eslint.isPathIgnored(".stryker-tmp/sandbox/src/http.ts")).resolves.toBe(true);
+      await expect(eslint.isPathIgnored("reports/mutation/mutation.js")).resolves.toBe(true);
+      await expect(eslint.isPathIgnored(".stryker-tmp/sandbox/src/http.ts")).resolves.toBe(true);
 
-    expect(ignoredBy(".gitignore")).toStrictEqual(
-      expect.arrayContaining(["reports/", ".stryker-tmp/"]),
-    );
-    expect(ignoredBy(".prettierignore")).toStrictEqual(
-      expect.arrayContaining(["reports/", ".stryker-tmp/"]),
-    );
-  });
+      expect(ignoredBy(".gitignore")).toStrictEqual(
+        expect.arrayContaining(["reports/", ".stryker-tmp/"]),
+      );
+      expect(ignoredBy(".prettierignore")).toStrictEqual(
+        expect.arrayContaining(["reports/", ".stryker-tmp/"]),
+      );
+    },
+    ESLINT_TIMEOUT_MS,
+  );
 });
 
 const CI_WORKFLOW = ".github/workflows/ci.yml";
