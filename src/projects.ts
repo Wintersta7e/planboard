@@ -3,7 +3,7 @@ import { readFile, rename } from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
 
-import { parseJsonText, writeJsonAtomic } from "./store.js";
+import { parseJsonText, serializeByFile, writeJsonAtomic } from "./store.js";
 import type { ProjectEntry } from "./types.js";
 
 export interface ProjectRegistry {
@@ -134,22 +134,29 @@ bookmark, not an owner, and nothing here is allowed to delete somebody's work. A
 file is already gone is removable too; clearing those out is most of the reason this exists.
 
 Returns the entry it forgot, or undefined when no entry had that id.
+
+Changes to one registry are queued in this process, so two at once cannot write over each other's
+entry; another process changing the same registry at the same moment still can.
 */
 export const unregisterProject = async (
   id: string,
   registryPath = resolveProjectRegistryPath(),
-): Promise<ProjectEntry | undefined> => {
-  const registry = await readProjectRegistry(registryPath);
-  const removed = registry.projects.find((project) => project.id === id);
-  if (removed === undefined) {
-    return;
-  }
+): Promise<ProjectEntry | undefined> =>
+  serializeByFile(registryPath, async () => {
+    const registry = await readProjectRegistry(registryPath);
+    const removed = registry.projects.find((project) => project.id === id);
+    if (removed === undefined) {
+      return;
+    }
 
-  const projects = registry.projects.filter((project) => project.id !== id);
-  await writeProjectRegistry(registryPath, { projects, version: 1 });
-  return removed;
-};
+    const projects = registry.projects.filter((project) => project.id !== id);
+    await writeProjectRegistry(registryPath, { projects, version: 1 });
+    return removed;
+  });
 
+/**
+Bookmark a board, or return its entry when it already has one. Queued like unregisterProject.
+*/
 export const registerProject = async (
   filePath: string,
   registryPath = resolveProjectRegistryPath(),
@@ -160,18 +167,20 @@ export const registerProject = async (
     name: projectNameForPath(absolutePath),
     path: absolutePath,
   };
-  const registry = await readProjectRegistry(registryPath);
-  const existing = registry.projects.find(
-    (project) => project.id === entry.id || path.resolve(project.path) === absolutePath,
-  );
+  return serializeByFile(registryPath, async () => {
+    const registry = await readProjectRegistry(registryPath);
+    const existing = registry.projects.find(
+      (project) => project.id === entry.id || path.resolve(project.path) === absolutePath,
+    );
 
-  if (existing !== undefined) {
-    return existing;
-  }
+    if (existing !== undefined) {
+      return existing;
+    }
 
-  await writeProjectRegistry(registryPath, {
-    projects: [...registry.projects, entry],
-    version: 1,
+    await writeProjectRegistry(registryPath, {
+      projects: [...registry.projects, entry],
+      version: 1,
+    });
+    return entry;
   });
-  return entry;
 };

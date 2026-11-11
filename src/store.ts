@@ -201,7 +201,11 @@ const currentEtag = async (filePath: string): Promise<string | undefined> => {
 // Each entry is the turn of the newest save: it settles, and never rejects, once that save is done.
 const writeTurns = new Map<string, Promise<unknown>>();
 
-const serializeByFile = async <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+/**
+Run `task` once every earlier task queued for the same file in this process has settled, so a
+read-modify-write of that file cannot interleave with another. Other processes are not held back.
+*/
+export const serializeByFile = async <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
   const previous = writeTurns.get(filePath);
   const run = async (): Promise<T> => {
     await previous;

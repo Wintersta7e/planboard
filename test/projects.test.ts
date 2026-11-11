@@ -303,3 +303,50 @@ describe(unregisterProject, () => {
     ).resolves.toBeUndefined();
   });
 });
+
+const registeredPaths = async (registryPath: string): Promise<string[]> => {
+  const registry = await readProjectRegistry(registryPath);
+  return registry.projects
+    .map((project) => project.path)
+    .toSorted((left, right) => left.localeCompare(right));
+};
+
+describe("concurrent registry changes", () => {
+  // Each change reads the list, edits it and writes it back; two at once used to write over each
+  // other's entry while both reported success.
+  it("keeps every one of ten boards registered at once", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const boards = Array.from({ length: 10 }, (_, index) =>
+      path.join(directory, `board-${String(index)}`, "gameplan.json"),
+    );
+
+    await Promise.all(boards.map(async (board) => registerProject(board, registryPath)));
+
+    await expect(registeredPaths(registryPath)).resolves.toStrictEqual(boards);
+  });
+
+  it("keeps a registration made while another board is being forgotten", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const kept = path.join(directory, "kept", "gameplan.json");
+    const forgotten = await registerProject(
+      path.join(directory, "forgotten", "gameplan.json"),
+      registryPath,
+    );
+    await registerProject(kept, registryPath);
+    const added = path.join(directory, "added", "gameplan.json");
+
+    await Promise.all([
+      unregisterProject(forgotten.id, registryPath),
+      registerProject(added, registryPath),
+    ]);
+
+    // "added" sorts before "kept".
+    await expect(registeredPaths(registryPath)).resolves.toStrictEqual([added, kept]);
+  });
+});
