@@ -9,5 +9,6 @@
     "types": ["node"]
   },
   "exclude": ["src/app/**", "test/**/*.ts"],
+  "files": [],
   "include": ["src/**/*.ts"]
 }

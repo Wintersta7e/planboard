@@ -8,7 +8,13 @@
   },
   "files": [
     "bin/",
-    "dist/",
+    "dist/app.html",
+    "dist/cli-runtime.js",
+    "dist/cli.js",
+    "dist/http.js",
+    "dist/projects.js",
+    "dist/store.js",
+    "dist/template.js",
     "README.md"
   ],
   "engines": {
@@ -30,6 +36,7 @@
     "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings 0",
     "mutation": "node node_modules/@stryker-mutator/core/bin/stryker.js run",
     "lint:css": "node node_modules/stylelint/bin/stylelint.mjs src/app.css",
+    "prepack": "npm run build",
     "prettier:check": "npm run format:check",
     "start": "node bin/gameplan.js",
     "test": "node node_modules/vitest/vitest.mjs run --coverage",
