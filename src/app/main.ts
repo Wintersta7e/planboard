@@ -1430,19 +1430,19 @@ interface Point {
   y: number;
 }
 
-function renderGraph(c: Caps, main: HTMLElement): void {
-  const s = c.s;
-  const sc = c.sc;
-  // The graph is offered only for a sheet that links to itself, so both of these exist.
-  const selfReference = present(c.selfRef);
-  const pt = present(c.pt);
-  const rows = visible(s);
-  const byName = new Map<string, Row>();
-  for (const r of rows) {
-    const n = textOr(r[pt.id], "");
-    if (n) byName.set(n, r);
-  }
+interface Edge {
+  from: Point;
+  to: Point;
+  blocked: boolean;
+}
 
+interface GraphLayout {
+  pos: Record<string, Point>;
+  W: number;
+  H: number;
+}
+
+function graphLayout(rows: Row[], blockerOf: (r: Row) => Row | undefined): GraphLayout {
   // depth = longest chain of blockers behind this row; a cycle stops at 0 rather than
   // recursing forever.
   const depth: Record<string, number> = {};
@@ -1451,8 +1451,7 @@ function renderGraph(c: Caps, main: HTMLElement): void {
     if (known !== undefined) return known;
     if (Object.hasOwn(seen, r.id)) return 0;
     seen[r.id] = 1;
-    const bv = r[selfReference.id];
-    const blocker = bv ? byName.get(String(bv)) : undefined;
+    const blocker = blockerOf(r);
     const d = blocker && blocker !== r ? walk(blocker, seen) + 1 : 0;
     depth[r.id] = d;
     return d;
@@ -1482,11 +1481,18 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   const W = PX * 2 + maxL * GX + NW;
   const H = PY * 2 + (maxR - 1) * GY + NH;
 
-  const panel = element("div", "panel");
-  const edges: { from: Point; to: Point; blocked: boolean }[] = [];
+  return { pos, W, H };
+}
+
+function graphEdges(
+  rows: Row[],
+  blockerOf: (r: Row) => Row | undefined,
+  sc: Column | undefined,
+  pos: Record<string, Point>,
+): Edge[] {
+  const edges: Edge[] = [];
   for (const r of rows) {
-    const bv = r[selfReference.id];
-    const blocker = bv ? byName.get(String(bv)) : undefined;
+    const blocker = blockerOf(r);
     if (!blocker || blocker === r) continue;
     const from = pos[blocker.id];
     const to = pos[r.id];
@@ -1495,6 +1501,53 @@ function renderGraph(c: Caps, main: HTMLElement): void {
     edges.push({ from, to, blocked: !(sc && isDone(blocker[sc.id])) });
   }
 
+  return edges;
+}
+
+function graphNode(c: Caps, r: Row, p: Point): HTMLButtonElement {
+  const s = c.s;
+  const sc = c.sc;
+  const pt = present(c.pt);
+  const st = sc ? r[sc.id] : "";
+  const sw = swatch(st);
+  const name = textOr(r[pt.id], "—");
+  const node = element("button", "node");
+  node.style.left = `${String(p.x)}px`;
+  node.style.top = `${String(p.y)}px`;
+  node.style.borderLeftColor = sw.fg;
+  node.append(element("span", "nm", name));
+  if (st) {
+    const pill = element("span", "st", st);
+    paint(pill, st);
+    node.append(pill);
+  }
+  node.addEventListener("click", () => {
+    jumpTo(s.id, name);
+  });
+  return node;
+}
+
+function renderGraph(c: Caps, main: HTMLElement): void {
+  const s = c.s;
+  const sc = c.sc;
+  // The graph is offered only for a sheet that links to itself, so both of these exist.
+  const selfReference = present(c.selfRef);
+  const pt = present(c.pt);
+  const rows = visible(s);
+  const byName = new Map<string, Row>();
+  for (const r of rows) {
+    const n = textOr(r[pt.id], "");
+    if (n) byName.set(n, r);
+  }
+  const blockerOf = (r: Row): Row | undefined => {
+    const bv = r[selfReference.id];
+    return bv ? byName.get(String(bv)) : undefined;
+  };
+
+  const { pos, W, H } = graphLayout(rows, blockerOf);
+  const edges = graphEdges(rows, blockerOf, sc, pos);
+
+  const panel = element("div", "panel");
   if (edges.length === 0) {
     const b = element("div", "blank");
     b.append(document.createTextNode("no dependencies yet — set a "));
@@ -1528,26 +1581,7 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   }
   wrap.append(svg);
 
-  for (const r of rows) {
-    const st = sc ? r[sc.id] : "";
-    const sw = swatch(st);
-    const p = present(pos[r.id]);
-    const name = textOr(r[pt.id], "—");
-    const node = element("button", "node");
-    node.style.left = `${String(p.x)}px`;
-    node.style.top = `${String(p.y)}px`;
-    node.style.borderLeftColor = sw.fg;
-    node.append(element("span", "nm", name));
-    if (st) {
-      const pill = element("span", "st", st);
-      paint(pill, st);
-      node.append(pill);
-    }
-    node.addEventListener("click", () => {
-      jumpTo(s.id, name);
-    });
-    wrap.append(node);
-  }
+  for (const r of rows) wrap.append(graphNode(c, r, present(pos[r.id])));
 
   panel.append(wrap);
   main.append(panel);
