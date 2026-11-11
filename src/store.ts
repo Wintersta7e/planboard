@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -12,12 +12,29 @@ export interface BoardStore {
 
 export interface BoardRead {
   created: boolean;
+  /**
+  The revision of the bytes read: a quoted sha256 of them, sent back as `If-Match` on a save.
+  */
+  etag: string;
   text: string;
+}
+
+/**
+A save named a revision the board file no longer has: another tab saved, the file was edited on
+disk, or the save was meant for a project that is no longer the open one.
+*/
+export class StaleBoardError extends Error {
+  constructor() {
+    super("board changed elsewhere");
+  }
 }
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
 export const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
+
+const etagOf = (bytes: Uint8Array | string): string =>
+  `"${createHash("sha256").update(bytes).digest("hex")}"`;
 
 /**
 The least a board can be and still load: an object with sheets. Structural on purpose -- column
@@ -32,11 +49,15 @@ export const isBoardShaped = (data: unknown): boolean =>
   "sheets" in data &&
   Array.isArray(data.sheets);
 
-export const writeJsonAtomic = async (filePath: string, data: unknown): Promise<void> => {
+const writeTextAtomic = async (filePath: string, text: string): Promise<void> => {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`;
-  await writeFile(temporaryPath, formatJson(data), { encoding: "utf8", flag: "wx" });
+  await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx" });
   await rename(temporaryPath, filePath);
+};
+
+export const writeJsonAtomic = async (filePath: string, data: unknown): Promise<void> => {
+  await writeTextAtomic(filePath, formatJson(data));
 };
 
 /**
@@ -55,19 +76,71 @@ export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState
 
 export const readBoardText = async (store: BoardStore): Promise<BoardRead> => {
   const state = await ensureBoardFile(store);
-  const text = await readFile(store.filePath, "utf8");
-  return { created: state === "created", text };
+  const bytes = await readFile(store.filePath);
+  return { created: state === "created", etag: etagOf(bytes), text: bytes.toString("utf8") };
 };
 
-// Write via a temp file + rename, so a crash mid-save cannot leave a truncated
-// board behind. This file is the only copy of the plan.
-export const writeBoardTextAtomic = async (filePath: string, text: string): Promise<void> => {
+// The revision on disk now, or undefined when there is no file to have one.
+const currentEtag = async (filePath: string): Promise<string | undefined> => {
+  try {
+    return etagOf(await readFile(filePath));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+
+    throw error;
+  }
+};
+
+// One queue per file: a save's revision check and its write run with no other save in between.
+// Each entry is the turn of the newest save: it settles, and never rejects, once that save is done.
+const writeTurns = new Map<string, Promise<unknown>>();
+
+const serializeByFile = async <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+  const previous = writeTurns.get(filePath);
+  const run = async (): Promise<T> => {
+    await previous;
+    return task();
+  };
+  const current = run();
+  const turn = Promise.allSettled([current]);
+  writeTurns.set(filePath, turn);
+  try {
+    return await current;
+  } finally {
+    if (writeTurns.get(filePath) === turn) {
+      writeTurns.delete(filePath);
+    }
+  }
+};
+
+/**
+Write via a temp file + rename, so a crash mid-save cannot leave a truncated board behind. This
+file is the only copy of the plan.
+
+With `ifMatch`, the write happens only while the file still holds that revision; otherwise it
+throws StaleBoardError and touches nothing. Returns the revision of the bytes written.
+*/
+export const writeBoardTextAtomic = async (
+  filePath: string,
+  text: string,
+  ifMatch?: string,
+): Promise<string> => {
   const data = parseJson(text); // throws on malformed input -> 400, file untouched
   if (!isBoardShaped(data)) {
     throw new Error('board must be a JSON object with a "sheets" array');
   }
 
-  await writeJsonAtomic(filePath, data);
+  const formatted = formatJson(data);
+  return serializeByFile(filePath, async () => {
+    if (ifMatch !== undefined && (await currentEtag(filePath)) !== ifMatch) {
+      throw new StaleBoardError();
+    }
+
+    await writeTextAtomic(filePath, formatted);
+    return etagOf(formatted);
+  });
 };
 
 export const resolveBoardPath = (cwd: string, fileName: string): string =>

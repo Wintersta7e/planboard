@@ -13,7 +13,13 @@ import {
   resolveProjectRegistryPath,
   unregisterProject,
 } from "./projects.js";
-import { type BoardFileState, formatJson, readBoardText, writeBoardTextAtomic } from "./store.js";
+import {
+  type BoardFileState,
+  formatJson,
+  readBoardText,
+  StaleBoardError,
+  writeBoardTextAtomic,
+} from "./store.js";
 import type {
   BrowseDirectory,
   BrowseResponse,
@@ -54,8 +60,14 @@ const errorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error);
 };
 
-const send = (response: ServerResponse, code: number, type: string, body: string): void => {
-  response.writeHead(code, { "Cache-Control": "no-store", "Content-Type": type });
+const send = (
+  response: ServerResponse,
+  code: number,
+  type: string,
+  body: string,
+  headers: Record<string, string> = {},
+): void => {
+  response.writeHead(code, { ...headers, "Cache-Control": "no-store", "Content-Type": type });
   response.end(body);
 };
 
@@ -434,15 +446,27 @@ const readData: RouteHandler = async ({ options, response, state }) => {
   if (board.created) {
     options.onCreated?.(state.active.filePath);
   }
-  send(response, 200, "application/json", board.text);
+  send(response, 200, "application/json", board.text, { ETag: board.etag });
 };
 
+// If-Match is optional so scripts that PUT a board keep working; the page always sends it. The
+// file compared is the one active once the body has arrived, so a save meant for a project that
+// was switched away from meanwhile fails the check instead of landing in the wrong board.
 const writeData: RouteHandler = async ({ request, response, state }) => {
   const body = await readRequestBody(request);
   try {
-    await writeBoardTextAtomic(state.active.filePath, body);
-    send(response, 200, "application/json", '{"ok":true}');
+    const etag = await writeBoardTextAtomic(
+      state.active.filePath,
+      body,
+      request.headers["if-match"],
+    );
+    send(response, 200, "application/json", '{"ok":true}', { ETag: etag });
   } catch (error) {
+    if (error instanceof StaleBoardError) {
+      sendJsonError(response, 412, error.message);
+      return;
+    }
+
     send(response, 400, "application/json", JSON.stringify({ error: errorMessage(error) }));
   }
 };
