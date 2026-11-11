@@ -278,7 +278,8 @@ const referenceValues = (targetId: string | undefined): Cell[] => {
   const t = loadedBoard().sheets.find((s) => s.id === targetId);
   if (!t) return [];
   const p = primaryText(t);
-  return [...new Set(t.rows.map((r) => r[present(p).id]).filter(Boolean))];
+  // A sheet whose every column was deleted leaves nothing to link to.
+  return p ? [...new Set(t.rows.map((r) => r[p.id]).filter(Boolean))] : [];
 };
 // q holds what the user typed, case and all -- it is shown back in the filter box, and
 // jumping through a link seeds it with the target's real name. Matching lowercases here.
