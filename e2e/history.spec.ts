@@ -35,6 +35,33 @@ test("the command palette filters rows and runs a command", async ({ board, page
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bugs");
 });
 
+test("the palette waits for the board instead of failing", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/data", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const loading = page.waitForRequest("**/api/data");
+  await page.goto(board.url, { waitUntil: "domcontentloaded" });
+  await loading;
+  const palette = page.locator("#palDlg");
+
+  // Before the board arrives the shortcut and the button do nothing, as undo does.
+  await page.keyboard.press("Control+k");
+  await page.locator("#search").click();
+  await expect(palette).toBeHidden();
+
+  release();
+  await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeVisible();
+  await expect(palette.getByRole("button", { name: /New row/ })).toBeVisible();
+});
+
 test("undo puts the previous value back on screen and on disk", async ({ board, page }) => {
   await seedRows(board, { features: FEATURES });
   await page.goto(board.url);

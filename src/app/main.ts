@@ -2320,6 +2320,7 @@ function drawPalette(): void {
 }
 
 function openPalette(): void {
+  if (!DB) return; // it lists the board's commands and rows, so it waits until the board loads
   palIndex = 0;
   $("#palQ", HTMLInputElement).value = "";
   drawPalette();
