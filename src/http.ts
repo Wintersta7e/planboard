@@ -16,6 +16,8 @@ import {
 import {
   type BoardFileState,
   formatJson,
+  InvalidBoardError,
+  parseBoard,
   readBoardText,
   StaleBoardError,
   writeBoardTextAtomic,
@@ -163,26 +165,29 @@ const statIfExists = async (
   }
 };
 
+// A file that cannot be read at all counts as missing; one that reads but holds no board, invalid.
 const readProjectSummary = async (filePath: string): Promise<ProjectSummary> => {
+  let text: string;
   try {
-    const data = JSON.parse(await readFile(filePath, "utf8")) as unknown;
-    const sheetsValue = isRecord(data) ? data["sheets"] : undefined;
-    if (!isUnknownArray(sheetsValue)) {
-      return { items: 0, missing: true, sheets: 0 };
-    }
-
-    let items = 0;
-    for (const sheet of sheetsValue) {
-      const rowsValue = isRecord(sheet) ? sheet["rows"] : undefined;
-      if (isUnknownArray(rowsValue)) {
-        items += rowsValue.length;
-      }
-    }
-
-    return { items, missing: false, sheets: sheetsValue.length };
+    text = await readFile(filePath, "utf8");
   } catch {
-    return { items: 0, missing: true, sheets: 0 };
+    return { invalid: false, items: 0, missing: true, sheets: 0 };
   }
+
+  const board = parseBoard(text);
+  if (board === undefined) {
+    return { invalid: true, items: 0, missing: false, sheets: 0 };
+  }
+
+  let items = 0;
+  for (const sheet of board.sheets) {
+    const rowsValue = isRecord(sheet) ? sheet["rows"] : undefined;
+    if (isUnknownArray(rowsValue)) {
+      items += rowsValue.length;
+    }
+  }
+
+  return { invalid: false, items, missing: false, sheets: board.sheets.length };
 };
 
 const readProjectOverviews = async (registryPath: string): Promise<ProjectOverview[]> => {
@@ -439,10 +444,21 @@ const sendProjectList = async ({ response, state }: RouteContext): Promise<void>
 };
 
 const readData: RouteHandler = async ({ options, response, state }) => {
-  const board = await readBoardText({
-    filePath: state.active.filePath,
-    projectName: state.active.projectName,
-  });
+  let board: Awaited<ReturnType<typeof readBoardText>>;
+  try {
+    board = await readBoardText({
+      filePath: state.active.filePath,
+      projectName: state.active.projectName,
+    });
+  } catch (error) {
+    if (!(error instanceof InvalidBoardError)) {
+      throw error;
+    }
+
+    sendJsonError(response, 422, error.message);
+    return;
+  }
+
   if (board.created) {
     options.onCreated?.(state.active.filePath);
   }

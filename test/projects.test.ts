@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -12,7 +12,13 @@ import {
   resolveProjectRegistryPath,
   writeProjectRegistry,
 } from "../src/projects.js";
-import { temporaryDirectory } from "./helpers.js";
+import { captureStderr, temporaryDirectory } from "./helpers.js";
+
+// The copies an unreadable registry was kept as, beside it.
+const keptRegistries = async (registryPath: string): Promise<string[]> => {
+  const names = await readdir(path.dirname(registryPath));
+  return names.filter((name) => /^projects\.json\.corrupt-\d{8}T\d{6}Z$/u.test(name));
+};
 
 describe("project registry path", () => {
   it("uses APPDATA on Windows", () => {
@@ -90,9 +96,10 @@ describe("project registry", () => {
     ["a wrong version", '{"version":2,"projects":[]}'],
     ["a missing projects array", '{"version":1}'],
     ["a malformed project entry", '{"version":1,"projects":[{"id":"x"}]}'],
-  ])("degrades %s to an empty list", async (_name, text) => {
+  ])("degrades %s to an empty list, keeping the file aside", async (_name, text) => {
     expect.hasAssertions();
 
+    const stderr = captureStderr();
     const directory = await temporaryDirectory();
     const registryPath = path.join(directory, "projects.json");
     await writeFile(registryPath, text, "utf8");
@@ -101,6 +108,55 @@ describe("project registry", () => {
       projects: [],
       version: 1,
     });
+
+    const kept = await keptRegistries(registryPath);
+    const keptPath = path.join(directory, kept.join(""));
+
+    expect(kept).toHaveLength(1);
+    await expect(readFile(keptPath, "utf8")).resolves.toBe(text);
+    expect(stderr).toStrictEqual([
+      `gameplan: could not read the project list; kept it as ${keptPath} and started a new one\n`,
+    ]);
+  });
+
+  it("reads a registry that starts with a byte-order mark", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "projects.json");
+    const registry = {
+      projects: [
+        { id: "abc123", name: "Kept", path: path.join(directory, "Kept", "gameplan.json") },
+      ],
+      version: 1,
+    };
+    await writeFile(registryPath, `\u{FEFF}${JSON.stringify(registry)}\r\n`, "utf8");
+
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual(registry);
+    await expect(keptRegistries(registryPath)).resolves.toStrictEqual([]);
+  });
+
+  it("never writes over a registry it could not read", async () => {
+    expect.hasAssertions();
+
+    captureStderr();
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "projects.json");
+    await writeFile(registryPath, '{"version":1,"projects":[ broken', "utf8");
+    const boardPath = path.join(directory, "Demo", "gameplan.json");
+
+    const entry = await registerProject(boardPath, registryPath);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [entry],
+      version: 1,
+    });
+
+    const kept = await keptRegistries(registryPath);
+    const keptPath = path.join(directory, kept.join(""));
+
+    expect(kept).toHaveLength(1);
+    await expect(readFile(keptPath, "utf8")).resolves.toBe('{"version":1,"projects":[ broken');
   });
 
   it("writes and reads the registry atomically through the store helper", async () => {

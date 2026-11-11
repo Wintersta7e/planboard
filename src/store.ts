@@ -29,7 +29,21 @@ export class StaleBoardError extends Error {
   }
 }
 
-const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
+/**
+The board file holds text that is not a board: it will not parse, or it parses to something
+without a sheets array. Serving it would load an empty page that the next save writes over.
+*/
+export class InvalidBoardError extends Error {
+  constructor() {
+    super("board file is not valid");
+  }
+}
+
+/**
+JSON.parse after one leading byte-order mark, which Windows editors add and JSON.parse refuses.
+*/
+export const parseJsonText = (text: string): unknown =>
+  JSON.parse(text.startsWith("\u{FEFF}") ? text.slice(1) : text) as unknown;
 
 export const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
 
@@ -42,7 +56,7 @@ types, row shapes, ids and version belong to the board, not to the store. This e
 stop a client replacing the plan with `null`, `[]` or `42` and losing it.
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export const isBoardShaped = (data: unknown): boolean =>
+export const isBoardShaped = (data: unknown): data is { sheets: unknown[] } =>
   typeof data === "object" &&
   data !== null &&
   !Array.isArray(data) &&
@@ -54,6 +68,18 @@ const writeTextAtomic = async (filePath: string, text: string): Promise<void> =>
   const temporaryPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`;
   await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx" });
   await rename(temporaryPath, filePath);
+};
+
+/**
+The board a file's text holds, or undefined when it holds anything else.
+*/
+export const parseBoard = (text: string): { sheets: unknown[] } | undefined => {
+  try {
+    const data = parseJsonText(text);
+    return isBoardShaped(data) ? data : undefined;
+  } catch {
+    return;
+  }
 };
 
 export const writeJsonAtomic = async (filePath: string, data: unknown): Promise<void> => {
@@ -77,7 +103,12 @@ export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState
 export const readBoardText = async (store: BoardStore): Promise<BoardRead> => {
   const state = await ensureBoardFile(store);
   const bytes = await readFile(store.filePath);
-  return { created: state === "created", etag: etagOf(bytes), text: bytes.toString("utf8") };
+  const text = bytes.toString("utf8");
+  if (parseBoard(text) === undefined) {
+    throw new InvalidBoardError();
+  }
+
+  return { created: state === "created", etag: etagOf(bytes), text };
 };
 
 // The revision on disk now, or undefined when there is no file to have one.
@@ -127,7 +158,7 @@ export const writeBoardTextAtomic = async (
   text: string,
   ifMatch?: string,
 ): Promise<string> => {
-  const data = parseJson(text); // throws on malformed input -> 400, file untouched
+  const data = parseJsonText(text); // throws on malformed input -> 400, file untouched
   if (!isBoardShaped(data)) {
     throw new Error('board must be a JSON object with a "sheets" array');
   }
