@@ -39,7 +39,7 @@ const [appHtml, appCss, fontCss] = await Promise.all([
 ]);
 const bundled = await build({
   bundle: true,
-  entryPoints: [path.join(sourceDir, "app.js")],
+  entryPoints: [path.join(sourceDir, "app", "main.js")],
   format: "iife",
   legalComments: "none",
   logLevel: "silent",

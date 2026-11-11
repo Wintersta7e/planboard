@@ -1,4 +1,4 @@
-import { collectRowFamilyIds, flattenTreeRows } from "./app/tree.ts";
+import { collectRowFamilyIds, flattenTreeRows } from "./tree.ts";
 
 ("use strict");
 
