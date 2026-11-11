@@ -802,9 +802,13 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     // Same undo step as the rename itself — the snapshot was taken on focus.
     if (c === pt && before && input.value && before !== input.value)
       renameReferences(s, before, input.value);
-    render(); // committed: refresh anything derived from this text
+    // Committed: refresh anything derived from this text. Deferred, because this fires on the
+    // blur of a redraw or a move to another cell, and drawing inside it would remove the nodes
+    // that redraw or move is still working on.
+    queueMicrotask(render);
   });
   input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return; // the key belongs to the input method
     switch (event.key) {
       case "Enter": {
         event.preventDefault();
@@ -846,6 +850,7 @@ function cellNode(
   tree: VisibleTreeRow<Row>,
 ): HTMLTableCellElement {
   const td = element("td");
+  td.dataset["colId"] = c.id;
   let node: HTMLElement;
   switch (c.type) {
     case "check": {
@@ -1880,6 +1885,45 @@ function listCard(
 }
 
 // ================= render =================
+// The table row drawn for this row id. Ids come from the file, so they are compared as strings
+// rather than spliced into a selector.
+const drawnRow = (rowId: string): HTMLElement | undefined =>
+  [...document.querySelectorAll("#main tbody tr")].find(
+    (node): node is HTMLElement => node instanceof HTMLElement && node.dataset["rowId"] === rowId,
+  );
+
+// A table cell being typed in, by row and column, with its selection.
+interface TypingAt {
+  rowId: string;
+  colId: string;
+  start: number | null;
+  end: number | null;
+}
+
+function typingAt(): TypingAt | undefined {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLInputElement) || active.type === "checkbox") return undefined;
+  const td = active.closest("#main tbody td");
+  if (!(td instanceof HTMLElement) || !(td.parentElement instanceof HTMLElement)) return undefined;
+  const rowId = td.parentElement.dataset["rowId"];
+  const colId = td.dataset["colId"];
+  return rowId === undefined || colId === undefined
+    ? undefined
+    : { rowId, colId, start: active.selectionStart, end: active.selectionEnd };
+}
+
+// A redraw replaces every input, so the cell being typed in gets focus back by name.
+function resumeTyping(at: TypingAt | undefined): void {
+  if (!at) return;
+  const td = [...(drawnRow(at.rowId)?.children ?? [])].find(
+    (node) => node instanceof HTMLElement && node.dataset["colId"] === at.colId,
+  );
+  const input = td?.querySelector("input");
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  if (at.start !== null && at.end !== null) input.setSelectionRange(at.start, at.end);
+}
+
 function renderMain(c: Caps): void {
   const isSameSurface =
     state.mainRenderState !== undefined &&
@@ -1896,6 +1940,7 @@ function renderMain(c: Caps): void {
         panelTop: oldPanel ? oldPanel.scrollTop : undefined,
       }
     : undefined;
+  const typing = typingAt();
   const main = clear($("#main", HTMLElement));
   if (state.dash) renderDash(main);
   else
@@ -1927,6 +1972,7 @@ function renderMain(c: Caps): void {
     view: state.view,
     dash: state.dash,
   };
+  resumeTyping(typing);
   if (!scroll) return;
   const newPanel = main.querySelector(".panel");
   if (newPanel && scroll.panelLeft !== undefined && scroll.panelTop !== undefined) {
@@ -1955,10 +2001,7 @@ function render(): void {
 
 // ================= actions =================
 function focusRow(rowId: string): void {
-  const row = [...document.querySelectorAll("#main tbody tr")].find(
-    (node) => node instanceof HTMLElement && node.dataset["rowId"] === rowId,
-  );
-  const field = row?.querySelector("input, select");
+  const field = drawnRow(rowId)?.querySelector("input, select");
   if (!(field instanceof HTMLElement)) return;
   field.focus();
   if (field instanceof HTMLInputElement) field.select();
@@ -2283,7 +2326,7 @@ $("#promptCancel", HTMLElement).addEventListener("click", () => {
   $("#promptDlg", HTMLDialogElement).close();
 });
 $("#promptVal", HTMLInputElement).addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
+  if (event.key !== "Enter" || event.isComposing) return;
   event.preventDefault();
   okPrompt();
 });
@@ -2444,7 +2487,7 @@ $("#pickCancel", HTMLElement).addEventListener("click", () => {
   $("#pickDlg", HTMLDialogElement).close();
 });
 $("#pickPath", HTMLInputElement).addEventListener("keydown", (event) => {
-  if (event.key !== "Enter") return;
+  if (event.key !== "Enter" || event.isComposing) return;
   event.preventDefault();
   void browseTo($("#pickPath", HTMLInputElement).value.trim());
 });
@@ -2604,6 +2647,7 @@ $("#palQ", HTMLInputElement).addEventListener("input", () => {
   drawPalette();
 });
 $("#palQ", HTMLInputElement).addEventListener("keydown", (event) => {
+  if (event.isComposing) return; // the key belongs to the input method
   const items = palItems();
   switch (event.key) {
     case "ArrowDown": {

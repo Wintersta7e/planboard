@@ -57,3 +57,57 @@ test("renaming a row carries the new name into every link to it", async ({ board
   expect(rowsOf("characters")).toEqual([{ c1: "Mira", id: "ch1" }]);
   expect(rowsOf("interactions")).toEqual([{ i1: "Mira", i2: "Talk", id: "in1" }]);
 });
+
+test("Enter after an edit adds a row and the keys typed next land in it", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: [{ f1: "Combat", id: "fe1" }] });
+  await page.goto(board.url);
+
+  await page.getByRole("textbox", { exact: true, name: "Note" }).click();
+  await page.keyboard.type("tuned");
+  await page.keyboard.press("Enter");
+  const added = page.locator("#main tbody tr").nth(1);
+  await expect(added.getByRole("textbox", { exact: true, name: "Feature" })).toBeFocused();
+  await page.keyboard.type("Arena");
+  await added.getByRole("textbox", { exact: true, name: "Feature" }).blur();
+  await saved(page);
+
+  const data = await readJson(board);
+  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows ?? [];
+  expect(rows.map(({ f1, f5 }) => [f1, f5])).toEqual([
+    ["Combat", "tuned"],
+    ["Arena", undefined],
+  ]);
+});
+
+test("the arrow keys after an edit move to the cell above or below", async ({ board, page }) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Combat", id: "fe1" },
+      { f1: "Arena", id: "fe2" },
+    ],
+  });
+  await page.goto(board.url);
+  const notes = page.getByRole("textbox", { exact: true, name: "Note" });
+
+  await notes.first().click();
+  await page.keyboard.type("first");
+  await page.keyboard.press("ArrowDown");
+  await expect(notes.nth(1)).toBeFocused();
+  await page.keyboard.type("second");
+  await page.keyboard.press("ArrowUp");
+  await expect(notes.first()).toBeFocused();
+  // The move selects the cell's text, so typing replaces it.
+  await page.keyboard.type("again");
+  await notes.first().blur();
+  await saved(page);
+
+  const data = await readJson(board);
+  const features = data.sheets.find((sheet) => sheet.id === "features");
+  expect(features?.rows).toEqual([
+    { f1: "Combat", f5: "again", id: "fe1" },
+    { f1: "Arena", f5: "second", id: "fe2" },
+  ]);
+});
