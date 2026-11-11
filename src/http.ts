@@ -17,6 +17,7 @@ import {
   type BoardFileState,
   formatJson,
   InvalidBoardError,
+  MissingBoardError,
   parseBoard,
   readBoardText,
   StaleBoardError,
@@ -35,9 +36,10 @@ import type {
 
 export interface GameplanServerOptions {
   appHtml: string;
+  /**
+  The board open at start. Launching the tool creates it; the server only ever reads it.
+  */
   filePath: string;
-  onCreated?: (filePath: string) => void;
-  projectName: string;
   /** Tests point this at a temp file; the CLI forwards its own optional flag, so undefined is a
   value the caller can legitimately pass and means "use the real per-user registry". */
   registryPath?: string | undefined;
@@ -46,7 +48,6 @@ export interface GameplanServerOptions {
 interface ActiveProject {
   filePath: string;
   id: string;
-  projectName: string;
 }
 
 interface GameplanServerState {
@@ -396,7 +397,6 @@ const createBoardIfMissing = async (
 };
 
 interface RouteContext {
-  options: GameplanServerOptions;
   request: IncomingMessage;
   requestUrl: string;
   response: ServerResponse;
@@ -443,24 +443,22 @@ const sendProjectList = async ({ response, state }: RouteContext): Promise<void>
   );
 };
 
-const readData: RouteHandler = async ({ options, response, state }) => {
+const readData: RouteHandler = async ({ response, state }) => {
   let board: Awaited<ReturnType<typeof readBoardText>>;
   try {
-    board = await readBoardText({
-      filePath: state.active.filePath,
-      projectName: state.active.projectName,
-    });
+    board = await readBoardText(state.active.filePath);
   } catch (error) {
+    if (error instanceof MissingBoardError) {
+      sendJsonError(response, 404, error.message);
+      return;
+    }
+
     if (!(error instanceof InvalidBoardError)) {
       throw error;
     }
 
     sendJsonError(response, 422, error.message);
     return;
-  }
-
-  if (board.created) {
-    options.onCreated?.(state.active.filePath);
   }
   send(response, 200, "application/json", board.text, { ETag: board.etag });
 };
@@ -535,11 +533,7 @@ const switchProject: RouteHandler = async (context) => {
     return;
   }
 
-  state.active = {
-    filePath: project.path,
-    id: project.id,
-    projectName: project.name,
-  };
+  state.active = { filePath: project.path, id: project.id };
   send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
 };
 
@@ -614,7 +608,7 @@ const handleRequest = async (
       return;
     }
 
-    await handler({ options, request, requestUrl, response, state });
+    await handler({ request, requestUrl, response, state });
   } catch (error) {
     send(response, 500, "text/plain", errorMessage(error));
   }
@@ -623,11 +617,7 @@ const handleRequest = async (
 export const createGameplanServer = (options: GameplanServerOptions): http.Server => {
   const activePath = path.resolve(options.filePath);
   const state: GameplanServerState = {
-    active: {
-      filePath: activePath,
-      id: projectIdForPath(activePath),
-      projectName: options.projectName,
-    },
+    active: { filePath: activePath, id: projectIdForPath(activePath) },
     registryPath: options.registryPath ?? resolveProjectRegistryPath(),
   };
 

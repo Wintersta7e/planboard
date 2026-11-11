@@ -149,15 +149,13 @@ describe(writeBoardTextAtomic, () => {
     expect.hasAssertions();
 
     const filePath = path.join(await temporaryDirectory(), "gameplan.json");
-    const store = { filePath, projectName: "unused" };
 
     await fc.assert(
       fc.asyncProperty(board, fc.boolean(), async (data, isCompact) => {
         const written = await writeBoardTextAtomic(filePath, textOf(data, isCompact));
-        const read = await readBoardText(store);
+        const read = await readBoardText(filePath);
 
         expect(read).toStrictEqual({
-          created: false,
           etag: written,
           text: `${JSON.stringify(data, undefined, 2)}\n`,
         });
@@ -365,7 +363,7 @@ const pathText = (fixture: string): fc.Arbitrary<string> => {
 };
 
 describe(readBrowseTarget, () => {
-  const active = { filePath: path.join(os.tmpdir(), "gameplan.json"), id: "p", projectName: "p" };
+  const active = { filePath: path.join(os.tmpdir(), "gameplan.json"), id: "p" };
   const named = new Set([
     "dir must be a non-empty string",
     "dir must not contain NUL bytes",

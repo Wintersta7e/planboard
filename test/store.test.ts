@@ -8,6 +8,7 @@ import {
   ensureBoardFile,
   formatJson,
   isBoardShaped,
+  MissingBoardError,
   readBoardText,
   resolveBoardPath,
   StaleBoardError,
@@ -53,16 +54,26 @@ describe("jSON store", () => {
     expect(board).toMatchObject({ project: "DemoGame", version: 1 });
   });
 
-  it("reads a missing board after creating it", async () => {
+  it("refuses to read a missing board, and creates nothing in its place", async () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
 
-    const board = await readBoardText({ filePath, projectName: "ReadGame" });
+    await expect(readBoardText(path.join(directory, "gone", "gameplan.json"))).rejects.toThrow(
+      MissingBoardError,
+    );
+    await expect(readdir(directory)).resolves.toStrictEqual([]);
+  });
 
-    expect(board.created).toBe(true);
-    expect(parseJson(board.text)).toMatchObject({ project: "ReadGame", version: 1 });
+  it("counts a board whose folder became a file as missing", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    await writeFile(path.join(directory, "plan"), "not a folder", "utf8");
+
+    await expect(readBoardText(path.join(directory, "plan", "gameplan.json"))).rejects.toThrow(
+      MissingBoardError,
+    );
   });
 
   it("writes valid JSON through a temp file and rename", async () => {
@@ -145,8 +156,7 @@ describe("board revisions", () => {
 
     const { etag, filePath, original } = await boardOnDisk();
 
-    await expect(readBoardText({ filePath, projectName: "Rev" })).resolves.toStrictEqual({
-      created: false,
+    await expect(readBoardText(filePath)).resolves.toStrictEqual({
       etag,
       text: original,
     });

@@ -11,7 +11,6 @@ export interface BoardStore {
 }
 
 export interface BoardRead {
-  created: boolean;
   /**
   The revision of the bytes read: a quoted sha256 of them, sent back as `If-Match` on a save.
   */
@@ -36,6 +35,16 @@ without a sheets array. Serving it would load an empty page that the next save w
 export class InvalidBoardError extends Error {
   constructor() {
     super("board file is not valid");
+  }
+}
+
+/**
+The board file is not there. Only launching the tool creates one: a read never does, so a project
+whose folder was deleted or moved stays gone instead of coming back as an empty template.
+*/
+export class MissingBoardError extends Error {
+  constructor() {
+    super("board file is missing");
   }
 }
 
@@ -100,15 +109,25 @@ export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState
   return "created";
 };
 
-export const readBoardText = async (store: BoardStore): Promise<BoardRead> => {
-  const state = await ensureBoardFile(store);
-  const bytes = await readFile(store.filePath);
+const isNoSuchPath = (error: unknown): boolean => {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+export const readBoardText = async (filePath: string): Promise<BoardRead> => {
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(filePath);
+  } catch (error) {
+    throw isNoSuchPath(error) ? new MissingBoardError() : error;
+  }
+
   const text = bytes.toString("utf8");
   if (parseBoard(text) === undefined) {
     throw new InvalidBoardError();
   }
 
-  return { created: state === "created", etag: etagOf(bytes), text };
+  return { etag: etagOf(bytes), text };
 };
 
 // The revision on disk now, or undefined when there is no file to have one.

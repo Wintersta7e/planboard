@@ -46,7 +46,7 @@ interface CliRun {
   opened: string[];
   result: GameplanCliResult;
   /**
-  Live, so output written after start-up (the onCreated hook) is visible too.
+  Live, so output written after start-up is visible too.
   */
   stderr: () => string;
   stdout: () => string;
@@ -370,7 +370,7 @@ describe(runGameplanCli, () => {
     expect(second.stdout()).not.toContain("created ");
   });
 
-  it("announces a board that is re-created while the server runs", async () => {
+  it("leaves a board deleted while the server runs deleted", async () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
@@ -381,8 +381,9 @@ describe(runGameplanCli, () => {
 
     const response = await fetch(`http://127.0.0.1:${String(port)}/api/data`);
 
-    expect(response.status).toBe(200);
-    expect(run.stdout().split(`created ${filePath}`)).toHaveLength(3);
+    expect(response.status).toBe(404);
+    await expect(readdir(cwd)).resolves.not.toContain("gameplan.json");
+    expect(run.stdout().split(`created ${filePath}`)).toHaveLength(2);
   });
 
   it("fails loudly when the port is already taken", async () => {
