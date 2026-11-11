@@ -6,5 +6,12 @@
     "types": ["node", "vitest"]
   },
   "exclude": ["src/app/**"],
-  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+  "files": ["src/app/ids.ts", "src/app/tree.ts"],
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config.ts",
+    "vitest.mutation.config.ts",
+    "vitest.mutation.setup.ts"
+  ]
 }

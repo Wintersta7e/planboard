@@ -28,6 +28,7 @@
     "jscpd": "node node_modules/jscpd/run-jscpd.js",
     "knip": "node node_modules/knip/bin/knip.js && node node_modules/knip/bin/knip.js --strict",
     "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings 0",
+    "mutation": "node node_modules/@stryker-mutator/core/bin/stryker.js run",
     "lint:css": "node node_modules/stylelint/bin/stylelint.mjs src/app.css",
     "prettier:check": "npm run format:check",
     "start": "node bin/gameplan.js",
@@ -37,6 +38,9 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.0",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/typescript-checker": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "22.20.1",
     "@vitest/coverage-v8": "4.1.12",
     "@vitest/eslint-plugin": "1.6.28",

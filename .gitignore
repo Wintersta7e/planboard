@@ -9,6 +9,10 @@ test-results/
 playwright-report/
 *.tsbuildinfo
 
+# Mutation testing: the report and incremental state, and the sandbox a run copies the repo into.
+reports/
+.stryker-tmp/
+
 # gameplan creates project-local data files in whatever directory it is launched from.
 gameplan.json
 gameplan.json.*

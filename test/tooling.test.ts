@@ -400,3 +400,77 @@ describe("the one check command", () => {
     expect(config.test?.sequence?.shuffle).toBe(true);
   });
 });
+
+// The suites that only drive the tools themselves: they exercise nothing in src, so a mutant can
+// never change their result and running them per mutant is wasted time.
+const ignoredBy = (file: string): string[] => readRepositoryFile(file).split("\n");
+
+const TOOLING_SUITES = ["test/boundaries.test.ts", "test/build.test.ts", "test/tooling.test.ts"];
+
+describe("mutation testing", () => {
+  it("runs Stryker from the mutation script", () => {
+    expect.hasAssertions();
+
+    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
+      scripts: Record<string, string>;
+    };
+
+    expect(manifest.scripts["mutation"]).toBe(
+      "node node_modules/@stryker-mutator/core/bin/stryker.js run",
+    );
+  });
+
+  it("mutates every unit-tested source under a score floor", async () => {
+    expect.hasAssertions();
+
+    const { default: config } = (await import(path.join(ROOT, "stryker.config.mjs"))) as {
+      default: {
+        checkers: string[];
+        incremental: boolean;
+        incrementalFile: string;
+        mutate: string[];
+        testRunner: string;
+        thresholds: { break: unknown };
+        vitest: { configFile: string };
+      };
+    };
+
+    expect(config).toMatchObject({
+      checkers: ["typescript"],
+      incremental: true,
+      mutate: ["src/**/*.ts", "!src/app/main.ts"],
+      testRunner: "vitest",
+      vitest: { configFile: "vitest.mutation.config.ts" },
+    });
+    expect(config.incrementalFile.startsWith("reports/")).toBe(true);
+    expect(config.thresholds.break).toBeTypeOf("number");
+    expect(config.thresholds.break).toBeGreaterThanOrEqual(1);
+  });
+
+  it("leaves the tooling suites out of the mutation run only", async () => {
+    expect.hasAssertions();
+
+    const { default: base } = await import("../vitest.config.js");
+    const { default: mutation } = await import("../vitest.mutation.config.js");
+
+    expect(mutation.test?.include).toStrictEqual(base.test?.include);
+    expect(mutation.test?.exclude).toStrictEqual(expect.arrayContaining(TOOLING_SUITES));
+    expect(base.test?.exclude ?? []).not.toStrictEqual(expect.arrayContaining(TOOLING_SUITES));
+  });
+
+  it("keeps Stryker's reports and sandbox out of git, the formatter and the linter", async () => {
+    expect.hasAssertions();
+
+    const eslint = new ESLint({ cwd: ROOT });
+
+    await expect(eslint.isPathIgnored("reports/mutation/mutation.js")).resolves.toBe(true);
+    await expect(eslint.isPathIgnored(".stryker-tmp/sandbox/src/http.ts")).resolves.toBe(true);
+
+    expect(ignoredBy(".gitignore")).toStrictEqual(
+      expect.arrayContaining(["reports/", ".stryker-tmp/"]),
+    );
+    expect(ignoredBy(".prettierignore")).toStrictEqual(
+      expect.arrayContaining(["reports/", ".stryker-tmp/"]),
+    );
+  });
+});

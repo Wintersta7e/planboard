@@ -9,3 +9,7 @@ docs/
 # Playwright run output.
 test-results/
 playwright-report/
+
+# Mutation testing output and sandbox.
+reports/
+.stryker-tmp/
