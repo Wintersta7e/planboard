@@ -20,7 +20,8 @@ export interface FlattenTreeRowsOptions<T extends TreeRow> {
 
 interface RowRelations<T extends TreeRow> {
   byId: Map<string, T>;
-  children: Map<string, T[]>;
+  // An id outside the sheet (a stale selection root) has no children.
+  childrenOf: (id: string) => T[];
 }
 
 const rowRelations = <T extends TreeRow>(rows: readonly T[]): RowRelations<T> => {
@@ -34,7 +35,7 @@ const rowRelations = <T extends TreeRow>(rows: readonly T[]): RowRelations<T> =>
     children.get(row.parentId)?.push(row);
   }
 
-  return { byId, children };
+  return { byId, childrenOf: (id) => children.get(id) ?? [] };
 };
 
 /**
@@ -44,15 +45,12 @@ export const collectRowFamilyIds = (
   rows: readonly TreeRow[],
   rootIds: Iterable<string>,
 ): Set<string> => {
-  const { children } = rowRelations(rows);
+  const { childrenOf } = rowRelations(rows);
   const family = new Set(rootIds);
   const pending = [...family];
 
-  while (pending.length > 0) {
-    const id = pending.pop();
-    if (id === undefined) continue;
-    const kids = children.get(id) ?? [];
-    for (const child of kids) {
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    for (const child of childrenOf(id)) {
       if (family.has(child.id)) continue;
       family.add(child.id);
       pending.push(child.id);
@@ -91,7 +89,7 @@ export const flattenTreeRows = <T extends TreeRow>({
 }: FlattenTreeRowsOptions<T>): VisibleTreeRow<T>[] => {
   const matchSet = new Set(matches);
   const included = new Set(matches);
-  const { byId, children } = rowRelations(rows);
+  const { byId, childrenOf } = rowRelations(rows);
 
   if (filtering) includeAncestors(matches, byId, included);
 
@@ -104,7 +102,7 @@ export const flattenTreeRows = <T extends TreeRow>({
       if (seen.has(row.id) || !included.has(row)) continue;
       seen.add(row.id);
 
-      const direct = children.get(row.id) ?? [];
+      const direct = childrenOf(row.id);
       result.push({
         childCount: direct.length,
         depth,
@@ -118,7 +116,7 @@ export const flattenTreeRows = <T extends TreeRow>({
         for (let child = hidden.pop(); child !== undefined; child = hidden.pop()) {
           if (seen.has(child.id)) continue;
           seen.add(child.id);
-          hidden.push(...(children.get(child.id) ?? []));
+          hidden.push(...childrenOf(child.id));
         }
         continue;
       }
