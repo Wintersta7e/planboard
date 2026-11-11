@@ -13,7 +13,7 @@ import type {
 import { collectRowFamilyIds, flattenTreeRows } from "./tree.js";
 import type { VisibleTreeRow } from "./tree.js";
 
-/* ================= types ================= */
+// ================= types =================
 type Cell = Row[string];
 type ViewId = "table" | "board" | "day" | "cast" | "graph";
 type CapKey = "day" | "relations" | "graph";
@@ -99,7 +99,7 @@ interface JsonShapes {
 const fromJson = <K extends keyof JsonShapes>(_shape: K, json: unknown): JsonShapes[K] =>
   json as JsonShapes[K];
 
-/* ================= state ================= */
+// ================= state =================
 let DB: GameplanFile | null = null; // the whole gameplan.json
 let REG: Registry = { activeId: null, projects: [] }; // project registry
 let sheetId: string | null = null;
@@ -143,7 +143,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(
   return n;
 };
 const clear = <T extends Node>(n: T): T => {
-  while (n.firstChild) n.removeChild(n.firstChild);
+  while (n.firstChild) n.firstChild.remove();
   return n;
 };
 // `||` on purpose: an unset cell, "", 0 and false all take the fallback, where `??` would let ""
@@ -187,8 +187,8 @@ const HUES: Record<string, number> = {
   weekday: 210,
   weekend: 300,
 };
-const DONE = ["done", "live", "fixed", "playable", "wired"];
-const BAD = ["open", "broken", "crash", "dead", "blocked"];
+const DONE = new Set(["done", "live", "fixed", "playable", "wired"]);
+const BAD = new Set(["open", "broken", "crash", "dead", "blocked"]);
 
 const hueOf = (v: Cell): number => {
   const k = String(or(v, "")).toLowerCase();
@@ -199,7 +199,7 @@ const hueOf = (v: Cell): number => {
   for (const ch of k) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return h;
 };
-const isDone = (v: Cell): boolean => DONE.includes(String(or(v, "")).toLowerCase());
+const isDone = (v: Cell): boolean => DONE.has(String(or(v, "")).toLowerCase());
 const swatch = (v: Cell): Swatch => {
   if (!v) return { bg: "transparent", fg: "var(--faint)", bd: "transparent" };
   const h = String(hueOf(v));
@@ -218,7 +218,7 @@ const paint = (node: HTMLElement, v: Cell): Swatch => {
   return s;
 };
 
-/* ================= model helpers ================= */
+// ================= model helpers =================
 const sheet = (): Sheet => present(db().sheets.find((s) => s.id === sheetId) ?? db().sheets[0]);
 const stateCol = (s: Sheet): Column | null => {
   const opts = s.columns.filter((c) => c.type === "select");
@@ -243,14 +243,15 @@ const refValues = (targetId: string | undefined): Cell[] => {
 const needle = (): string => q.trim().toLowerCase();
 const visible = (s: Sheet): Row[] => {
   const n = needle();
-  if (!n) return s.rows;
-  return s.rows.filter((r) =>
-    s.columns.some((c) =>
-      String(r[c.id] ?? "")
-        .toLowerCase()
-        .includes(n),
-    ),
-  );
+  return n
+    ? s.rows.filter((r) =>
+        s.columns.some((c) =>
+          String(r[c.id] ?? "")
+            .toLowerCase()
+            .includes(n),
+        ),
+      )
+    : s.rows;
 };
 
 // Every row, in any sheet, whose ref column points at this value in this sheet.
@@ -325,7 +326,7 @@ const jumpTo = (targetId: string | null | undefined, value: Cell): void => {
   render();
 };
 
-/* ================= persistence ================= */
+// ================= persistence =================
 let saveTimer: number | undefined;
 let dirty = false;
 
@@ -367,7 +368,7 @@ addEventListener("beforeunload", (e) => {
 // of step with the model the way a per-field journal can.
 function snapshot(): void {
   const json = JSON.stringify(DB);
-  if (undoStack[undoStack.length - 1] === json) return;
+  if (undoStack.at(-1) === json) return;
   undoStack.push(json);
   if (undoStack.length > 50) undoStack.shift();
 }
@@ -382,13 +383,13 @@ function undo(): void {
   if (!prev) return;
   const board = fromJson("board", JSON.parse(prev));
   DB = board;
-  if (!board.sheets.some((s) => s.id === sheetId)) sheetId = present(board.sheets[0]).id;
+  if (board.sheets.every((s) => s.id !== sheetId)) sheetId = present(board.sheets[0]).id;
   sel = null;
   save();
   render();
 }
 
-/* ================= header / tabs / subheader ================= */
+// ================= header / tabs / subheader =================
 const VIEWS: (
   | { id: ViewId; label: string; always: true }
   | { id: ViewId; label: string; always?: never; cap: CapKey }
@@ -413,7 +414,7 @@ function renderHeader(c: Caps): void {
       view = v.id;
       render();
     };
-    box.appendChild(b);
+    box.append(b);
   }
 }
 
@@ -425,8 +426,8 @@ function renderTabs(): void {
     const b = el("button");
     b.role = "tab";
     b.setAttribute("aria-selected", String(s.id === sheetId));
-    b.appendChild(el("span", null, s.name));
-    b.appendChild(el("span", "n", String(s.rows.length)));
+    b.append(el("span", null, s.name));
+    b.append(el("span", "n", String(s.rows.length)));
     b.onclick = () => {
       // A dblclick handler here would never fire: the first click re-renders, so the second
       // one lands on a freshly built button and the browser sees two clicks on two nodes,
@@ -446,12 +447,12 @@ function renderTabs(): void {
       render();
     };
     b.title = "double-click to rename";
-    nav.appendChild(b);
+    nav.append(b);
   }
   const add = el("button", "add", "+");
   add.title = "new sheet";
   add.onclick = addSheet;
-  nav.appendChild(add);
+  nav.append(add);
 }
 
 function renderSub(c: Caps): void {
@@ -463,44 +464,44 @@ function renderSub(c: Caps): void {
 
   const title = el("div");
   title.style.cssText = "display:flex;align-items:baseline;gap:9px";
-  title.appendChild(el("h1", null, s.name));
-  title.appendChild(
+  title.append(el("h1", null, s.name));
+  title.append(
     el("span", "rowcount", `${String(s.rows.length)} row${s.rows.length === 1 ? "" : "s"}`),
   );
-  box.appendChild(title);
+  box.append(title);
 
   // progress + legend, both off the state column
   if (sc) {
     const opts = sc.options ?? [];
     const doneN = s.rows.filter((r) => isDone(r[sc.id])).length;
-    if (s.rows.length && opts.some((o) => isDone(o))) {
+    if (s.rows.length > 0 && opts.some((o) => isDone(o))) {
       const pct = Math.round((doneN / s.rows.length) * 100);
       const wrap = el("div");
       wrap.style.cssText = "display:flex;align-items:center;gap:11px";
       const track = el("div", "track");
       const fill = el("i");
       fill.style.width = `${String(pct)}%`;
-      track.appendChild(fill);
-      wrap.appendChild(track);
-      wrap.appendChild(
+      track.append(fill);
+      wrap.append(track);
+      wrap.append(
         el("span", "rowcount", `${String(pct)}% · ${String(doneN)}/${String(s.rows.length)}`),
       );
-      box.appendChild(wrap);
+      box.append(wrap);
     }
   }
 
-  box.appendChild(el("div", "grow"));
+  box.append(el("div", "grow"));
 
   const f = el("div");
   f.id = "filter";
   f.className = needle() ? "on" : "";
-  f.appendChild(el("span", null, "⌕"));
+  f.append(el("span", null, "⌕"));
   const fi = el("input");
   fi.type = "text";
   fi.value = q;
   fi.placeholder = `filter ${s.name}…`;
   fi.setAttribute("aria-label", `Filter ${s.name}`);
-  f.appendChild(fi);
+  f.append(fi);
 
   const x = el("button", null, "✕");
   x.title = "clear filter";
@@ -509,7 +510,7 @@ function renderSub(c: Caps): void {
     q = "";
     render();
   };
-  f.appendChild(x);
+  f.append(x);
 
   // Re-render only the body, so the caret stays in the filter box while typing.
   fi.oninput = () => {
@@ -518,23 +519,23 @@ function renderSub(c: Caps): void {
     x.style.visibility = needle() ? "" : "hidden";
     renderMain(caps());
   };
-  box.appendChild(f);
+  box.append(f);
 
   if (sc) {
     const lg = el("div", "legend");
     for (const o of sc.options ?? []) {
       const n = s.rows.filter((r) => r[sc.id] === o).length;
       const chip = el("span", "chip");
-      chip.appendChild(document.createTextNode(o));
-      chip.appendChild(el("span", "n", String(n)));
+      chip.append(document.createTextNode(o));
+      chip.append(el("span", "n", String(n)));
       paint(chip, o);
-      lg.appendChild(chip);
+      lg.append(chip);
     }
-    box.appendChild(lg);
+    box.append(lg);
   }
 }
 
-/* ================= table ================= */
+// ================= table =================
 const TYPEMARK: Record<CellType, string> = {
   text: "Aa",
   number: "#",
@@ -557,10 +558,9 @@ function sortRows(s: Sheet, rows: Row[]): Row[] {
     if (col.type === "check") return v ? 1 : 0;
     if (col.type === "select") {
       const i = opts.findIndex((o) => o === v);
-      return i < 0 ? 999 : i;
+      return i === -1 ? 999 : i;
     }
-    if (col.type === "number") return Number(v) || 0;
-    return String(v ?? "").toLowerCase();
+    return col.type === "number" ? Number(v) || 0 : String(v ?? "").toLowerCase();
   };
   return rows.slice().sort((a, b) => {
     const ka = key(a);
@@ -614,12 +614,12 @@ function treeCell(s: Sheet, r: Row, meta: VisibleTreeRow<Row>, node: HTMLElement
       e.stopPropagation();
       toggleRow(s, r);
     };
-    branch.appendChild(toggle);
+    branch.append(toggle);
   } else {
-    branch.appendChild(el("span", "treespacer"));
+    branch.append(el("span", "treespacer"));
   }
-  wrap.appendChild(branch);
-  wrap.appendChild(node);
+  wrap.append(branch);
+  wrap.append(node);
   return wrap;
 }
 
@@ -633,7 +633,7 @@ function cellNode(
 ): HTMLTableCellElement {
   const td = el("td");
   const finish = (node: HTMLElement): HTMLTableCellElement => {
-    td.appendChild(c === pt ? treeCell(s, r, tree, node) : node);
+    td.append(c === pt ? treeCell(s, r, tree, node) : node);
     return td;
   };
 
@@ -654,12 +654,12 @@ function cellNode(
     td.className = "pad";
     const wrap = el("div", "picker");
     const pill = el("span", "pill");
-    pill.appendChild(document.createTextNode(String(or(r[c.id], "—"))));
-    pill.appendChild(el("span", "caret", "▾"));
+    pill.append(document.createTextNode(String(or(r[c.id], "—"))));
+    pill.append(el("span", "caret", "▾"));
     paint(pill, r[c.id]);
     const sel2 = el("select");
-    sel2.appendChild(new Option("—", ""));
-    for (const o of c.options ?? []) sel2.appendChild(new Option(o, o));
+    sel2.append(new Option("—", ""));
+    for (const o of c.options ?? []) sel2.append(new Option(o, o));
     sel2.value = String(r[c.id] ?? "");
     sel2.setAttribute("aria-label", c.name);
     sel2.onchange = () => {
@@ -667,8 +667,8 @@ function cellNode(
         r[c.id] = sel2.value;
       });
     };
-    wrap.appendChild(pill);
-    wrap.appendChild(sel2);
+    wrap.append(pill);
+    wrap.append(sel2);
     return finish(wrap);
   }
 
@@ -696,9 +696,9 @@ function cellNode(
       const dot = el("i", "dot");
       dot.style.background = swatch(warnState).fg;
       dot.title = `blocker is “${String(warnState)}” — not done yet`;
-      chip.appendChild(dot);
+      chip.append(dot);
     }
-    chip.appendChild(document.createTextNode(String(or(v, "link…"))));
+    chip.append(document.createTextNode(String(or(v, "link…"))));
     chip.title = dangling
       ? `“${String(v)}” not found in ${String(target ? target.name : c.ref)}`
       : warnState
@@ -708,8 +708,8 @@ function cellNode(
           : "";
 
     const picker = el("select");
-    picker.appendChild(new Option("—", ""));
-    for (const o of values) picker.appendChild(new Option(String(o), String(o)));
+    picker.append(new Option("—", ""));
+    for (const o of values) picker.append(new Option(String(o), String(o)));
     picker.value = String(v);
     picker.setAttribute("aria-label", c.name);
     picker.onchange = () => {
@@ -717,9 +717,9 @@ function cellNode(
         r[c.id] = picker.value;
       });
     };
-    wrap.appendChild(chip);
-    wrap.appendChild(picker);
-    box.appendChild(wrap);
+    wrap.append(chip);
+    wrap.append(picker);
+    box.append(wrap);
 
     if (v) {
       const j = el("button", `jump${dangling ? " dangling" : ""}`, "↗");
@@ -728,7 +728,7 @@ function cellNode(
         e.stopPropagation();
         jumpTo(c.ref, v);
       };
-      box.appendChild(j);
+      box.append(j);
     }
     return finish(box);
   }
@@ -765,7 +765,7 @@ function cellNode(
     } else if (e.key === "ArrowDown") navCell(e, 1);
     else if (e.key === "ArrowUp") navCell(e, -1);
   };
-  row.appendChild(i);
+  row.append(i);
 
   if (c === pt) {
     const bl = backlinksFor(s, r[c.id]);
@@ -775,7 +775,7 @@ function cellNode(
       b.onclick = () => {
         jumpTo(bl.sheetId, r[c.id]);
       };
-      row.appendChild(b);
+      row.append(b);
     }
   }
   return finish(row);
@@ -784,16 +784,16 @@ function cellNode(
 function tableHead(s: Sheet): HTMLTableSectionElement {
   const thead = el("thead");
   const hr = el("tr");
-  hr.appendChild(el("th", "grip"));
+  hr.append(el("th", "grip"));
   for (const col of s.columns) {
     const th = el("th", sort?.col === col.id ? "sorted" : "");
     if (col.w) th.style.minWidth = `${String(col.w)}px`;
     th.title = "click to sort";
     const h = el("span", "h");
-    h.appendChild(document.createTextNode(col.name));
-    h.appendChild(el("span", "mark", TYPEMARK[col.type] || ""));
+    h.append(document.createTextNode(col.name));
+    h.append(el("span", "mark", TYPEMARK[col.type] || ""));
     if (sort?.col === col.id) {
-      h.appendChild(el("span", "dir", sort.dir > 0 ? "▲" : "▼"));
+      h.append(el("span", "dir", sort.dir > 0 ? "▲" : "▼"));
     }
     const pencil = el("button", "pencil", "✎");
     pencil.title = "edit column";
@@ -801,8 +801,8 @@ function tableHead(s: Sheet): HTMLTableSectionElement {
       e.stopPropagation();
       openCol(col);
     };
-    h.appendChild(pencil);
-    th.appendChild(h);
+    h.append(pencil);
+    th.append(h);
     // asc -> desc -> off
     th.onclick = () => {
       if (sort?.col !== col.id) sort = { col: col.id, dir: 1 };
@@ -810,49 +810,49 @@ function tableHead(s: Sheet): HTMLTableSectionElement {
       else sort = null;
       render();
     };
-    hr.appendChild(th);
+    hr.append(th);
   }
-  hr.appendChild(el("th", "grip"));
-  thead.appendChild(hr);
+  hr.append(el("th", "grip"));
+  thead.append(hr);
   return thead;
 }
 
 function renderTable(c: Caps, main: HTMLElement): void {
   const s = c.s;
 
-  if (sel && Object.keys(sel).length) main.appendChild(bulkBar(c));
+  if (sel && Object.keys(sel).length > 0) main.append(bulkBar(c));
 
   const panel = el("div", "panel");
   const rows = tableRows(s);
 
-  if (!rows.length) {
+  if (rows.length === 0) {
     // Head first, even with nothing under it. The columns are the whole point of a sheet that
     // has no rows yet -- a fresh one, or a duplicate taken as a template -- and hiding them
     // behind the placeholder reads as "the columns are gone".
     const head = el("table");
-    head.appendChild(tableHead(s));
-    panel.appendChild(head);
+    head.append(tableHead(s));
+    panel.append(head);
     const e = el("div", "empty");
-    e.appendChild(el("i", null, "∅"));
-    e.appendChild(el("p", null, needle() ? "nothing matches that filter" : "this sheet is empty"));
+    e.append(el("i", null, "∅"));
+    e.append(el("p", null, needle() ? "nothing matches that filter" : "this sheet is empty"));
     if (!needle()) {
       const b = el("button", "primary", "+ add first row");
       b.onclick = addRow;
-      e.appendChild(b);
+      e.append(b);
     }
-    panel.appendChild(e);
-    main.appendChild(panel);
-    main.appendChild(tableFoot(s));
+    panel.append(e);
+    main.append(panel);
+    main.append(tableFoot(s));
     return;
   }
 
   const table = el("table");
-  table.appendChild(tableHead(s));
+  table.append(tableHead(s));
 
   const tbody = el("tbody");
   const ids = rows.map(({ row }) => row.id);
   const rowNumbers = new Map(s.rows.map((row, index) => [row, index + 1]));
-  rows.forEach((tree, ri) => {
+  for (const [ri, tree] of rows.entries()) {
     const r = tree.row;
     const picked = !!sel?.[r.id];
     const classes = [
@@ -868,8 +868,8 @@ function renderTable(c: Caps, main: HTMLElement): void {
     grip.onclick = (e) => {
       toggleSel(r.id, ids, ri, e.shiftKey);
     };
-    tr.appendChild(grip);
-    s.columns.forEach((col, ci) => tr.appendChild(cellNode(s, r, col, ci, c.pt, tree)));
+    tr.append(grip);
+    for (const [ci, col] of s.columns.entries()) tr.append(cellNode(s, r, col, ci, c.pt, tree));
     const dtd = el("td", "mid rowactions");
     const add = el("button", "rowadd", "+");
     add.title = "add sub-row";
@@ -877,21 +877,21 @@ function renderTable(c: Caps, main: HTMLElement): void {
     add.onclick = () => {
       addSubRow(s, r);
     };
-    dtd.appendChild(add);
+    dtd.append(add);
     const del = el("button", "rowdel", "✕");
     del.title = "delete row";
     del.setAttribute("aria-label", "Delete row");
     del.onclick = () => {
       deleteRows(s, [r.id]);
     };
-    dtd.appendChild(del);
-    tr.appendChild(dtd);
-    tbody.appendChild(tr);
-  });
-  table.appendChild(tbody);
-  panel.appendChild(table);
-  main.appendChild(panel);
-  main.appendChild(tableFoot(s));
+    dtd.append(del);
+    tr.append(dtd);
+    tbody.append(tr);
+  }
+  table.append(tbody);
+  panel.append(table);
+  main.append(panel);
+  main.append(tableFoot(s));
 }
 
 function tableFoot(s: Sheet): HTMLDivElement {
@@ -915,19 +915,19 @@ function tableFoot(s: Sheet): HTMLDivElement {
   del.onclick = () => {
     delSheet(s);
   };
-  foot.appendChild(add);
-  foot.appendChild(col);
-  foot.appendChild(ren);
-  foot.appendChild(dup);
-  foot.appendChild(del);
-  foot.appendChild(
+  foot.append(add);
+  foot.append(col);
+  foot.append(ren);
+  foot.append(dup);
+  foot.append(del);
+  foot.append(
     el("span", "hint", "row + adds a sub-row · click a row number to select · ⌘Z undo · ↑↓ move"),
   );
   return foot;
 }
 
 function toggleSel(rowId: string, ids: string[], idx: number, shift: boolean): void {
-  const next: Selection = { ...(sel ?? {}) };
+  const next: Selection = { ...sel };
   if (shift && selAnchor != null) {
     const lo = Math.min(selAnchor, idx);
     const hi = Math.max(selAnchor, idx);
@@ -939,7 +939,7 @@ function toggleSel(rowId: string, ids: string[], idx: number, shift: boolean): v
     else next[rowId] = true;
     selAnchor = idx;
   }
-  sel = Object.keys(next).length ? next : null;
+  sel = Object.keys(next).length > 0 ? next : null;
   render();
 }
 
@@ -949,11 +949,11 @@ function bulkBar(c: Caps): HTMLDivElement {
   const n = Object.keys(present(sel)).length;
   const bar = el("div");
   bar.id = "bulk";
-  bar.appendChild(el("span", "count", `${String(n)} selected`));
-  bar.appendChild(el("span", "sep"));
+  bar.append(el("span", "count", `${String(n)} selected`));
+  bar.append(el("span", "sep"));
 
   if (sc) {
-    bar.appendChild(el("span", "caps", "set state"));
+    bar.append(el("span", "caps", "set state"));
     const states = el("div", "states");
     for (const o of sc.options ?? []) {
       const b = el("button", null, o);
@@ -963,18 +963,18 @@ function bulkBar(c: Caps): HTMLDivElement {
           for (const r of s.rows) if (present(sel)[r.id]) r[sc.id] = o;
         });
       };
-      states.appendChild(b);
+      states.append(b);
     }
-    bar.appendChild(states);
+    bar.append(states);
   }
 
-  bar.appendChild(el("span", "grow"));
+  bar.append(el("span", "grow"));
   const cp = el("button", "quiet", "copy to…");
   cp.title = "copy these rows into another sheet";
   cp.onclick = () => {
     openCopy(s);
   };
-  bar.appendChild(cp);
+  bar.append(cp);
   const del = el("button", "danger", "delete");
   del.onclick = () => {
     deleteRows(s, Object.keys(present(sel)));
@@ -985,22 +985,22 @@ function bulkBar(c: Caps): HTMLDivElement {
     selAnchor = null;
     render();
   };
-  bar.appendChild(del);
-  bar.appendChild(cl);
+  bar.append(del);
+  bar.append(cl);
   return bar;
 }
 
-/* ================= board ================= */
+// ================= board =================
 function renderBoard(c: Caps, main: HTMLElement): void {
   const s = c.s;
   const sc = c.sc;
   if (!sc) {
     const b = el("div", "blank");
-    b.appendChild(document.createTextNode("this sheet has no "));
-    b.appendChild(el("b", null, "select"));
-    b.appendChild(document.createTextNode(" column to group by."));
-    b.appendChild(el("small", null, "add one (e.g. “State”) to unlock the board."));
-    main.appendChild(b);
+    b.append(document.createTextNode("this sheet has no "));
+    b.append(el("b", null, "select"));
+    b.append(document.createTextNode(" column to group by."));
+    b.append(el("small", null, "add one (e.g. “State”) to unlock the board."));
+    main.append(b);
     return;
   }
   // A state column means the sheet has columns, so it has a primary one.
@@ -1022,38 +1022,38 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     const dot = el("span", "dot");
     dot.style.background = sw.fg;
     dot.style.boxShadow = `0 0 0 3px ${sw.bg}`;
-    head.appendChild(dot);
-    head.appendChild(el("span", "label", label));
-    head.appendChild(el("span", "n", String(cards.length)));
+    head.append(dot);
+    head.append(el("span", "label", label));
+    head.append(el("span", "n", String(cards.length)));
     const add = el("button", "add", "+");
     add.title = "add card";
     add.onclick = () => {
       mutate(() => s.rows.push({ id: uid(), [sc.id]: value, [pt.id]: "" }));
     };
-    head.appendChild(add);
-    col.appendChild(head);
+    head.append(add);
+    col.append(head);
 
     const list = el("div", "bcards");
     for (const r of cards) {
       const card = el("div", "card");
       card.draggable = true;
       card.style.borderLeftColor = sw.fg;
-      card.appendChild(el("div", "title", String(or(r[pt.id], "untitled"))));
-      if (metaCols.length) {
+      card.append(el("div", "title", String(or(r[pt.id], "untitled"))));
+      if (metaCols.length > 0) {
         const meta = el("div", "meta");
         for (const mc of metaCols) {
           if (mc.type === "check") {
             const t = el("span", "tag", `${r[mc.id] ? "✓ " : "○ "}${mc.name}`);
             t.style.color = r[mc.id] ? "var(--text)" : "var(--faint)";
-            meta.appendChild(t);
+            meta.append(t);
             continue;
           }
           if (!r[mc.id]) continue;
           const t = el("span", "tag", r[mc.id]);
           paint(t, r[mc.id]);
-          meta.appendChild(t);
+          meta.append(t);
         }
-        if (meta.childNodes.length) card.appendChild(meta);
+        if (meta.childNodes.length > 0) card.append(meta);
       }
       card.ondragstart = (e) => {
         dragId = r.id;
@@ -1066,10 +1066,10 @@ function renderBoard(c: Caps, main: HTMLElement): void {
         dragId = null;
         card.classList.remove("dragging");
       };
-      list.appendChild(card);
+      list.append(card);
     }
-    if (!cards.length) list.appendChild(el("div", "drop", "drop here"));
-    col.appendChild(list);
+    if (cards.length === 0) list.append(el("div", "drop", "drop here"));
+    col.append(list);
 
     col.ondragover = (e) => {
       e.preventDefault();
@@ -1095,12 +1095,12 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     return col;
   };
 
-  for (const o of sc.options ?? []) board.appendChild(column(o, o));
-  if (rows.some((r) => !r[sc.id])) board.appendChild(column("", "· unassigned"));
-  main.appendChild(board);
+  for (const o of sc.options ?? []) board.append(column(o, o));
+  if (rows.some((r) => !r[sc.id])) board.append(column("", "· unassigned"));
+  main.append(board);
 }
 
-/* ================= day / timeline ================= */
+// ================= day / timeline =================
 const RAMP = [205, 150, 42, 285, 250];
 
 function renderDay(c: Caps, main: HTMLElement): void {
@@ -1114,37 +1114,37 @@ function renderDay(c: Caps, main: HTMLElement): void {
 
   for (const day of dayCol.options ?? []) {
     const rows = visible(s).filter((r) => or(r[dayCol.id], "") === day);
-    if (!rows.length) continue;
+    if (rows.length === 0) continue;
 
     const sec = el("div", "dsec");
     const head = el("div", "dhead");
     const pill = el("span", "chip");
     pill.textContent = day;
     paint(pill, day);
-    head.appendChild(pill);
-    head.appendChild(el("span", "count", `${String(rows.length)} scheduled`));
-    sec.appendChild(head);
+    head.append(pill);
+    head.append(el("span", "count", `${String(rows.length)} scheduled`));
+    sec.append(head);
 
     const panel = el("div", "panel");
-    panel.appendChild(el("div", "dband"));
+    panel.append(el("div", "dband"));
 
     const hdr = el("div", "dgrid");
     hdr.style.cssText = grid;
-    hdr.appendChild(el("div", "who", "who"));
-    c.slotCols.forEach((col, i) => {
+    hdr.append(el("div", "who", "who"));
+    for (const [i, col] of c.slotCols.entries()) {
       const h = String(RAMP[i % RAMP.length]);
       const d = el("div", "slot", col.name);
       d.style.color = `hsl(${h} 55% 68%)`;
       d.style.background = `hsl(${h} 55% 50% / .08)`;
-      hdr.appendChild(d);
-    });
-    panel.appendChild(hdr);
+      hdr.append(d);
+    }
+    panel.append(hdr);
 
     for (const r of rows) {
       const line = el("div", "dgrid");
       line.style.cssText = grid;
-      line.appendChild(el("div", "name", String(or(r[pt.id], "—"))));
-      c.slotCols.forEach((col, i) => {
+      line.append(el("div", "name", String(or(r[pt.id], "—"))));
+      for (const [i, col] of c.slotCols.entries()) {
         const h = String(RAMP[i % RAMP.length]);
         const cellBox = el("div", "cell");
         const i2 = el("input");
@@ -1158,18 +1158,18 @@ function renderDay(c: Caps, main: HTMLElement): void {
           r[col.id] = i2.value;
           save();
         };
-        cellBox.appendChild(i2);
-        line.appendChild(cellBox);
-      });
-      panel.appendChild(line);
+        cellBox.append(i2);
+        line.append(cellBox);
+      }
+      panel.append(line);
     }
-    sec.appendChild(panel);
-    box.appendChild(sec);
+    sec.append(panel);
+    box.append(sec);
   }
-  main.appendChild(box);
+  main.append(box);
 }
 
-/* ================= relations ================= */
+// ================= relations =================
 // done = 1, in-progress = ½, everything else 0 — averaged over the non-state selects.
 const score = (v: Cell): number => {
   const k = String(or(v, "")).toLowerCase();
@@ -1194,7 +1194,7 @@ function renderRelations(c: Caps, main: HTMLElement): void {
     const stateV = sc ? or(r[sc.id], "") : "";
     const ssw = swatch(stateV);
     const sum = aspectCols.reduce((a, x) => a + score(r[x.id]), 0);
-    const pct = aspectCols.length ? Math.round((sum / aspectCols.length) * 100) : 0;
+    const pct = aspectCols.length > 0 ? Math.round((sum / aspectCols.length) * 100) : 0;
 
     const card = el("div", "ccard");
     const head = el("div", "chead");
@@ -1204,38 +1204,38 @@ function renderRelations(c: Caps, main: HTMLElement): void {
     } ${String(pct)}%, var(--line) 0)`;
     const hole = el("i", null, `${String(pct)}%`);
     hole.style.cssText = "width:37px;height:37px;font-size:10px;color:var(--text)";
-    ring.appendChild(hole);
-    head.appendChild(ring);
+    ring.append(hole);
+    head.append(ring);
 
     const who = el("div");
     who.style.cssText = "flex:1;min-width:0";
-    who.appendChild(el("div", "name", name));
+    who.append(el("div", "name", name));
     if (stateV) {
       const p = el("span", "statepill", stateV);
       paint(p, stateV);
-      who.appendChild(p);
+      who.append(p);
     }
-    head.appendChild(who);
-    card.appendChild(head);
+    head.append(who);
+    card.append(head);
 
     const asp = el("div", "aspects");
     for (const col of aspectCols) {
       const v = or(r[col.id], "none");
       const sw = swatch(v === "none" ? "" : v);
       const line = el("div", "aspect");
-      line.appendChild(el("span", "lbl", col.name));
+      line.append(el("span", "lbl", col.name));
       const bar = el("div", "bar");
       const fill = el("i");
       fill.style.width = `${String(Math.round(score(v) * 100))}%`;
       fill.style.background = v === "none" ? "var(--line2)" : sw.fg;
-      bar.appendChild(fill);
-      line.appendChild(bar);
+      bar.append(fill);
+      line.append(bar);
       const tag = el("span", "val", v);
       paint(tag, v === "none" ? "" : v);
-      line.appendChild(tag);
-      asp.appendChild(line);
+      line.append(tag);
+      asp.append(line);
     }
-    card.appendChild(asp);
+    card.append(asp);
 
     // "appears in" — every row in any sheet whose ref column points at this one.
     const links: { sheet: Sheet; desc: string }[] = [];
@@ -1254,32 +1254,32 @@ function renderRelations(c: Caps, main: HTMLElement): void {
         }
       }
     }
-    if (links.length) {
+    if (links.length > 0) {
       const box = el("div", "appears");
-      box.appendChild(el("div", "caps", "appears in"));
+      box.append(el("div", "caps", "appears in"));
       const row = el("div", "row");
       for (const lk of links) {
         const b = el("button");
         b.title = `open in ${lk.sheet.name}`;
-        b.appendChild(el("b", null, lk.sheet.name));
-        b.appendChild(document.createTextNode(lk.desc || "—"));
+        b.append(el("b", null, lk.sheet.name));
+        b.append(document.createTextNode(lk.desc || "—"));
         b.onclick = () => {
           jumpTo(lk.sheet.id, name);
         };
-        row.appendChild(b);
+        row.append(b);
       }
-      box.appendChild(row);
-      card.appendChild(box);
+      box.append(row);
+      card.append(box);
     }
 
     const note = noteCol ? String(or(r[noteCol.id], "")) : "";
-    if (note) card.appendChild(el("div", "desc", note));
-    grid.appendChild(card);
+    if (note) card.append(el("div", "desc", note));
+    grid.append(card);
   }
-  main.appendChild(grid);
+  main.append(grid);
 }
 
-/* ================= dependency graph ================= */
+// ================= dependency graph =================
 const NW = 194;
 const NH = 58;
 const GX = 250;
@@ -1328,9 +1328,9 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   for (const d of Object.keys(layers)
     .map(Number)
     .sort((a, b) => a - b)) {
-    present(layers[d]).forEach((r, i) => {
+    for (const [i, r] of present(layers[d]).entries()) {
       pos[r.id] = { x: PX + d * GX, y: PY + i * GY };
-    });
+    }
   }
   const maxL = Math.max(0, ...Object.keys(layers).map(Number));
   const maxR = Math.max(1, ...Object.values(layers).map((a) => a.length));
@@ -1350,13 +1350,13 @@ function renderGraph(c: Caps, main: HTMLElement): void {
     edges.push({ from, to, blocked: !(sc && isDone(blocker[sc.id])) });
   }
 
-  if (!edges.length) {
+  if (edges.length === 0) {
     const b = el("div", "blank");
-    b.appendChild(document.createTextNode("no dependencies yet — set a "));
-    b.appendChild(el("b", null, selfRef.name));
-    b.appendChild(document.createTextNode(" link on a row to see the chain."));
-    panel.appendChild(b);
-    main.appendChild(panel);
+    b.append(document.createTextNode("no dependencies yet — set a "));
+    b.append(el("b", null, selfRef.name));
+    b.append(document.createTextNode(" link on a row to see the chain."));
+    panel.append(b);
+    main.append(panel);
     return;
   }
 
@@ -1379,9 +1379,9 @@ function renderGraph(c: Caps, main: HTMLElement): void {
     p.setAttribute("fill", "none");
     p.setAttribute("stroke", e.blocked ? "var(--block)" : "var(--line2)");
     p.setAttribute("stroke-width", "2");
-    svg.appendChild(p);
+    svg.append(p);
   }
-  wrap.appendChild(svg);
+  wrap.append(svg);
 
   for (const r of rows) {
     const st = sc ? r[sc.id] : "";
@@ -1392,21 +1392,21 @@ function renderGraph(c: Caps, main: HTMLElement): void {
     node.style.left = `${String(p.x)}px`;
     node.style.top = `${String(p.y)}px`;
     node.style.borderLeftColor = sw.fg;
-    node.appendChild(el("span", "nm", name));
+    node.append(el("span", "nm", name));
     if (st) {
       const pill = el("span", "st", st);
       paint(pill, st);
-      node.appendChild(pill);
+      node.append(pill);
     }
     node.onclick = () => {
       jumpTo(s.id, name);
     };
-    wrap.appendChild(node);
+    wrap.append(node);
   }
 
-  panel.appendChild(wrap);
-  main.appendChild(panel);
-  main.appendChild(
+  panel.append(wrap);
+  main.append(panel);
+  main.append(
     el(
       "div",
       "note",
@@ -1415,7 +1415,7 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   );
 }
 
-/* ================= overview ================= */
+// ================= overview =================
 function renderDash(main: HTMLElement): void {
   const box = el("div");
   box.id = "dash";
@@ -1426,12 +1426,12 @@ function renderDash(main: HTMLElement): void {
   phead.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:10px";
   const pcaps = el("span", "seccaps", "projects");
   pcaps.style.marginBottom = "0";
-  phead.appendChild(pcaps);
+  phead.append(pcaps);
   const np = el("button", "primary", "+ new project");
   np.style.cssText = "padding:6px 12px;font-size:12px;border-radius:8px";
   np.onclick = newProject;
-  phead.appendChild(np);
-  psec.appendChild(phead);
+  phead.append(np);
+  psec.append(phead);
 
   const prow = el("div", "prow");
   for (const p of REG.projects) {
@@ -1439,10 +1439,10 @@ function renderDash(main: HTMLElement): void {
     const slot = el("div", "pslot");
     const b = el("button", `pcard${active ? " on" : ""}${p.missing ? " gone" : ""}`);
     const nm = el("div", "nm");
-    if (active) nm.appendChild(el("i"));
-    nm.appendChild(document.createTextNode(p.name));
-    b.appendChild(nm);
-    b.appendChild(
+    if (active) nm.append(el("i"));
+    nm.append(document.createTextNode(p.name));
+    b.append(nm);
+    b.append(
       el(
         "div",
         "meta",
@@ -1455,7 +1455,7 @@ function renderDash(main: HTMLElement): void {
         void switchProject(p.id);
       };
     }
-    slot.appendChild(b);
+    slot.append(b);
 
     // The open project has nowhere to switch back to if it removes itself, so it keeps no ✕.
     if (!active) {
@@ -1466,12 +1466,12 @@ function renderDash(main: HTMLElement): void {
         e.stopPropagation();
         void removeProject(p);
       };
-      slot.appendChild(x);
+      slot.append(x);
     }
-    prow.appendChild(slot);
+    prow.append(slot);
   }
-  psec.appendChild(prow);
-  box.appendChild(psec);
+  psec.append(prow);
+  box.append(psec);
 
   // overall ring + tiles
   let total = 0;
@@ -1526,7 +1526,7 @@ function renderDash(main: HTMLElement): void {
     if (!sc) continue;
     const sp = primaryText(s);
     for (const r of s.rows) {
-      if (!BAD.includes(String(or(r[sc.id], "")).toLowerCase())) continue;
+      if (!BAD.has(String(or(r[sc.id], "")).toLowerCase())) continue;
       attention.push({
         sheet: s,
         item: String(or(r[present(sp).id], "—")),
@@ -1543,17 +1543,17 @@ function renderDash(main: HTMLElement): void {
   ring.style.cssText = `width:70px;height:70px;background:conic-gradient(var(--brand) ${String(overall)}%, var(--line) 0)`;
   const hole = el("i", null, `${String(overall)}%`);
   hole.style.cssText = "width:54px;height:54px;font-size:15px";
-  ring.appendChild(hole);
-  ov.appendChild(ring);
+  ring.append(hole);
+  ov.append(ring);
   const ovt = el("div");
   const ovName = el("div", null, db().project || "");
   ovName.style.cssText = "font-weight:600;font-size:15px";
   const ovSub = el("div", null, "overall completion");
   ovSub.style.cssText = "color:var(--muted);font-family:var(--mono);font-size:11px";
-  ovt.appendChild(ovName);
-  ovt.appendChild(ovSub);
-  ov.appendChild(ovt);
-  tiles.appendChild(ov);
+  ovt.append(ovName);
+  ovt.append(ovSub);
+  ov.append(ovt);
+  tiles.append(ov);
 
   const items = db().sheets.reduce((a, s) => a + s.rows.length, 0);
   const tileData = [
@@ -1562,35 +1562,35 @@ function renderDash(main: HTMLElement): void {
     {
       k: "blocked",
       v: String(blocked.length),
-      c: blocked.length ? "var(--block)" : "var(--faint)",
+      c: blocked.length > 0 ? "var(--block)" : "var(--faint)",
     },
     {
       k: "needs attention",
       v: String(attention.length),
-      c: attention.length ? "var(--warn)" : "var(--faint)",
+      c: attention.length > 0 ? "var(--warn)" : "var(--faint)",
     },
   ];
   for (const t of tileData) {
     const d = el("div", "tile");
     const v = el("div", "v", t.v);
     v.style.color = t.c;
-    d.appendChild(v);
-    d.appendChild(el("div", "k", t.k));
-    tiles.appendChild(d);
+    d.append(v);
+    d.append(el("div", "k", t.k));
+    tiles.append(d);
   }
-  box.appendChild(tiles);
+  box.append(tiles);
 
   // per-sheet progress
   const ssec = el("div");
-  ssec.appendChild(el("div", "seccaps", "sheets"));
+  ssec.append(el("div", "seccaps", "sheets"));
   const sgrid = el("div", "sheetgrid");
   for (const card of sheetCards) {
     const sc = card.sc;
     const b = el("button", "scard");
     const top = el("div", "top");
-    top.appendChild(el("span", "nm", card.s.name));
-    top.appendChild(el("span", "pct", card.pct !== null ? `${String(card.pct)}%` : "—"));
-    b.appendChild(top);
+    top.append(el("span", "nm", card.s.name));
+    top.append(el("span", "pct", card.pct === null ? "—" : `${String(card.pct)}%`));
+    b.append(top);
     if (sc && card.total) {
       const segs = el("div", "segs");
       for (const o of card.opts) {
@@ -1601,11 +1601,11 @@ function renderDash(main: HTMLElement): void {
           swatch(o).fg
         }`;
         seg.title = `${o} · ${String(n)}`;
-        segs.appendChild(seg);
+        segs.append(seg);
       }
-      b.appendChild(segs);
+      b.append(segs);
     }
-    b.appendChild(el("div", "rows", `${String(card.total)} rows`));
+    b.append(el("div", "rows", `${String(card.total)} rows`));
     b.onclick = () => {
       dash = false;
       sheetId = card.s.id;
@@ -1613,20 +1613,18 @@ function renderDash(main: HTMLElement): void {
       q = "";
       render();
     };
-    sgrid.appendChild(b);
+    sgrid.append(b);
   }
-  ssec.appendChild(sgrid);
-  box.appendChild(ssec);
+  ssec.append(sgrid);
+  box.append(ssec);
 
   // live lists
   const lists = el("div", "lists");
-  lists.appendChild(
-    listCard("blocked", "var(--block)", blocked, "nothing blocked — clear runway ✦"),
-  );
-  lists.appendChild(listCard("needs attention", "var(--warn)", attention, "all clear"));
-  box.appendChild(lists);
+  lists.append(listCard("blocked", "var(--block)", blocked, "nothing blocked — clear runway ✦"));
+  lists.append(listCard("needs attention", "var(--warn)", attention, "all clear"));
+  box.append(lists);
 
-  main.appendChild(box);
+  main.append(box);
 }
 
 function listCard(
@@ -1639,32 +1637,32 @@ function listCard(
   const top = el("div", "top");
   const dot = el("i");
   dot.style.background = colour;
-  top.appendChild(dot);
-  top.appendChild(el("span", "caps", title));
-  top.appendChild(el("span", "n", String(entries.length)));
-  card.appendChild(top);
+  top.append(dot);
+  top.append(el("span", "caps", title));
+  top.append(el("span", "n", String(entries.length)));
+  card.append(top);
 
   const items = el("div", "items");
-  if (!entries.length) items.appendChild(el("div", "none", emptyText));
+  if (entries.length === 0) items.append(el("div", "none", emptyText));
   for (const e of entries) {
     const b = el("button");
     const what = el("span", "what");
-    what.appendChild(document.createTextNode(e.item));
-    what.appendChild(el("span", null, e.tail));
-    b.appendChild(what);
+    what.append(document.createTextNode(e.item));
+    what.append(el("span", null, e.tail));
+    b.append(what);
     const st = el("span", "chip", e.state);
     paint(st, e.state);
-    b.appendChild(st);
+    b.append(st);
     b.onclick = () => {
       jumpTo(e.sheet.id, e.item);
     };
-    items.appendChild(b);
+    items.append(b);
   }
-  card.appendChild(items);
+  card.append(items);
   return card;
 }
 
-/* ================= render ================= */
+// ================= render =================
 function renderMain(c: Caps): void {
   const sameSurface =
     mainRenderState?.projectId === REG.activeId &&
@@ -1682,11 +1680,27 @@ function renderMain(c: Caps): void {
     : null;
   const main = clear($("#main", HTMLElement));
   if (dash) renderDash(main);
-  else if (view === "board") renderBoard(c, main);
-  else if (view === "day") renderDay(c, main);
-  else if (view === "cast") renderRelations(c, main);
-  else if (view === "graph") renderGraph(c, main);
-  else renderTable(c, main);
+  else
+    switch (view) {
+      case "board": {
+        renderBoard(c, main);
+        break;
+      }
+      case "day": {
+        renderDay(c, main);
+        break;
+      }
+      case "cast": {
+        renderRelations(c, main);
+        break;
+      }
+      case "graph": {
+        renderGraph(c, main);
+        break;
+      }
+      default:
+        renderTable(c, main);
+    }
 
   mainRenderState = { projectId: REG.activeId, sheetId, view, dash };
   if (!scroll) return;
@@ -1715,7 +1729,7 @@ function render(): void {
   renderMain(c);
 }
 
-/* ================= actions ================= */
+// ================= actions =================
 function focusRow(rowId: string): void {
   const row = [...document.querySelectorAll("#main tbody tr")].find(
     (node) => node instanceof HTMLElement && node.dataset["rowId"] === rowId,
@@ -1737,7 +1751,7 @@ function toggleRow(s: Sheet, r: Row): void {
     if (collapsing && sel) {
       const next = { ...sel };
       for (const id of hidden) Reflect.deleteProperty(next, id);
-      sel = Object.keys(next).length ? next : null;
+      sel = Object.keys(next).length > 0 ? next : null;
       selAnchor = null;
     }
   });
@@ -1746,9 +1760,9 @@ function toggleRow(s: Sheet, r: Row): void {
 function addSubRow(s: Sheet, parent: Row): void {
   const family = rowFamilyIds(s, [parent.id]);
   let after = s.rows.indexOf(parent);
-  s.rows.forEach((r, i) => {
+  for (const [i, r] of s.rows.entries()) {
     if (family.has(r.id)) after = Math.max(after, i);
-  });
+  }
   const made: Row = { id: uid(), parentId: parent.id };
   // A blank row cannot match an active filter. Reveal it before rendering so focus has a
   // visible target and the add action never looks like it failed.
@@ -1762,7 +1776,7 @@ function addSubRow(s: Sheet, parent: Row): void {
 
 function deleteRows(s: Sheet, rowIds: string[]): void {
   const requested = new Set(rowIds.filter((id) => s.rows.some((r) => r.id === id)));
-  if (!requested.size) return;
+  if (requested.size === 0) return;
   const family = rowFamilyIds(s, requested);
   const nested = [...family].filter((id) => !requested.has(id)).length;
   if (nested) {
@@ -1778,7 +1792,7 @@ function deleteRows(s: Sheet, rowIds: string[]): void {
     if (sel) {
       const next = { ...sel };
       for (const id of family) Reflect.deleteProperty(next, id);
-      sel = Object.keys(next).length ? next : null;
+      sel = Object.keys(next).length > 0 ? next : null;
     }
     selAnchor = null;
   });
@@ -1818,7 +1832,7 @@ function addSheet(): void {
   });
 }
 
-/* ---- copy rows into another sheet ---- */
+// ---- copy rows into another sheet ----
 
 // Columns are paired by name, so a row can cross into a sheet that is not shaped like its
 // own. Whatever finds no name over there is dropped, and the dialog says so before you commit.
@@ -1863,27 +1877,27 @@ function openCopy(s: Sheet): void {
   $("#copyTitle", HTMLElement).textContent = `Copy ${String(n)} row${n === 1 ? "" : "s"} to…`;
   const list = clear($("#copyList", HTMLElement));
   const others = db().sheets.filter((x) => x.id !== s.id);
-  if (!others.length) {
-    list.appendChild(el("div", "none", "there is no other sheet to copy into"));
+  if (others.length === 0) {
+    list.append(el("div", "none", "there is no other sheet to copy into"));
   }
   for (const to of others) {
     const { pairs, dropped } = colPairs(s, to);
     const b = el("button");
-    b.appendChild(el("span", "nm", to.name));
+    b.append(el("span", "nm", to.name));
     const carried = pairs.length;
     let hint;
     if (!carried) hint = "no column names match";
-    else if (!dropped.length) hint = `all ${String(carried)} columns carry`;
+    else if (dropped.length === 0) hint = `all ${String(carried)} columns carry`;
     else
       hint = `${String(carried)}/${String(s.columns.length)} columns · drops ${dropped.join(", ")}`;
-    b.appendChild(el("span", "cols", hint));
+    b.append(el("span", "cols", hint));
     // Nothing to carry means nothing but blank rows would land there.
     b.disabled = !carried;
     b.onclick = () => {
       $("#copyDlg", HTMLDialogElement).close();
       copyRowsTo(s, to);
     };
-    list.appendChild(b);
+    list.append(b);
   }
   $("#copyDlg", HTMLDialogElement).showModal();
 }
@@ -1933,7 +1947,7 @@ function delSheet(s: Sheet): void {
   render();
 }
 
-/* ---- column editor ---- */
+// ---- column editor ----
 const COLTYPES: [CellType, string][] = [
   ["text", "text"],
   ["ref", "link"],
@@ -1957,7 +1971,7 @@ function openCol(c: Column | null): void {
   $("#colDel", HTMLElement).style.display = c ? "" : "none";
 
   const refSel = clear($("#colRef", HTMLSelectElement));
-  for (const s of db().sheets) refSel.appendChild(new Option(s.name, s.id));
+  for (const s of db().sheets) refSel.append(new Option(s.name, s.id));
   refSel.value = draft.ref;
 
   drawColTypes();
@@ -1974,7 +1988,7 @@ function drawColTypes(): void {
       present(colDraft).type = id;
       drawColTypes();
     };
-    box.appendChild(b);
+    box.append(b);
   }
   $("#colOptWrap", HTMLElement).style.display = present(colDraft).type === "select" ? "" : "none";
   $("#colRefWrap", HTMLElement).style.display = present(colDraft).type === "ref" ? "" : "none";
@@ -2008,8 +2022,7 @@ $("#colSave", HTMLElement).onclick = () => {
 };
 $("#colDel", HTMLElement).onclick = () => {
   const c = present(colDraft).editing;
-  if (!c) return;
-  if (!confirm(`Delete column “${c.name}” and its data?`)) return;
+  if (!c || !confirm(`Delete column “${c.name}” and its data?`)) return;
   const s = sheet();
   mutate(() => {
     s.columns = s.columns.filter((x) => x !== c);
@@ -2018,7 +2031,7 @@ $("#colDel", HTMLElement).onclick = () => {
   $("#colDlg", HTMLDialogElement).close();
 };
 
-/* ---- prompt ---- */
+// ---- prompt ----
 function ask(title: string, value: string, hint: string, done: (value: string) => void): void {
   promptDone = done;
   $("#promptTitle", HTMLElement).textContent = title;
@@ -2038,13 +2051,12 @@ $("#promptCancel", HTMLElement).onclick = () => {
   $("#promptDlg", HTMLDialogElement).close();
 };
 $("#promptVal", HTMLInputElement).onkeydown = (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    okPrompt();
-  }
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  okPrompt();
 };
 
-/* ================= projects ================= */
+// ================= projects =================
 async function loadProjects(): Promise<void> {
   try {
     REG = fromJson("projects", await (await fetch("/api/projects")).json());
@@ -2056,7 +2068,7 @@ async function loadProjects(): Promise<void> {
 async function loadData(): Promise<void> {
   const board = fromJson("board", await (await fetch("/api/data")).json());
   DB = board;
-  if (!board.sheets.some((s) => s.id === sheetId)) sheetId = present(board.sheets[0]).id;
+  if (board.sheets.every((s) => s.id !== sheetId)) sheetId = present(board.sheets[0]).id;
 }
 
 async function switchProject(id: string): Promise<void> {
@@ -2119,8 +2131,8 @@ async function browseTo(dir: string | null): Promise<void> {
     const res = await fetch(url);
     data = fromJson("browse", await res.json());
     if (!res.ok) throw new Error(or(data.error, String(res.status)));
-  } catch (err) {
-    setNote((err instanceof Error ? err.message : "") || "cannot read that folder", true);
+  } catch (error) {
+    setNote((error instanceof Error ? error.message : "") || "cannot read that folder", true);
     return;
   }
   setNote("");
@@ -2139,24 +2151,24 @@ async function browseTo(dir: string | null): Promise<void> {
     b.onclick = () => {
       void browseTo(r.path);
     };
-    roots.appendChild(b);
+    roots.append(b);
   }
 
   const list = clear($("#pickList", HTMLElement));
-  if (!data.dirs.length) {
-    list.appendChild(el("div", "none", "no sub-folders here"));
+  if (data.dirs.length === 0) {
+    list.append(el("div", "none", "no sub-folders here"));
     return;
   }
   for (const d of data.dirs) {
     const b = el("button");
     b.type = "button";
-    b.appendChild(el("span", "ico", "▸"));
-    b.appendChild(el("span", "nm", d.name));
-    if (d.hasBoard) b.appendChild(el("span", "board", "board"));
+    b.append(el("span", "ico", "▸"));
+    b.append(el("span", "nm", d.name));
+    if (d.hasBoard) b.append(el("span", "board", "board"));
     b.onclick = () => {
       void browseTo(d.path);
     };
-    list.appendChild(b);
+    list.append(b);
   }
 }
 
@@ -2195,7 +2207,7 @@ $("#pickOk", HTMLElement).onclick = () => {
   void pickProject();
 };
 
-/* ================= command palette ================= */
+// ================= command palette =================
 function palItems(): PaletteItem[] {
   const typed = $("#palQ", HTMLInputElement).value.trim();
   const query = typed.toLowerCase();
@@ -2302,21 +2314,21 @@ function drawPalette(): void {
   const items = palItems();
   if (palIndex >= items.length) palIndex = 0;
   const box = clear($("#palList", HTMLElement));
-  if (!items.length) {
-    box.appendChild(el("div", "none", "no matches"));
+  if (items.length === 0) {
+    box.append(el("div", "none", "no matches"));
     return;
   }
-  items.forEach((it, i) => {
+  for (const [i, it] of items.entries()) {
     const b = el("button", i === palIndex ? "on" : "");
-    b.appendChild(el("span", "icon", it.icon));
-    b.appendChild(el("span", "lbl", it.label));
-    b.appendChild(el("span", "hint", it.hint));
+    b.append(el("span", "icon", it.icon));
+    b.append(el("span", "lbl", it.label));
+    b.append(el("span", "hint", it.hint));
     b.onclick = () => {
       $("#palDlg", HTMLDialogElement).close();
       it.run();
     };
-    box.appendChild(b);
-  });
+    box.append(b);
+  }
 }
 
 function openPalette(): void {
@@ -2350,7 +2362,7 @@ $("#palQ", HTMLInputElement).onkeydown = (e) => {
   }
 };
 
-/* ================= chrome ================= */
+// ================= chrome =================
 function toggleTheme(): void {
   if (!DB) return; // the repaint below draws the board, so the button waits until it loads
   document.documentElement.dataset["theme"] = DARK ? "light" : "dark";
@@ -2381,7 +2393,7 @@ addEventListener("keydown", (e) => {
   }
 });
 
-/* ================= boot ================= */
+// ================= boot =================
 void (async () => {
   await Promise.all([loadData(), loadProjects()]);
   render();
