@@ -126,6 +126,7 @@ interface AppState {
   dirty: boolean; // an edit has not reached the server yet
   pickPath: string; // the folder the picker shows -- see browseTo
   pickParent: string; // the folder above it, "" at a root
+  pickRequest: number; // the latest listing asked for -- see browseTo
 }
 const state: AppState = {
   DB: undefined,
@@ -148,6 +149,7 @@ const state: AppState = {
   dirty: false,
   pickPath: "",
   pickParent: "",
+  pickRequest: 0,
 };
 const undoStack: string[] = [];
 
@@ -2413,15 +2415,21 @@ const setNote = (text: string, isError?: boolean): void => {
 
 async function browseTo(directory: string | null): Promise<void> {
   const url = directory ? `/api/browse?dir=${encodeURIComponent(directory)}` : "/api/browse";
+  // Listings can answer out of order; only the one asked for last may draw, or a slow earlier
+  // folder would replace the one the user moved on to, and "use this folder" would take it.
+  state.pickRequest += 1;
+  const request = state.pickRequest;
   let data: Answer<BrowseResponse>;
   try {
     const response = await fetch(url);
     data = fromJson("browse", await response.json());
     if (!response.ok) throw new Error(or(data.error, String(response.status)));
   } catch (error) {
+    if (request !== state.pickRequest) return;
     setNote((error instanceof Error ? error.message : "") || "cannot read that folder", true);
     return;
   }
+  if (request !== state.pickRequest) return;
   setNote("");
   state.pickPath = data.path;
   $("#pickPath", HTMLInputElement).value = data.path;
