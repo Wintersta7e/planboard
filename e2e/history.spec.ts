@@ -1,0 +1,93 @@
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+
+const FEATURES = [
+  { f1: "Combat", f3: "building", id: "fe1" },
+  { f1: "Boss fight", f4: "Combat", id: "fe2" },
+  { f1: "Arena", id: "fe3" },
+];
+
+test("the command palette filters rows and runs a command", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+  const palette = page.locator("#palDlg");
+  const query = page.locator("#palQ");
+
+  await page.keyboard.press("Control+k");
+  await expect(palette).toBeVisible();
+  await query.fill("boss");
+  const hits = palette.getByRole("button");
+  await expect(hits).toHaveCount(1);
+  await expect(hits).toContainText("Boss fight");
+  await hits.click();
+  await expect(palette).toBeHidden();
+  await expect(page.getByRole("textbox", { exact: true, name: "Feature" })).toHaveValue(
+    "Boss fight",
+  );
+
+  await page.keyboard.press("Control+k");
+  await query.fill("go to bugs");
+  await expect(palette.getByRole("button")).toHaveText([/Go to Bugs/]);
+  await query.press("Enter");
+  await expect(palette).toBeHidden();
+  await expect(page.getByRole("tab", { name: /Bugs/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bugs");
+});
+
+test("undo puts the previous value back on screen and on disk", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+  const state = page.getByRole("combobox", { exact: true, name: "State" }).first();
+
+  await state.selectOption("live");
+  await state.blur();
+  await saved(page);
+  await expect(state).toHaveValue("live");
+  expect((await readJson(board)).sheets[0]?.rows[0]).toEqual({
+    f1: "Combat",
+    f3: "live",
+    id: "fe1",
+  });
+
+  await page.keyboard.press("Control+z");
+  await saved(page);
+  await expect(state).toHaveValue("building");
+  expect((await readJson(board)).sheets[0]?.rows).toEqual(FEATURES);
+});
+
+test.describe("an edit undone saves the board byte for byte", () => {
+  test("on the template the server first wrote", async ({ board, page }) => {
+    await page.goto(board.url);
+    const original = await board.readBoard();
+
+    await page.getByRole("button", { exact: true, name: "+ add first row" }).click();
+    const name = page.getByRole("textbox", { exact: true, name: "Feature" });
+    await name.fill("Combat");
+    await name.blur();
+    await saved(page);
+    expect(await board.readBoard()).not.toBe(original);
+
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await saved(page);
+    await expect(page.getByText("this sheet is empty")).toBeVisible();
+    expect(await board.readBoard()).toBe(original);
+  });
+
+  test("on a board with rows, in the server's own format", async ({ board, page }) => {
+    await seedRows(board, { features: FEATURES });
+    const original = await board.readBoard();
+    expect(original).toBe(`${JSON.stringify(JSON.parse(original), null, 2)}\n`);
+    await page.goto(board.url);
+
+    const note = page.getByRole("textbox", { exact: true, name: "Note" }).nth(1);
+    await note.fill("phase two");
+    await note.blur();
+    await saved(page);
+    expect(await board.readBoard()).not.toBe(original);
+
+    await page.keyboard.press("Control+z");
+    await saved(page);
+    await expect(note).toHaveValue("");
+    expect(await board.readBoard()).toBe(original);
+  });
+});
