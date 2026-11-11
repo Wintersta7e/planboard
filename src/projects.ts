@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
@@ -56,8 +57,43 @@ export const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions =
   return path.join(base, "gameplan", "projects.json");
 };
 
-export const projectIdForPath = (filePath: string): string =>
-  createHash("sha256").update(path.resolve(filePath)).digest("hex").slice(0, 16);
+/**
+What every spelling of one board has in common: the path through any symlink, and on Windows,
+where paths ignore case, folded to lower case. A path with nothing there yet keys as spelled.
+*/
+const projectKeyForPath = (filePath: string, platform: NodeJS.Platform): string => {
+  const absolutePath = path.resolve(filePath);
+  let key = absolutePath;
+  try {
+    key = realpathSync.native(absolutePath);
+  } catch {
+    // Not there (yet): the spelling is all there is to go on.
+  }
+
+  return platform === "win32" ? key.toLowerCase() : key;
+};
+
+export const projectIdForPath = (
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string =>
+  createHash("sha256").update(projectKeyForPath(filePath, platform)).digest("hex").slice(0, 16);
+
+/**
+The entry for a board however its path is spelled. An entry keeps the id it was stored with, which
+may predate the normalized key, so the paths are compared as well as the ids.
+*/
+export const findProjectEntry = <T extends ProjectEntry>(
+  projects: readonly T[],
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): T | undefined => {
+  const id = projectIdForPath(filePath, platform);
+  const key = projectKeyForPath(filePath, platform);
+  return projects.find(
+    (project) => project.id === id || projectKeyForPath(project.path, platform) === key,
+  );
+};
 
 /**
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
@@ -155,23 +191,23 @@ export const unregisterProject = async (
   });
 
 /**
-Bookmark a board, or return its entry when it already has one. Queued like unregisterProject.
+Bookmark a board, or return its entry when it already has one under any spelling of its path.
+Queued like unregisterProject.
 */
 export const registerProject = async (
   filePath: string,
   registryPath = resolveProjectRegistryPath(),
+  platform: NodeJS.Platform = process.platform,
 ): Promise<ProjectEntry> => {
   const absolutePath = path.resolve(filePath);
   const entry = {
-    id: projectIdForPath(absolutePath),
+    id: projectIdForPath(absolutePath, platform),
     name: projectNameForPath(absolutePath),
     path: absolutePath,
   };
   return serializeByFile(registryPath, async () => {
     const registry = await readProjectRegistry(registryPath);
-    const existing = registry.projects.find(
-      (project) => project.id === entry.id || path.resolve(project.path) === absolutePath,
-    );
+    const existing = findProjectEntry(registry.projects, absolutePath, platform);
 
     if (existing !== undefined) {
       return existing;

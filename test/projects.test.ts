@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -348,5 +348,83 @@ describe("concurrent registry changes", () => {
 
     // "added" sorts before "kept".
     await expect(registeredPaths(registryPath)).resolves.toStrictEqual([added, kept]);
+  });
+});
+
+describe("one folder, one entry", () => {
+  it("registers a folder and a symlink to it as one board", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    await mkdir(path.join(directory, "Game"));
+    await symlink(path.join(directory, "Game"), path.join(directory, "GameLink"));
+    const board = path.join(directory, "Game", "gameplan.json");
+    await writeFile(board, "{}", "utf8");
+
+    const first = await registerProject(board, registryPath);
+    const second = await registerProject(
+      path.join(directory, "GameLink", "gameplan.json"),
+      registryPath,
+    );
+
+    expect(second).toStrictEqual(first);
+    await expect(registeredPaths(registryPath)).resolves.toStrictEqual([board]);
+  });
+
+  // Windows paths ignore case, so every spelling of a folder is the same folder there. The
+  // folders are never created: the key then comes from the spelling alone, on any file system.
+  it("registers case spellings of one folder once on win32", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const spellings = ["Game", "game", "GAME"].map((name) =>
+      path.join(directory, name, "gameplan.json"),
+    );
+
+    const entries = await Promise.all(
+      spellings.map(async (spelling) => registerProject(spelling, registryPath, "win32")),
+    );
+
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(1);
+    expect(projectIdForPath(spellings[1] ?? "", "win32")).toBe(
+      projectIdForPath(spellings[2] ?? "", "win32"),
+    );
+    await expect(registeredPaths(registryPath)).resolves.toHaveLength(1);
+  });
+
+  it("keeps case spellings apart where paths are case-sensitive", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const upper = path.join(directory, "Game", "gameplan.json");
+    const lower = path.join(directory, "game", "gameplan.json");
+
+    await registerProject(upper, registryPath, "linux");
+    await registerProject(lower, registryPath, "linux");
+
+    expect(projectIdForPath(upper, "linux")).not.toBe(projectIdForPath(lower, "linux"));
+    await expect(registeredPaths(registryPath)).resolves.toHaveLength(2);
+  });
+
+  it("returns an entry stored under an older id when its folder registers again", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const stored = {
+      id: "0123456789abcdef",
+      name: "Game",
+      path: path.join(directory, "Game", "gameplan.json"),
+    };
+    await writeProjectRegistry(registryPath, { projects: [stored], version: 1 });
+    const before = await readFile(registryPath, "utf8");
+
+    await expect(
+      registerProject(path.join(directory, "GAME", "gameplan.json"), registryPath, "win32"),
+    ).resolves.toStrictEqual(stored);
+    await expect(readFile(registryPath, "utf8")).resolves.toBe(before);
   });
 });

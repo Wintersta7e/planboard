@@ -7,6 +7,7 @@ import * as process from "node:process";
 
 import { defaultTemplate } from "./template.js";
 import {
+  findProjectEntry,
   projectIdForPath,
   readProjectRegistry,
   registerProject,
@@ -30,6 +31,7 @@ import type {
   BrowseRoot,
   ErrorResponse,
   ProjectCreateResponse,
+  ProjectEntry,
   ProjectListResponse,
   ProjectOverview,
   ProjectSummary,
@@ -485,14 +487,22 @@ const readBodyId = ({ body: text, response }: BodyRouteContext): string | undefi
   return typeof bodyId === "string" ? bodyId : "";
 };
 
+// The open board's id as the registry lists it. At launch the id is derived from the path, but an
+// entry stored before ids came from the normalized path keeps its own, so it is found by path.
+const listedActiveId = (projects: readonly ProjectEntry[], active: ActiveProject): string =>
+  projects.some((project) => project.id === active.id)
+    ? active.id
+    : (findProjectEntry(projects, active.filePath)?.id ?? active.id);
+
 const sendProjectList = async ({ response, state }: RouteContext): Promise<void> => {
+  const projects = await readProjectOverviews(state.registryPath);
   send(
     response,
     200,
     "application/json",
     JSON.stringify({
-      activeId: state.active.id,
-      projects: await readProjectOverviews(state.registryPath),
+      activeId: listedActiveId(projects, state.active),
+      projects,
     } satisfies ProjectListResponse),
   );
 };
@@ -604,7 +614,8 @@ const removeProject: BodyRouteHandler = async (context) => {
   const { response, state } = context;
   // Dropping the board that is open would leave the header naming a project the switcher no
   // longer lists, and nothing to switch back to. Make them move off it first.
-  if (id === state.active.id) {
+  const registry = await readProjectRegistry(state.registryPath);
+  if (id === listedActiveId(registry.projects, state.active)) {
     sendJsonError(response, 400, "cannot remove the project that is open");
     return;
   }

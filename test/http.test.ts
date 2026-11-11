@@ -1998,3 +1998,49 @@ describe("path traversal", () => {
     expect(response.body).not.toContain("root:");
   });
 });
+
+// An entry registered before ids came from the normalized path keeps its stored id; launching
+// the tool on another spelling of that board must still treat that entry as the open one.
+const startOnLinkedEntry = async (): Promise<{ stored: ProjectEntry; url: string }> => {
+  const directory = await temporaryDirectory();
+  const registryPath = path.join(directory, "registry", "projects.json");
+  await mkdir(path.join(directory, "Game"));
+  await symlink(path.join(directory, "Game"), path.join(directory, "GameLink"));
+  const filePath = path.join(directory, "Game", "gameplan.json");
+  const stored = {
+    id: "0123456789abcdef",
+    name: "GameLink",
+    path: path.join(directory, "GameLink", "gameplan.json"),
+  };
+  await mkdir(path.dirname(registryPath));
+  await writeFile(registryPath, JSON.stringify({ projects: [stored], version: 1 }), "utf8");
+  await ensureBoardFile({ filePath, projectName: "Game" });
+  await registerProject(filePath, registryPath);
+  const server = createGameplanServer({ appHtml: APP_HTML, filePath, registryPath });
+  const { url } = await listenOnEphemeralPort(server);
+  return { stored, url };
+};
+
+describe("the open board under an entry stored with an older id", () => {
+  it("lists that entry once, as the open one", async () => {
+    expect.hasAssertions();
+
+    const { stored, url } = await startOnLinkedEntry();
+    const body = (await fetchJson(`${url}/api/projects`)) as ProjectListBody;
+
+    expect(body.activeId).toBe(stored.id);
+    expect(body.projects.map((project) => project.id)).toStrictEqual([stored.id]);
+  });
+
+  it("refuses to remove it", async () => {
+    expect.hasAssertions();
+
+    const { stored, url } = await startOnLinkedEntry();
+    const response = await deleteProject(url, stored.id);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "cannot remove the project that is open",
+    });
+  });
+});
