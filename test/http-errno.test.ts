@@ -119,3 +119,41 @@ describe("a board create refused by the filesystem", () => {
     await expect(fs.readdir(result.projectDirectory)).resolves.toStrictEqual([]);
   });
 });
+
+// A rename Windows keeps refusing (the board held open elsewhere) cannot be provoked here either.
+describe("a board save the filesystem keeps refusing", () => {
+  it("answers a named 500, keeps the board and leaves no temp file", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const filePath = path.join(directory, "gameplan.json");
+    const original = '{\n  "sheets": []\n}\n';
+    await fs.writeFile(filePath, original, "utf8");
+    const server = createGameplanServer({
+      appHtml: "<!doctype html><title>gameplan</title>",
+      filePath,
+      registryPath: path.join(directory, "registry", "projects.json"),
+    });
+    const { url } = await listenOnEphemeralPort(server);
+    const error = Object.assign(new Error(`EPERM: system message, rename '${filePath}'`), {
+      code: "EPERM",
+    });
+    vi.mocked(fs.rename).mockRejectedValue(error);
+
+    let response: Response;
+    try {
+      response = await fetch(`${url}/api/data`, {
+        body: '{"sheets":[],"project":"Edited"}',
+        headers: { "Content-Type": "application/json" },
+        method: "PUT",
+      });
+    } finally {
+      vi.mocked(fs.rename).mockReset();
+    }
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ error: "could not save the board" });
+    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
+    await expect(fs.readdir(directory)).resolves.toStrictEqual(["gameplan.json"]);
+  });
+});

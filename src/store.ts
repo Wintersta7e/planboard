@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { defaultTemplate } from "./template.js";
 
@@ -25,6 +26,16 @@ disk, or the save was meant for a project that is no longer the open one.
 export class StaleBoardError extends Error {
   constructor() {
     super("board changed elsewhere");
+  }
+}
+
+/**
+The filesystem refused the save. The board on disk is unchanged and no temp file is left; the
+cause carries the system's message, which names local paths and stays out of any reply.
+*/
+export class SaveFailedError extends Error {
+  constructor(cause: unknown) {
+    super("could not save the board", { cause });
   }
 }
 
@@ -72,11 +83,39 @@ export const isBoardShaped = (data: unknown): data is { sheets: unknown[] } =>
   "sheets" in data &&
   Array.isArray(data.sheets);
 
+// Windows refuses to replace a file that another process -- an editor, a virus scanner, or this
+// server reading the board for the overview -- has open. The hold is brief, so the rename is
+// tried again: eight tries, 635 ms of waiting at most.
+const RENAME_RETRY_DELAYS_MS = [5, 10, 20, 40, 80, 160, 320];
+const RETRYABLE_RENAME_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
+
+const renameWithRetry = async (from: string, to: string): Promise<void> => {
+  for (const wait of RENAME_RETRY_DELAYS_MS) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      if (!RETRYABLE_RENAME_CODES.has(String((error as NodeJS.ErrnoException).code))) {
+        throw error;
+      }
+    }
+
+    await delay(wait);
+  }
+
+  await rename(from, to);
+};
+
 const writeTextAtomic = async (filePath: string, text: string): Promise<void> => {
   await mkdir(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${String(process.pid)}.${randomUUID()}.tmp`;
-  await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx" });
-  await rename(temporaryPath, filePath);
+  try {
+    await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx" });
+    await renameWithRetry(temporaryPath, filePath);
+  } catch (error) {
+    await rm(temporaryPath, { force: true });
+    throw error;
+  }
 };
 
 /**
@@ -170,7 +209,8 @@ Write via a temp file + rename, so a crash mid-save cannot leave a truncated boa
 file is the only copy of the plan.
 
 With `ifMatch`, the write happens only while the file still holds that revision; otherwise it
-throws StaleBoardError and touches nothing. Returns the revision of the bytes written.
+throws StaleBoardError and touches nothing. Any filesystem failure throws SaveFailedError.
+Returns the revision of the bytes written.
 */
 export const writeBoardTextAtomic = async (
   filePath: string,
@@ -184,11 +224,16 @@ export const writeBoardTextAtomic = async (
 
   const formatted = formatJson(data);
   return serializeByFile(filePath, async () => {
-    if (ifMatch !== undefined && (await currentEtag(filePath)) !== ifMatch) {
-      throw new StaleBoardError();
+    try {
+      if (ifMatch !== undefined && (await currentEtag(filePath)) !== ifMatch) {
+        throw new StaleBoardError();
+      }
+
+      await writeTextAtomic(filePath, formatted);
+    } catch (error) {
+      throw error instanceof StaleBoardError ? error : new SaveFailedError(error);
     }
 
-    await writeTextAtomic(filePath, formatted);
     return etagOf(formatted);
   });
 };

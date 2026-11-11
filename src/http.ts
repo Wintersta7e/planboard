@@ -20,6 +20,7 @@ import {
   MissingBoardError,
   parseBoard,
   readBoardText,
+  SaveFailedError,
   StaleBoardError,
   writeBoardTextAtomic,
 } from "./store.js";
@@ -530,6 +531,11 @@ const writeData: BodyRouteHandler = async ({ body, request, response, state }) =
   } catch (error) {
     if (error instanceof StaleBoardError) {
       sendJsonError(response, 412, error.message);
+      return;
+    }
+
+    if (error instanceof SaveFailedError) {
+      sendJsonError(response, 500, error.message);
       return;
     }
 

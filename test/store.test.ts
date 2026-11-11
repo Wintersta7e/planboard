@@ -11,6 +11,7 @@ import {
   MissingBoardError,
   readBoardText,
   resolveBoardPath,
+  SaveFailedError,
   StaleBoardError,
   writeBoardTextAtomic,
 } from "../src/store.js";
@@ -196,14 +197,14 @@ describe("board revisions", () => {
     await expect(readdir(directory)).resolves.toStrictEqual([]);
   });
 
-  it("passes any other failure to read the current revision through", async () => {
+  it("names any other failure to read the current revision a failed save", async () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
+    const save = writeBoardTextAtomic(directory, JSON.stringify(emptyBoard), etagOf(""));
 
-    await expect(
-      writeBoardTextAtomic(directory, JSON.stringify(emptyBoard), etagOf("")),
-    ).rejects.toMatchObject({ code: "EISDIR" });
+    await expect(save).rejects.toBeInstanceOf(SaveFailedError);
+    await expect(save).rejects.toMatchObject({ cause: { code: "EISDIR" } });
   });
 
   it("lets only one of two concurrent writes against the same revision land", async () => {
