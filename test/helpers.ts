@@ -11,20 +11,24 @@ export interface RunningServer {
   url: string;
 }
 
-/** A raw HTTP response, parsed without a client library that would normalise the request. */
+/**
+A raw HTTP response, parsed without a client library that would normalise the request.
+*/
 export interface RawResponse {
   body: string;
   head: string;
   status: number;
 }
 
-/** A temp dir, removed when the current test finishes. Tests never write into the repo. */
-export const tempDir = async (): Promise<string> => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "gameplan-test-"));
+/**
+A temp dir, removed when the current test finishes. Tests never write into the repo.
+*/
+export const temporaryDirectory = async (): Promise<string> => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "gameplan-test-"));
   onTestFinished(async () => {
-    await rm(dir, { force: true, recursive: true });
+    await rm(directory, { force: true, recursive: true });
   });
-  return dir;
+  return directory;
 };
 
 const addressOf = (server: net.Server): net.AddressInfo => {
@@ -65,7 +69,9 @@ export const closeHttpServer = async (server: Server): Promise<void> => {
   await closed;
 };
 
-/** Listen on an OS-assigned port; the server is closed when the current test finishes. */
+/**
+Listen on an OS-assigned port; the server is closed when the current test finishes.
+*/
 export const listenOnEphemeralPort = async (server: Server): Promise<RunningServer> => {
   const port = await listen(server);
   onTestFinished(async () => {
@@ -75,7 +81,9 @@ export const listenOnEphemeralPort = async (server: Server): Promise<RunningServ
   return { port, url: `http://127.0.0.1:${String(port)}` };
 };
 
-/** A port nothing is listening on, for the code paths that take a port instead of a server. */
+/**
+A port nothing is listening on, for the code paths that take a port instead of a server.
+*/
 export const freePort = async (): Promise<number> => {
   const probe = net.createServer();
   const port = await listen(probe);
@@ -83,7 +91,9 @@ export const freePort = async (): Promise<number> => {
   return port;
 };
 
-/** A port that is already taken; released when the current test finishes. */
+/**
+A port that is already taken; released when the current test finishes.
+*/
 export const busyPort = async (): Promise<number> => {
   const blocker = net.createServer();
   const port = await listen(blocker);
@@ -95,9 +105,9 @@ export const busyPort = async (): Promise<number> => {
 };
 
 /**
- * Send bytes verbatim over a socket. fetch() and URL both collapse "/../" before it reaches the
- * wire, so a real traversal attempt can only be made at this level.
- */
+Send bytes verbatim over a socket. fetch() and URL both collapse "/../" before it reaches the
+wire, so a real traversal attempt can only be made at this level.
+*/
 export const rawRequest = async (port: number, raw: string): Promise<RawResponse> =>
   new Promise<RawResponse>((resolve, reject) => {
     let text = "";
@@ -112,18 +122,18 @@ export const rawRequest = async (port: number, raw: string): Promise<RawResponse
     socket.on("error", reject);
     socket.on("close", () => {
       const separator = text.indexOf("\r\n\r\n");
-      const head = separator < 0 ? text : text.slice(0, separator);
-      const body = separator < 0 ? "" : text.slice(separator + 4);
-      const statusLine = head.split("\r\n")[0] ?? "";
-      resolve({ body, head, status: Number(statusLine.split(" ")[1] ?? "0") });
+      const head = separator === -1 ? text : text.slice(0, separator);
+      const body = separator === -1 ? "" : text.slice(separator + 4);
+      const statusLine = head.split("\r\n", 1)[0] ?? "";
+      resolve({ body, head, status: Number(statusLine.split(" ", 2)[1] ?? "0") });
     });
   });
 
 /**
- * Send a partial request and then hang up: an interrupted client. It half-closes rather than
- * resetting, so TCP ordering guarantees the server reads the headers, starts on the body, and
- * only then hits EOF. A reset could discard the buffered bytes and make the test a coin toss.
- */
+Send a partial request and then hang up: an interrupted client. It half-closes rather than
+resetting, so TCP ordering guarantees the server reads the headers, starts on the body, and
+only then hits EOF. A reset could discard the buffered bytes and make the test a coin toss.
+*/
 export const abortMidRequest = async (port: number, raw: string): Promise<void> =>
   new Promise<void>((resolve) => {
     const socket = net.connect({ host: "127.0.0.1", port }, () => {

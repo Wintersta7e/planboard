@@ -9,12 +9,19 @@ import { browseRootsFor, createGameplanServer } from "../src/http.js";
 import { projectIdForPath, registerProject } from "../src/projects.js";
 import type { ProjectEntry } from "../src/types.js";
 import { formatJson } from "../src/store.js";
-import { abortMidRequest, listenOnEphemeralPort, rawRequest, tempDir } from "./helpers.js";
+import {
+  abortMidRequest,
+  listenOnEphemeralPort,
+  rawRequest,
+  temporaryDirectory,
+} from "./helpers.js";
 
 const APP_HTML = "<!doctype html><title>gameplan</title><main>board</main>";
 
 interface Harness {
-  /** Every path handed to onCreated, in order. */
+  /**
+  Every path handed to onCreated, in order.
+  */
   created: string[];
   dir: string;
   filePath: string;
@@ -44,7 +51,7 @@ interface ProjectCreateBody {
   path: string;
 }
 
-interface BrowseDir {
+interface BrowseDirectory {
   hasBoard: boolean;
   name: string;
   path: string;
@@ -56,7 +63,7 @@ interface BrowseRoot {
 }
 
 interface BrowseBody {
-  dirs: BrowseDir[];
+  dirs: BrowseDirectory[];
   parent: string | null;
   path: string;
   roots: BrowseRoot[];
@@ -65,10 +72,17 @@ interface BrowseBody {
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
+const fetchText = async (url: string): Promise<string> => {
+  const response = await fetch(url);
+  return await response.text();
+};
+
+const fetchJson = async (url: string): Promise<unknown> => parseJson(await fetchText(url));
+
 const startServer = async (): Promise<Harness> => {
-  const dir = await tempDir();
-  const filePath = path.join(dir, "gameplan.json");
-  const registryPath = path.join(dir, "registry", "projects.json");
+  const directory = await temporaryDirectory();
+  const filePath = path.join(directory, "gameplan.json");
+  const registryPath = path.join(directory, "registry", "projects.json");
   const created: string[] = [];
   await registerProject(filePath, registryPath);
   const server = createGameplanServer({
@@ -82,11 +96,13 @@ const startServer = async (): Promise<Harness> => {
   });
 
   const running = await listenOnEphemeralPort(server);
-  return { created, dir, filePath, registryPath, ...running };
+  return { created, dir: directory, filePath, registryPath, ...running };
 };
 
-const leftoverTmpFiles = async (dir: string): Promise<string[]> =>
-  (await readdir(dir)).filter((name) => name.includes(".tmp"));
+const leftoverTemporaryFiles = async (directory: string): Promise<string[]> => {
+  const names = await readdir(directory);
+  return names.filter((name) => name.includes(".tmp"));
+};
 
 const putBoard = async (url: string, body: string): Promise<Response> =>
   fetch(`${url}/api/data`, {
@@ -95,9 +111,9 @@ const putBoard = async (url: string, body: string): Promise<Response> =>
     method: "PUT",
   });
 
-const postProject = async (url: string, dir: string): Promise<Response> =>
+const postProject = async (url: string, directory: string): Promise<Response> =>
   fetch(`${url}/api/projects`, {
-    body: JSON.stringify({ dir }),
+    body: JSON.stringify({ dir: directory }),
     headers: { "Content-Type": "application/json" },
     method: "POST",
   });
@@ -116,12 +132,14 @@ const deleteProject = async (url: string, id: unknown): Promise<Response> =>
     method: "DELETE",
   });
 
-const browse = async (url: string, dir: string | undefined): Promise<Response> => {
-  const suffix = dir === undefined ? "" : `?dir=${encodeURIComponent(dir)}`;
+const browse = async (url: string, directory: string | undefined): Promise<Response> => {
+  const suffix = directory === undefined ? "" : `?dir=${encodeURIComponent(directory)}`;
   return fetch(`${url}/api/browse${suffix}`);
 };
 
-/** Post a body the JSON.stringify-based helpers cannot express: a non-object, or a bad `dir`. */
+/**
+Post a body the JSON.stringify-based helpers cannot express: a non-object, or a bad `dir`.
+*/
 const postRawBody = async (url: string, body: string): Promise<Response> =>
   fetch(`${url}/api/projects`, {
     body,
@@ -136,43 +154,51 @@ const putActiveRawBody = async (url: string, body: string): Promise<Response> =>
     method: "PUT",
   });
 
-/** Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them. */
-const onPosix = it.skipIf(process.platform === "win32");
+/**
+Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them.
+*/
+const isWindows = process.platform === "win32";
 
-/** HTTP/1.0 keeps the response unchunked, so the raw body is the body. Pass null to omit Host. */
-const rawGet = (target: string, host: string | null = "127.0.0.1"): string =>
-  host === null
-    ? `GET ${target} HTTP/1.0\r\n\r\n`
-    : `GET ${target} HTTP/1.0\r\nHost: ${host}\r\n\r\n`;
+/**
+HTTP/1.0 keeps the response unchunked, so the raw body is the body.
+*/
+const rawGet = (target: string, host = "127.0.0.1"): string =>
+  `GET ${target} HTTP/1.0\r\nHost: ${host}\r\n\r\n`;
+const rawGetWithoutHost = (target: string): string => `GET ${target} HTTP/1.0\r\n\r\n`;
 
 const expectBrowseRoots = (roots: BrowseRoot[]): void => {
   if (process.platform === "win32") {
     expect(roots.every((root) => /^[A-Z]:\\$/u.test(root.name) && root.path === root.name)).toBe(
       true,
     );
-    expect(roots.map((root) => root.name)).toEqual(
-      [...roots.map((root) => root.name)].sort((left, right) => left.localeCompare(right)),
+    expect(roots.map((root) => root.name)).toStrictEqual(
+      roots.map((root) => root.name).toSorted((left, right) => left.localeCompare(right)),
     );
+
     return;
   }
 
-  expect(roots).toEqual([
+  expect(roots).toStrictEqual([
     { name: "/", path: "/" },
     { name: "~", path: os.homedir() },
   ]);
 };
 
-const expectJsonError = async (response: Response, status = 400): Promise<void> => {
-  expect(response.status).toBe(status);
+const expectJsonError = async (response: Response): Promise<void> => {
+  expect(response.status).toBe(400);
+
   const body = (await response.json()) as Record<string, unknown>;
-  expect(Object.keys(body)).toEqual(["error"]);
-  expect(typeof body["error"]).toBe("string");
+
+  expect(Object.keys(body)).toStrictEqual(["error"]);
+  expect(body["error"]).toBeTypeOf("string");
 };
 
 const sampleBoard = { project: "DemoGame", sheets: [], version: 1 };
 
-describe("GET /", () => {
+describe("/ via GET", () => {
   it("serves the app html", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(url);
@@ -184,6 +210,8 @@ describe("GET /", () => {
   });
 
   it("serves the app html for a query string", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/?sheet=bugs`);
@@ -193,6 +221,8 @@ describe("GET /", () => {
   });
 
   it("answers HEAD with headers and no body", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(url, { method: "HEAD" });
@@ -203,8 +233,10 @@ describe("GET /", () => {
   });
 });
 
-describe("GET /api/data", () => {
+describe("/api/data via GET", () => {
   it("creates the board from the template when the file does not exist", async () => {
+    expect.hasAssertions();
+
     const { created, filePath, url } = await startServer();
 
     const response = await fetch(`${url}/api/data`);
@@ -213,21 +245,25 @@ describe("GET /api/data", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/json");
     expect(parseJson(text)).toMatchObject({ project: "DemoGame", version: 1 });
-    expect(created).toEqual([filePath]);
+    expect(created).toStrictEqual([filePath]);
     await expect(readFile(filePath, "utf8")).resolves.toBe(text);
   });
 
   it("does not re-create the board on later reads", async () => {
+    expect.hasAssertions();
+
     const { created, url } = await startServer();
 
-    const first = await (await fetch(`${url}/api/data`)).text();
-    const second = await (await fetch(`${url}/api/data`)).text();
+    const first = await fetchText(`${url}/api/data`);
+    const second = await fetchText(`${url}/api/data`);
 
     expect(second).toBe(first);
     expect(created).toHaveLength(1);
   });
 
   it("re-creates the board if the file disappears while the server runs", async () => {
+    expect.hasAssertions();
+
     const { created, filePath, url } = await startServer();
     await fetch(`${url}/api/data`);
     await rm(filePath);
@@ -235,12 +271,14 @@ describe("GET /api/data", () => {
     const response = await fetch(`${url}/api/data`);
 
     expect(response.status).toBe(200);
-    expect(created).toEqual([filePath, filePath]);
+    expect(created).toStrictEqual([filePath, filePath]);
   });
 
   it("serves the board when no onCreated hook is supplied", async () => {
-    const dir = await tempDir();
-    const filePath = path.join(dir, "gameplan.json");
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const filePath = path.join(directory, "gameplan.json");
     const server = createGameplanServer({
       appHtml: APP_HTML,
       filePath,
@@ -255,6 +293,8 @@ describe("GET /api/data", () => {
   });
 
   it("routes on the exact path: /api/data?x=1 is not the api", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/api/data?x=1`);
@@ -263,10 +303,12 @@ describe("GET /api/data", () => {
   });
 
   it("answers 500, not a crash, when the board cannot be read", async () => {
-    const dir = await tempDir();
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
     const server = createGameplanServer({
       appHtml: APP_HTML,
-      filePath: dir, // a directory: readFile fails with EISDIR
+      filePath: directory, // a directory: readFile fails with EISDIR
       projectName: "Broken",
     });
     const { url } = await listenOnEphemeralPort(server);
@@ -279,8 +321,10 @@ describe("GET /api/data", () => {
   });
 });
 
-describe("GET /api/browse", () => {
+describe("/api/browse via GET", () => {
   it("defaults to the directory containing the active project's board", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
 
     const response = await browse(url, undefined);
@@ -290,7 +334,9 @@ describe("GET /api/browse", () => {
     expect(body.path).toBe(dir);
     expect(body.parent).toBe(path.dirname(dir));
     expect(body.sep).toBe(path.sep);
+
     expectBrowseRoots(body.roots);
+
     expect(body.dirs).toContainEqual({
       hasBoard: false,
       name: "registry",
@@ -299,28 +345,32 @@ describe("GET /api/browse", () => {
   });
 
   it("lists only child directories, sorted by name, and marks direct boards", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const browseDir = path.join(dir, "Browse Me");
-    const alpha = path.join(browseDir, "Alpha");
-    const beta = path.join(browseDir, "beta");
-    const zeta = path.join(browseDir, "zeta");
+    const browseDirectory = path.join(dir, "Browse Me");
+    const alpha = path.join(browseDirectory, "Alpha");
+    const beta = path.join(browseDirectory, "beta");
+    const zeta = path.join(browseDirectory, "zeta");
     await mkdir(alpha, { recursive: true });
     await mkdir(beta);
     await mkdir(zeta);
-    await writeFile(path.join(browseDir, "aardvark.txt"), "not a directory", "utf8");
+    await writeFile(path.join(browseDirectory, "aardvark.txt"), "not a directory", "utf8");
     await writeFile(path.join(alpha, "gameplan.json"), "{}", "utf8");
 
-    const response = await browse(url, browseDir);
+    const response = await browse(url, browseDirectory);
     const body = (await response.json()) as BrowseBody;
 
     expect(response.status).toBe(200);
     expect(body).toMatchObject({
       parent: dir,
-      path: browseDir,
+      path: browseDirectory,
       sep: path.sep,
     });
+
     expectBrowseRoots(body.roots);
-    expect(body.dirs).toEqual([
+
+    expect(body.dirs).toStrictEqual([
       { hasBoard: true, name: "Alpha", path: alpha },
       { hasBoard: false, name: "beta", path: beta },
       { hasBoard: false, name: "zeta", path: zeta },
@@ -328,6 +378,8 @@ describe("GET /api/browse", () => {
   });
 
   it("reports no parent at a filesystem root", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
     const root = path.parse(dir).root;
 
@@ -340,6 +392,8 @@ describe("GET /api/browse", () => {
   });
 
   it("rejects a query that omits dir with 400", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/api/browse?x=1`);
@@ -348,15 +402,21 @@ describe("GET /api/browse", () => {
   });
 
   it("rejects repeated dir parameters as a non-string value with 400", async () => {
-    const { dir, url } = await startServer();
-    const encodedDir = encodeURIComponent(dir);
+    expect.hasAssertions();
 
-    const response = await fetch(`${url}/api/browse?dir=${encodedDir}&dir=${encodedDir}`);
+    const { dir, url } = await startServer();
+    const encodedDirectory = encodeURIComponent(dir);
+
+    const response = await fetch(
+      `${url}/api/browse?dir=${encodedDirectory}&dir=${encodedDirectory}`,
+    );
 
     await expectJsonError(response);
   });
 
   it("rejects an empty dir with 400", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/api/browse?dir=`);
@@ -365,6 +425,8 @@ describe("GET /api/browse", () => {
   });
 
   it("rejects a NUL byte in dir with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
 
     const response = await browse(url, `${dir}\0bad`);
@@ -373,6 +435,8 @@ describe("GET /api/browse", () => {
   });
 
   it("rejects a nonexistent dir with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
 
     const response = await browse(url, path.join(dir, "missing"));
@@ -381,6 +445,8 @@ describe("GET /api/browse", () => {
   });
 
   it("rejects a dir nested inside a file with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
     const filePath = path.join(dir, "not-a-dir");
     await writeFile(filePath, "x", "utf8");
@@ -391,6 +457,8 @@ describe("GET /api/browse", () => {
   });
 
   it("rejects a file path with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
     const filePath = path.join(dir, "not-a-dir");
     await writeFile(filePath, "x", "utf8");
@@ -400,96 +468,116 @@ describe("GET /api/browse", () => {
     await expectJsonError(response);
   });
 
-  onPosix("rejects an unreadable directory with 400", async () => {
+  it.skipIf(isWindows)("rejects an unreadable directory with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const unreadableDir = path.join(dir, "Unreadable");
-    await mkdir(unreadableDir, { mode: 0o000 });
+    const unreadableDirectory = path.join(dir, "Unreadable");
+    await mkdir(unreadableDirectory, { mode: 0o000 });
     onTestFinished(async () => {
-      await chmod(unreadableDir, 0o755);
+      await chmod(unreadableDirectory, 0o755);
     });
 
     try {
-      await readdir(unreadableDir);
+      await readdir(unreadableDirectory);
       return;
     } catch {
       // The route must translate this same filesystem denial into a client error.
     }
 
-    const response = await browse(url, unreadableDir);
+    const response = await browse(url, unreadableDirectory);
 
     await expectJsonError(response);
   });
 
-  onPosix("skips dangling entries inside an otherwise listable directory", async () => {
-    const { dir, url } = await startServer();
-    const browseDir = path.join(dir, "Loose Entries");
-    const goodDir = path.join(browseDir, "Good");
-    await mkdir(goodDir, { recursive: true });
-    await symlink(path.join(browseDir, "missing"), path.join(browseDir, "Dangling"));
+  it.skipIf(isWindows)(
+    "skips dangling entries inside an otherwise listable directory",
+    async () => {
+      expect.hasAssertions();
 
-    const response = await browse(url, browseDir);
+      const { dir, url } = await startServer();
+      const browseDirectory = path.join(dir, "Loose Entries");
+      const goodDirectory = path.join(browseDirectory, "Good");
+      await mkdir(goodDirectory, { recursive: true });
+      await symlink(path.join(browseDirectory, "missing"), path.join(browseDirectory, "Dangling"));
+
+      const response = await browse(url, browseDirectory);
+      const body = (await response.json()) as BrowseBody;
+
+      expect(response.status).toBe(200);
+      expect(body.dirs).toStrictEqual([{ hasBoard: false, name: "Good", path: goodDirectory }]);
+    },
+  );
+
+  it.skipIf(isWindows)("lists a symlink that points at a directory", async () => {
+    expect.hasAssertions();
+
+    const { dir, url } = await startServer();
+    const browseDirectory = path.join(dir, "Links");
+    const realDirectory = path.join(dir, "Real Game");
+    const linkedDirectory = path.join(browseDirectory, "Linked Game");
+    await mkdir(browseDirectory);
+    await mkdir(realDirectory);
+    await writeFile(path.join(realDirectory, "gameplan.json"), "{}", "utf8");
+    await symlink(realDirectory, linkedDirectory);
+
+    const response = await browse(url, browseDirectory);
     const body = (await response.json()) as BrowseBody;
 
     expect(response.status).toBe(200);
-    expect(body.dirs).toEqual([{ hasBoard: false, name: "Good", path: goodDir }]);
-  });
-
-  onPosix("lists a symlink that points at a directory", async () => {
-    const { dir, url } = await startServer();
-    const browseDir = path.join(dir, "Links");
-    const realDir = path.join(dir, "Real Game");
-    const linkedDir = path.join(browseDir, "Linked Game");
-    await mkdir(browseDir);
-    await mkdir(realDir);
-    await writeFile(path.join(realDir, "gameplan.json"), "{}", "utf8");
-    await symlink(realDir, linkedDir);
-
-    const response = await browse(url, browseDir);
-    const body = (await response.json()) as BrowseBody;
-
-    expect(response.status).toBe(200);
-    expect(body.dirs).toEqual([{ hasBoard: true, name: "Linked Game", path: linkedDir }]);
+    expect(body.dirs).toStrictEqual([
+      { hasBoard: true, name: "Linked Game", path: linkedDirectory },
+    ]);
   });
 
   // Two names that differ only in case collide once lower-cased, so the comparator has to fall
   // through to a stable tiebreak rather than leaving their order up to the filesystem.
-  onPosix("orders siblings that differ only by case", async () => {
-    const { dir, url } = await startServer();
-    const browseDir = path.join(dir, "cased");
-    await mkdir(browseDir);
-    await mkdir(path.join(browseDir, "alpha"));
-    await mkdir(path.join(browseDir, "Alpha"));
-    await mkdir(path.join(browseDir, "beta"));
+  it.skipIf(isWindows)("orders siblings that differ only by case", async () => {
+    expect.hasAssertions();
 
-    const body = (await (await browse(url, browseDir)).json()) as BrowseBody;
+    const { dir, url } = await startServer();
+    const browseDirectory = path.join(dir, "cased");
+    await mkdir(browseDirectory);
+    await mkdir(path.join(browseDirectory, "alpha"));
+    await mkdir(path.join(browseDirectory, "Alpha"));
+    await mkdir(path.join(browseDirectory, "beta"));
+
+    const response = await browse(url, browseDirectory);
+    const body = (await response.json()) as BrowseBody;
 
     // Deterministic, and grouped: the case-insensitive pass keeps the two Alphas adjacent, and the
     // tiebreak settles them (localeCompare puts lowercase first).
-    expect(body.dirs.map((entry) => entry.name)).toEqual(["alpha", "Alpha", "beta"]);
+    expect(body.dirs.map((entry) => entry.name)).toStrictEqual(["alpha", "Alpha", "beta"]);
   });
 
-  onPosix("reports an unreadable parent as unreadable rather than missing", async () => {
-    const { dir, url } = await startServer();
-    const locked = path.join(dir, "locked");
-    await mkdir(locked);
-    const hidden = path.join(locked, "inside");
-    await mkdir(hidden);
-    await chmod(locked, 0o000);
-    onTestFinished(async () => {
-      await chmod(locked, 0o755);
-    });
+  it.skipIf(isWindows)(
+    "reports an unreadable parent as unreadable rather than missing",
+    async () => {
+      expect.hasAssertions();
 
-    // stat() of a path *below* an unsearchable directory fails with EACCES, not ENOENT.
-    const response = await browse(url, hidden);
+      const { dir, url } = await startServer();
+      const locked = path.join(dir, "locked");
+      await mkdir(locked);
+      const hidden = path.join(locked, "inside");
+      await mkdir(hidden);
+      await chmod(locked, 0o000);
+      onTestFinished(async () => {
+        await chmod(locked, 0o755);
+      });
 
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: "dir is unreadable" });
-  });
+      // stat() of a path *below* an unsearchable directory fails with EACCES, not ENOENT.
+      const response = await browse(url, hidden);
+
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toStrictEqual({ error: "dir is unreadable" });
+    },
+  );
 });
 
-describe("browseRootsFor", () => {
+describe(browseRootsFor, () => {
   it("offers root and home away from Windows", async () => {
-    await expect(browseRootsFor("linux", undefined, "/home/ada")).resolves.toEqual([
+    expect.hasAssertions();
+    await expect(browseRootsFor("linux", undefined, "/home/ada")).resolves.toStrictEqual([
       { name: "/", path: "/" },
       { name: "~", path: "/home/ada" },
     ]);
@@ -497,13 +585,15 @@ describe("browseRootsFor", () => {
 
   // The drive scan cannot run on the machine testing it, hence the injected probe.
   it("offers every drive that exists on Windows", async () => {
+    expect.hasAssertions();
+
     const seen: string[] = [];
-    const isDirectory = async (target: string): Promise<boolean> => {
+    const isDirectory = (target: string): Promise<boolean> => {
       seen.push(target);
-      return await Promise.resolve(target === "C:\\" || target === "E:\\");
+      return Promise.resolve(target === "C:\\" || target === "E:\\");
     };
 
-    await expect(browseRootsFor("win32", isDirectory)).resolves.toEqual([
+    await expect(browseRootsFor("win32", isDirectory)).resolves.toStrictEqual([
       { name: "C:\\", path: "C:\\" },
       { name: "E:\\", path: "E:\\" },
     ]);
@@ -512,13 +602,16 @@ describe("browseRootsFor", () => {
   });
 
   // With the real probe on a machine that has no drive letters, every candidate simply misses.
-  onPosix("finds no Windows drives on a POSIX filesystem", async () => {
-    await expect(browseRootsFor("win32")).resolves.toEqual([]);
+  it.skipIf(isWindows)("finds no Windows drives on a POSIX filesystem", async () => {
+    expect.hasAssertions();
+    await expect(browseRootsFor("win32")).resolves.toStrictEqual([]);
   });
 });
 
-describe("PUT /api/data", () => {
+describe("/api/data via PUT", () => {
   it("persists the board and serves it back", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await putBoard(url, JSON.stringify(sampleBoard));
@@ -526,10 +619,12 @@ describe("PUT /api/data", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/json");
     await expect(response.text()).resolves.toBe('{"ok":true}');
-    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(sampleBoard);
   });
 
   it("writes a pretty-printed file so the board stays diffable", async () => {
+    expect.hasAssertions();
+
     const { filePath, url } = await startServer();
 
     await putBoard(url, JSON.stringify(sampleBoard));
@@ -538,14 +633,18 @@ describe("PUT /api/data", () => {
   });
 
   it("leaves no temp file behind on the success path", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
 
     await putBoard(url, JSON.stringify(sampleBoard));
 
-    await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+    await expect(leftoverTemporaryFiles(dir)).resolves.toStrictEqual([]);
   });
 
   it("rejects malformed JSON with 400 and leaves the file byte-for-byte intact", async () => {
+    expect.hasAssertions();
+
     const { dir, filePath, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
     const before = await readFile(filePath);
@@ -555,11 +654,13 @@ describe("PUT /api/data", () => {
     expect(response.status).toBe(400);
     expect(response.headers.get("content-type")).toBe("application/json");
     expect(parseJson(await response.text())).toHaveProperty("error");
-    expect((await readFile(filePath)).equals(before)).toBe(true);
-    await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
+    await expect(leftoverTemporaryFiles(dir)).resolves.toStrictEqual([]);
   });
 
   it("rejects an empty body with 400", async () => {
+    expect.hasAssertions();
+
     const { filePath, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
     const before = await readFile(filePath);
@@ -567,13 +668,15 @@ describe("PUT /api/data", () => {
     const response = await putBoard(url, "");
 
     expect(response.status).toBe(400);
-    expect((await readFile(filePath)).equals(before)).toBe(true);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
   });
 
   // Valid JSON that is not a board would destroy the plan. The file is its only copy.
   it.each(["null", "[]", '"a board"', "42", "true", "{}", '{"sheets":"nope"}', '{"sheets":null}'])(
     "rejects %s with 400: it is JSON, but it is not a board",
     async (body) => {
+      expect.hasAssertions();
+
       const { dir, filePath, url } = await startServer();
       await putBoard(url, JSON.stringify(sampleBoard));
       const before = await readFile(filePath);
@@ -582,23 +685,30 @@ describe("PUT /api/data", () => {
 
       expect(response.status).toBe(400);
       expect(parseJson(await response.text())).toHaveProperty("error");
-      expect((await readFile(filePath)).equals(before)).toBe(true);
-      await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+      await expect(readFile(filePath)).resolves.toStrictEqual(before);
+      await expect(leftoverTemporaryFiles(dir)).resolves.toStrictEqual([]);
     },
   );
 
   // The guard is structural, not a schema: version, project, columns and rows stay the board's
   // business, so the redesign can change them without touching the server.
   it("accepts any object with a sheets array", async () => {
+    expect.hasAssertions();
+
     const { filePath, url } = await startServer();
 
     const response = await putBoard(url, '{"sheets":[],"anything":"else"}');
 
     expect(response.status).toBe(200);
-    expect(parseJson(await readFile(filePath, "utf8"))).toEqual({ anything: "else", sheets: [] });
+    expect(parseJson(await readFile(filePath, "utf8"))).toStrictEqual({
+      anything: "else",
+      sheets: [],
+    });
   });
 
   it("round-trips a multi-megabyte board", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
     const board = {
       project: "Big",
@@ -607,7 +717,7 @@ describe("PUT /api/data", () => {
           columns: [{ id: "c1", name: "Note", type: "text" }],
           id: "s1",
           name: "Sheet",
-          rows: Array.from({ length: 30000 }, (_, index) => ({
+          rows: Array.from({ length: 30_000 }, (_, index) => ({
             c1: "x".repeat(120),
             id: `r${String(index)}`,
           })),
@@ -616,15 +726,18 @@ describe("PUT /api/data", () => {
       version: 1,
     };
     const body = JSON.stringify(board);
+
     expect(body.length).toBeGreaterThan(4_000_000);
 
     const response = await putBoard(url, body);
 
     expect(response.status).toBe(200);
-    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(board);
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(board);
   });
 
   it("keeps the file whole under concurrent writes: last write wins, never interleaved", async () => {
+    expect.hasAssertions();
+
     const { dir, filePath, url } = await startServer();
     const payloads = Array.from({ length: 20 }, (_, writer) => ({
       project: "Race",
@@ -647,17 +760,21 @@ describe("PUT /api/data", () => {
       payloads.map((payload) => putBoard(url, JSON.stringify(payload))),
     );
 
-    expect(responses.map((response) => response.status)).toEqual(payloads.map(() => 200));
+    expect(responses.map((response) => response.status)).toStrictEqual(payloads.map(() => 200));
+
     const written = await readFile(filePath, "utf8");
     const whole = payloads.map((payload) => formatJson(payload));
+
     expect(
-      whole.includes(written),
+      whole,
       "the board on disk is not one complete payload: writes interleaved or truncated",
-    ).toBe(true);
-    await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+    ).toContain(written);
+    await expect(leftoverTemporaryFiles(dir)).resolves.toStrictEqual([]);
   });
 
   it("survives a client that dies mid-PUT", async () => {
+    expect.hasAssertions();
+
     const { dir, filePath, port, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
     const before = await readFile(filePath);
@@ -678,40 +795,58 @@ describe("PUT /api/data", () => {
     );
 
     const response = await fetch(`${url}/api/data`);
+
     expect(response.status).toBe(200);
-    expect((await readFile(filePath)).equals(before)).toBe(true);
-    await expect(leftoverTmpFiles(dir)).resolves.toEqual([]);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
+    await expect(leftoverTemporaryFiles(dir)).resolves.toStrictEqual([]);
   });
 });
 
-describe("GET /api/projects", () => {
-  it("lists registered projects with counts and marks stale or unreadable entries missing", async () => {
-    const { filePath, registryPath, url } = await startServer();
-    await fetch(`${url}/api/data`);
-    const countedDir = path.join(path.dirname(filePath), "Counted");
-    const corruptDir = path.join(path.dirname(filePath), "Corrupt");
-    await mkdir(countedDir);
-    await mkdir(corruptDir);
-    const countedBoardPath = path.join(countedDir, "gameplan.json");
-    const corruptBoardPath = path.join(corruptDir, "gameplan.json");
-    const missingBoardPath = path.join(path.dirname(filePath), "Missing", "gameplan.json");
-    const countedBoard = {
-      project: "Counted",
-      sheets: [
-        { id: "s1", rows: [{ id: "r1" }, { id: "r2" }] },
-        { id: "s2", rows: [{ id: "r3" }] },
-        { id: "s3", rows: "not rows" },
-      ],
-      version: 1,
-    };
-    await writeFile(countedBoardPath, formatJson(countedBoard), "utf8");
-    await writeFile(corruptBoardPath, "{ nope", "utf8");
-    const counted = await registerProject(countedBoardPath, registryPath);
-    const corrupt = await registerProject(corruptBoardPath, registryPath);
-    const missing = await registerProject(missingBoardPath, registryPath);
+/**
+Register a counted, a corrupt and a missing board beside the launch one, then list them all.
+*/
+const listSeededProjects = async (): Promise<{
+  body: ProjectListBody;
+  corrupt: ProjectEntry;
+  counted: ProjectEntry;
+  filePath: string;
+  missing: ProjectEntry;
+  response: Response;
+}> => {
+  const { filePath, registryPath, url } = await startServer();
+  await fetch(`${url}/api/data`);
+  const countedDirectory = path.join(path.dirname(filePath), "Counted");
+  const corruptDirectory = path.join(path.dirname(filePath), "Corrupt");
+  await mkdir(countedDirectory);
+  await mkdir(corruptDirectory);
+  const countedBoardPath = path.join(countedDirectory, "gameplan.json");
+  const corruptBoardPath = path.join(corruptDirectory, "gameplan.json");
+  const missingBoardPath = path.join(path.dirname(filePath), "Missing", "gameplan.json");
+  const countedBoard = {
+    project: "Counted",
+    sheets: [
+      { id: "s1", rows: [{ id: "r1" }, { id: "r2" }] },
+      { id: "s2", rows: [{ id: "r3" }] },
+      { id: "s3", rows: "not rows" },
+    ],
+    version: 1,
+  };
+  await writeFile(countedBoardPath, formatJson(countedBoard), "utf8");
+  await writeFile(corruptBoardPath, "{ nope", "utf8");
+  const counted = await registerProject(countedBoardPath, registryPath);
+  const corrupt = await registerProject(corruptBoardPath, registryPath);
+  const missing = await registerProject(missingBoardPath, registryPath);
 
-    const response = await fetch(`${url}/api/projects`);
-    const body = (await response.json()) as ProjectListBody;
+  const response = await fetch(`${url}/api/projects`);
+  const body = (await response.json()) as ProjectListBody;
+  return { body, corrupt, counted, filePath, missing, response };
+};
+
+describe("/api/projects via GET", () => {
+  it("lists registered projects with their sheet and item counts", async () => {
+    expect.hasAssertions();
+
+    const { body, counted, filePath, response } = await listSeededProjects();
 
     expect(response.status).toBe(200);
     expect(body.activeId).toBe(projectIdForPath(filePath));
@@ -722,19 +857,26 @@ describe("GET /api/projects", () => {
       missing: false,
       sheets: 6,
     });
-    expect(body.projects.find((project) => project.id === counted.id)).toEqual({
+    expect(body.projects.find((project) => project.id === counted.id)).toStrictEqual({
       ...counted,
       items: 3,
       missing: false,
       sheets: 3,
     });
-    expect(body.projects.find((project) => project.id === corrupt.id)).toEqual({
+  });
+
+  it("marks stale or unreadable entries missing", async () => {
+    expect.hasAssertions();
+
+    const { body, corrupt, missing } = await listSeededProjects();
+
+    expect(body.projects.find((project) => project.id === corrupt.id)).toStrictEqual({
       ...corrupt,
       items: 0,
       missing: true,
       sheets: 0,
     });
-    expect(body.projects.find((project) => project.id === missing.id)).toEqual({
+    expect(body.projects.find((project) => project.id === missing.id)).toStrictEqual({
       ...missing,
       items: 0,
       missing: true,
@@ -743,6 +885,8 @@ describe("GET /api/projects", () => {
   });
 
   it("does not throw when the registry itself is corrupt", async () => {
+    expect.hasAssertions();
+
     const { registryPath, url } = await startServer();
     await writeFile(registryPath, "{ nope", "utf8");
 
@@ -750,7 +894,7 @@ describe("GET /api/projects", () => {
     const body = (await response.json()) as ProjectListBody;
 
     expect(response.status).toBe(200);
-    expect(body.projects).toEqual([]);
+    expect(body.projects).toStrictEqual([]);
   });
 
   // Well-formed JSON that is not a board: the summary is a read of someone else's file, so it has
@@ -761,10 +905,12 @@ describe("GET /api/projects", () => {
     ["an object with no sheets", '{"project":"x"}'],
     ["an object whose sheets is not an array", '{"sheets":"nope"}'],
   ])("marks %s as missing instead of throwing", async (_label, contents) => {
+    expect.hasAssertions();
+
     const { dir, registryPath, url } = await startServer();
-    const oddDir = path.join(dir, "Odd");
-    const oddBoardPath = path.join(oddDir, "gameplan.json");
-    await mkdir(oddDir);
+    const oddDirectory = path.join(dir, "Odd");
+    const oddBoardPath = path.join(oddDirectory, "gameplan.json");
+    await mkdir(oddDirectory);
     await writeFile(oddBoardPath, contents, "utf8");
     const odd = await registerProject(oddBoardPath, registryPath);
 
@@ -772,7 +918,7 @@ describe("GET /api/projects", () => {
     const body = (await response.json()) as ProjectListBody;
 
     expect(response.status).toBe(200);
-    expect(body.projects.find((project) => project.id === odd.id)).toEqual({
+    expect(body.projects.find((project) => project.id === odd.id)).toStrictEqual({
       ...odd,
       items: 0,
       missing: true,
@@ -781,10 +927,12 @@ describe("GET /api/projects", () => {
   });
 
   it("counts only the sheets that actually carry rows", async () => {
+    expect.hasAssertions();
+
     const { dir, registryPath, url } = await startServer();
-    const raggedDir = path.join(dir, "Ragged");
-    const raggedBoardPath = path.join(raggedDir, "gameplan.json");
-    await mkdir(raggedDir);
+    const raggedDirectory = path.join(dir, "Ragged");
+    const raggedBoardPath = path.join(raggedDirectory, "gameplan.json");
+    await mkdir(raggedDirectory);
     await writeFile(
       raggedBoardPath,
       // A sheet that is not an object at all, one with no rows key, and one with real rows.
@@ -796,7 +944,7 @@ describe("GET /api/projects", () => {
     const response = await fetch(`${url}/api/projects`);
     const body = (await response.json()) as ProjectListBody;
 
-    expect(body.projects.find((project) => project.id === ragged.id)).toEqual({
+    expect(body.projects.find((project) => project.id === ragged.id)).toStrictEqual({
       ...ragged,
       items: 2,
       missing: false,
@@ -805,18 +953,20 @@ describe("GET /api/projects", () => {
   });
 });
 
-describe("POST /api/projects", () => {
+describe("/api/projects via POST", () => {
   it("creates gameplan.json inside an existing directory and registers it", async () => {
-    const { dir, url } = await startServer();
-    const projectDir = path.join(dir, "New Game");
-    const boardPath = path.join(projectDir, "gameplan.json");
-    await mkdir(projectDir);
+    expect.hasAssertions();
 
-    const response = await postProject(url, projectDir);
+    const { dir, url } = await startServer();
+    const projectDirectory = path.join(dir, "New Game");
+    const boardPath = path.join(projectDirectory, "gameplan.json");
+    await mkdir(projectDirectory);
+
+    const response = await postProject(url, projectDirectory);
     const body = (await response.json()) as ProjectCreateBody;
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({
+    expect(body).toStrictEqual({
       created: true,
       id: projectIdForPath(boardPath),
       name: "New Game",
@@ -826,8 +976,9 @@ describe("POST /api/projects", () => {
       project: "New Game",
       version: 1,
     });
-    const projects = ((await (await fetch(`${url}/api/projects`)).json()) as ProjectListBody)
-      .projects;
+
+    const { projects } = (await fetchJson(`${url}/api/projects`)) as ProjectListBody;
+
     expect(projects).toContainEqual({
       id: body.id,
       items: 0,
@@ -839,32 +990,36 @@ describe("POST /api/projects", () => {
   });
 
   it("registers an existing gameplan.json without overwriting it", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const projectDir = path.join(dir, "Existing Game");
-    const boardPath = path.join(projectDir, "gameplan.json");
+    const projectDirectory = path.join(dir, "Existing Game");
+    const boardPath = path.join(projectDirectory, "gameplan.json");
     const existingBoard = {
       project: "Hand Made",
       sheets: [{ id: "s1", rows: [{ id: "r1" }] }],
       version: 1,
     };
-    await mkdir(projectDir);
+    await mkdir(projectDirectory);
     await writeFile(boardPath, formatJson(existingBoard), "utf8");
     const before = await readFile(boardPath);
 
-    const response = await postProject(url, projectDir);
+    const response = await postProject(url, projectDirectory);
     const body = (await response.json()) as ProjectCreateBody;
 
     expect(response.status).toBe(200);
-    expect(body).toEqual({
+    expect(body).toStrictEqual({
       created: false,
       id: projectIdForPath(boardPath),
       name: "Existing Game",
       path: boardPath,
     });
-    expect((await readFile(boardPath)).equals(before)).toBe(true);
+    await expect(readFile(boardPath)).resolves.toStrictEqual(before);
   });
 
   it("rejects a nonexistent directory with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
 
     const response = await postProject(url, path.join(dir, "missing"));
@@ -874,6 +1029,8 @@ describe("POST /api/projects", () => {
   });
 
   it("rejects a file path instead of a directory with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
     const filePath = path.join(dir, "not-a-dir");
     await writeFile(filePath, "x", "utf8");
@@ -885,6 +1042,8 @@ describe("POST /api/projects", () => {
   });
 
   it("rejects a NUL byte in the directory path with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
 
     const response = await postProject(url, `${dir}\0bad`);
@@ -899,6 +1058,8 @@ describe("POST /api/projects", () => {
     ["an empty dir", '{"dir":""}'],
     ["no dir at all", "{}"],
   ])("rejects %s with 400", async (_label, body) => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await postRawBody(url, body);
@@ -908,6 +1069,8 @@ describe("POST /api/projects", () => {
   });
 
   it("rejects malformed JSON with 400", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await postRawBody(url, "{ nope");
@@ -919,6 +1082,8 @@ describe("POST /api/projects", () => {
   // stat() fails with ENOTDIR, not ENOENT: the "does it exist?" probe has to answer 400 rather
   // than let an unexpected errno escape as a 500.
   it("rejects a directory nested inside a file with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
     const filePath = path.join(dir, "a-file");
     await writeFile(filePath, "x", "utf8");
@@ -932,15 +1097,17 @@ describe("POST /api/projects", () => {
   // A planted symlink is the one way the exclusive create loses to a file stat() cannot see:
   // stat() follows the dangling link and reports ENOENT, but O_EXCL still refuses it. The board
   // must be registered as-is, and the link's target must never be written through.
-  onPosix("does not write through a symlink planted at gameplan.json", async () => {
+  it.skipIf(isWindows)("does not write through a symlink planted at gameplan.json", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const projectDir = path.join(dir, "Symlinked");
-    const boardPath = path.join(projectDir, "gameplan.json");
+    const projectDirectory = path.join(dir, "Symlinked");
+    const boardPath = path.join(projectDirectory, "gameplan.json");
     const target = path.join(dir, "elsewhere.json");
-    await mkdir(projectDir);
+    await mkdir(projectDirectory);
     await symlink(target, boardPath);
 
-    const response = await postProject(url, projectDir);
+    const response = await postProject(url, projectDirectory);
     const body = (await response.json()) as ProjectCreateBody;
 
     expect(response.status).toBe(200);
@@ -948,50 +1115,56 @@ describe("POST /api/projects", () => {
     await expect(readFile(target, "utf8")).rejects.toThrow("ENOENT");
   });
 
-  onPosix("rejects a directory it cannot write into with 400", async () => {
+  it.skipIf(isWindows)("rejects a directory it cannot write into with 400", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const projectDir = path.join(dir, "ReadOnly");
-    await mkdir(projectDir, { mode: 0o555 });
+    const projectDirectory = path.join(dir, "ReadOnly");
+    await mkdir(projectDirectory, { mode: 0o555 });
     // Restore write access afterwards so the temp-dir cleanup can remove it.
     onTestFinished(async () => {
-      await chmod(projectDir, 0o755);
+      await chmod(projectDirectory, 0o755);
     });
 
-    const response = await postProject(url, projectDir);
+    const response = await postProject(url, projectDirectory);
 
     expect(response.status).toBe(400);
     expect(parseJson(await response.text())).toHaveProperty("error");
   });
 });
 
-describe("PUT /api/projects/active", () => {
+describe("/api/projects/active via PUT", () => {
   it("switches the active project and /api/data follows it", async () => {
+    expect.hasAssertions();
+
     const { dir, registryPath, url } = await startServer();
-    const projectDir = path.join(dir, "Second Game");
-    const boardPath = path.join(projectDir, "gameplan.json");
+    const projectDirectory = path.join(dir, "Second Game");
+    const boardPath = path.join(projectDirectory, "gameplan.json");
     const secondBoard = {
       project: "Second Game",
       sheets: [{ id: "s1", rows: [{ id: "r1" }] }],
       version: 1,
     };
-    await mkdir(projectDir);
+    await mkdir(projectDirectory);
     await writeFile(boardPath, formatJson(secondBoard), "utf8");
     const second = await registerProject(boardPath, registryPath);
 
     const response = await putActiveProject(url, second.id);
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ activeId: second.id });
-    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(secondBoard);
+    await expect(response.json()).resolves.toStrictEqual({ activeId: second.id });
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(secondBoard);
   });
 
   it("rejects an unknown project id with 404", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await putActiveProject(url, "missing");
 
     expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toEqual({ error: "unknown project" });
+    await expect(response.json()).resolves.toStrictEqual({ error: "unknown project" });
   });
 
   it.each([
@@ -999,18 +1172,22 @@ describe("PUT /api/projects/active", () => {
     ["an id that is not a string", '{"id":42}'],
     ["no id at all", "{}"],
   ])("refuses to switch on %s and keeps the active board", async (_label, body) => {
+    expect.hasAssertions();
+
     const { filePath, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
 
     const response = await putActiveRawBody(url, body);
 
     expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toEqual({ error: "unknown project" });
-    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+    await expect(response.json()).resolves.toStrictEqual({ error: "unknown project" });
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(sampleBoard);
     await expect(readFile(filePath, "utf8")).resolves.toBe(formatJson(sampleBoard));
   });
 
   it("rejects malformed JSON with 400", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await putActiveRawBody(url, "{ nope");
@@ -1020,23 +1197,27 @@ describe("PUT /api/projects/active", () => {
   });
 });
 
-describe("DELETE /api/projects", () => {
-  /** Register a second board next to the launch one and return its entry. */
-  const secondProject = async (dir: string, registryPath: string): Promise<ProjectEntry> => {
-    const boardPath = path.join(dir, "Second Game", "gameplan.json");
-    await mkdir(path.dirname(boardPath));
-    await writeFile(boardPath, formatJson(sampleBoard), "utf8");
-    return await registerProject(boardPath, registryPath);
-  };
+/**
+Register a second board next to the launch one and return its entry.
+*/
+const secondProject = async (directory: string, registryPath: string): Promise<ProjectEntry> => {
+  const boardPath = path.join(directory, "Second Game", "gameplan.json");
+  await mkdir(path.dirname(boardPath));
+  await writeFile(boardPath, formatJson(sampleBoard), "utf8");
+  return await registerProject(boardPath, registryPath);
+};
 
+describe("/api/projects via DELETE", () => {
   it("forgets the project and hands back the list it is left with", async () => {
+    expect.hasAssertions();
+
     const { dir, filePath, registryPath, url } = await startServer();
     const second = await secondProject(dir, registryPath);
 
     const response = await deleteProject(url, second.id);
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({
+    await expect(response.json()).resolves.toStrictEqual({
       activeId: projectIdForPath(filePath),
       projects: [
         expect.objectContaining({ id: projectIdForPath(filePath), name: path.basename(dir) }),
@@ -1046,6 +1227,8 @@ describe("DELETE /api/projects", () => {
 
   // The registry is a bookmark list. Nothing in it is allowed to delete somebody's plan.
   it("leaves the board file untouched on disk", async () => {
+    expect.hasAssertions();
+
     const { dir, registryPath, url } = await startServer();
     const second = await secondProject(dir, registryPath);
 
@@ -1056,28 +1239,34 @@ describe("DELETE /api/projects", () => {
 
   // Clearing out an entry whose board has moved or been deleted is the main reason to remove one.
   it("removes an entry whose board file is gone", async () => {
+    expect.hasAssertions();
+
     const { dir, registryPath, url } = await startServer();
     const stale = await registerProject(path.join(dir, "Vanished", "gameplan.json"), registryPath);
 
     const response = await deleteProject(url, stale.id);
 
     expect(response.status).toBe(200);
+
     const body = (await response.json()) as { projects: { id: string }[] };
+
     expect(body.projects.map((entry) => entry.id)).not.toContain(stale.id);
   });
 
   // Removing the open board would leave the header naming a project the switcher no longer lists.
   it("refuses to remove the project that is open, and keeps serving it", async () => {
+    expect.hasAssertions();
+
     const { filePath, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
 
     const response = await deleteProject(url, projectIdForPath(filePath));
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({
+    await expect(response.json()).resolves.toStrictEqual({
       error: "cannot remove the project that is open",
     });
-    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(sampleBoard);
   });
 
   it.each([
@@ -1085,15 +1274,19 @@ describe("DELETE /api/projects", () => {
     ["an id that is not a string", 42],
     ["no id at all", undefined],
   ])("rejects %s with 404", async (_label, id) => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await deleteProject(url, id);
 
     expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toEqual({ error: "unknown project" });
+    await expect(response.json()).resolves.toStrictEqual({ error: "unknown project" });
   });
 
   it("rejects malformed JSON with 400", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/api/projects`, {
@@ -1107,6 +1300,8 @@ describe("DELETE /api/projects", () => {
   });
 
   it("refuses a body that is not application/json", async () => {
+    expect.hasAssertions();
+
     const { dir, registryPath, url } = await startServer();
     const second = await secondProject(dir, registryPath);
 
@@ -1117,16 +1312,20 @@ describe("DELETE /api/projects", () => {
     });
 
     expect(response.status).toBe(415);
+
     // The entry survives: the guard runs before anything is written.
-    const listed = (await (await fetch(`${url}/api/projects`)).json()) as {
+    const listed = (await fetchJson(`${url}/api/projects`)) as {
       projects: { id: string }[];
     };
+
     expect(listed.projects.map((entry) => entry.id)).toContain(second.id);
   });
 });
 
 describe("mutating request guards", () => {
   it("rejects text/plain on PUT /api/data with 415", async () => {
+    expect.hasAssertions();
+
     const { filePath, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
     const before = await readFile(filePath);
@@ -1138,27 +1337,31 @@ describe("mutating request guards", () => {
     });
 
     expect(response.status).toBe(415);
-    expect((await readFile(filePath)).equals(before)).toBe(true);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
   });
 
   it("rejects text/plain on POST /api/projects with 415", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const projectDir = path.join(dir, "Blocked");
-    await mkdir(projectDir);
+    const projectDirectory = path.join(dir, "Blocked");
+    await mkdir(projectDirectory);
 
     const response = await fetch(`${url}/api/projects`, {
-      body: JSON.stringify({ dir: projectDir }),
+      body: JSON.stringify({ dir: projectDirectory }),
       headers: { "Content-Type": "text/plain" },
       method: "POST",
     });
 
     expect(response.status).toBe(415);
-    await expect(readFile(path.join(projectDir, "gameplan.json"), "utf8")).rejects.toThrow(
+    await expect(readFile(path.join(projectDirectory, "gameplan.json"), "utf8")).rejects.toThrow(
       "ENOENT",
     );
   });
 
   it("rejects text/plain on PUT /api/projects/active with 415", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
 
@@ -1169,12 +1372,14 @@ describe("mutating request guards", () => {
     });
 
     expect(response.status).toBe(415);
-    expect(parseJson(await (await fetch(`${url}/api/data`)).text())).toEqual(sampleBoard);
+    await expect(fetchJson(`${url}/api/data`)).resolves.toStrictEqual(sampleBoard);
   });
 
   // fetch() always attaches a Content-Type to a body, so the header can only go missing at this
   // level. A mutating request that names no type at all must be refused just like a wrong one.
   it("rejects a write that carries no Content-Type at all with 415", async () => {
+    expect.hasAssertions();
+
     const { filePath, port, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
     const before = await readFile(filePath);
@@ -1192,10 +1397,12 @@ describe("mutating request guards", () => {
     );
 
     expect(response.status).toBe(415);
-    expect((await readFile(filePath)).equals(before)).toBe(true);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
   });
 
   it("accepts application/json with a charset suffix", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/api/data`, {
@@ -1208,23 +1415,27 @@ describe("mutating request guards", () => {
   });
 
   it("rejects a non-loopback Origin before project creation side effects", async () => {
+    expect.hasAssertions();
+
     const { dir, url } = await startServer();
-    const projectDir = path.join(dir, "Origin Blocked");
-    await mkdir(projectDir);
+    const projectDirectory = path.join(dir, "Origin Blocked");
+    await mkdir(projectDirectory);
 
     const response = await fetch(`${url}/api/projects`, {
-      body: JSON.stringify({ dir: projectDir }),
+      body: JSON.stringify({ dir: projectDirectory }),
       headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
       method: "POST",
     });
 
     expect(response.status).toBe(403);
-    await expect(readFile(path.join(projectDir, "gameplan.json"), "utf8")).rejects.toThrow(
+    await expect(readFile(path.join(projectDirectory, "gameplan.json"), "utf8")).rejects.toThrow(
       "ENOENT",
     );
   });
 
   it("allows a loopback Origin", async () => {
+    expect.hasAssertions();
+
     const { port, url } = await startServer();
 
     const response = await fetch(`${url}/api/data`, {
@@ -1240,6 +1451,8 @@ describe("mutating request guards", () => {
   });
 
   it("refuses an Origin that is not a URL at all", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/api/data`, {
@@ -1253,6 +1466,8 @@ describe("mutating request guards", () => {
   // Node folds repeated Origin headers into one comma-joined value. That is not a parseable URL,
   // so a caller cannot smuggle a loopback origin past the guard by sending a second one.
   it("refuses a forged pair of Origin headers", async () => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
     const response = await rawRequest(
@@ -1274,6 +1489,8 @@ describe("mutating request guards", () => {
 
 describe("routing", () => {
   it("answers 404 for an unknown route", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(`${url}/nope`);
@@ -1286,6 +1503,8 @@ describe("routing", () => {
   it.each(["POST", "DELETE", "PATCH"])(
     "answers 404, not 500, for %s on /api/data",
     async (method) => {
+      expect.hasAssertions();
+
       const { filePath, url } = await startServer();
       await putBoard(url, JSON.stringify(sampleBoard));
       const before = await readFile(filePath);
@@ -1293,12 +1512,14 @@ describe("routing", () => {
       const response = await fetch(`${url}/api/data`, { body: "[]", method });
 
       expect(response.status).toBe(404);
-      expect((await readFile(filePath)).equals(before)).toBe(true);
+      await expect(readFile(filePath)).resolves.toStrictEqual(before);
     },
   );
 
   // Characterisation: "/" ignores the method, so POST / serves the app instead of 405.
   it("serves the app for POST /", async () => {
+    expect.hasAssertions();
+
     const { url } = await startServer();
 
     const response = await fetch(url, { body: "x", method: "POST" });
@@ -1311,6 +1532,8 @@ describe("host allowlist", () => {
   it.each(["127.0.0.1", "127.0.0.1:7777", "localhost", "localhost:8080", "[::1]", "[::1]:7777"])(
     "serves a request whose Host is %s",
     async (host) => {
+      expect.hasAssertions();
+
       const { port } = await startServer();
 
       const response = await rawRequest(port, rawGet("/api/data", host));
@@ -1321,6 +1544,8 @@ describe("host allowlist", () => {
   );
 
   it("matches the loopback names case-insensitively", async () => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
     const response = await rawRequest(port, rawGet("/", "LocalHost:7777"));
@@ -1338,6 +1563,8 @@ describe("host allowlist", () => {
     "[::1",
     "127.0.0.2",
   ])("refuses a request whose Host is %s", async (host) => {
+    expect.hasAssertions();
+
     const { created, port } = await startServer();
 
     const response = await rawRequest(port, rawGet("/api/data", host));
@@ -1345,19 +1572,23 @@ describe("host allowlist", () => {
     expect(response.status).toBe(403);
     expect(response.body).toBe("forbidden");
     // A refused request must not even create the board, let alone hand it over.
-    expect(created).toEqual([]);
+    expect(created).toStrictEqual([]);
   });
 
   it("refuses a request with no Host header at all", async () => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
-    const response = await rawRequest(port, rawGet("/api/data", null));
+    const response = await rawRequest(port, rawGetWithoutHost("/api/data"));
 
     expect(response.status).toBe(403);
     expect(response.body).toBe("forbidden");
   });
 
   it("refuses the app html to a forged host", async () => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
     const response = await rawRequest(port, rawGet("/", "evil.com"));
@@ -1367,6 +1598,8 @@ describe("host allowlist", () => {
   });
 
   it("refuses a write from a forged host and leaves the board untouched", async () => {
+    expect.hasAssertions();
+
     const { filePath, port, url } = await startServer();
     await putBoard(url, JSON.stringify(sampleBoard));
     const before = await readFile(filePath);
@@ -1385,12 +1618,14 @@ describe("host allowlist", () => {
     );
 
     expect(response.status).toBe(403);
-    expect((await readFile(filePath)).equals(before)).toBe(true);
+    await expect(readFile(filePath)).resolves.toStrictEqual(before);
   });
 });
 
 describe("path traversal", () => {
   it("reaches the handler over a raw socket (control for the traversal cases)", async () => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
     const response = await rawRequest(port, rawGet("/nope"));
@@ -1408,6 +1643,8 @@ describe("path traversal", () => {
     "//etc/passwd",
     "/api/data/../../../../etc/passwd",
   ])("cannot escape the router with %s", async (target) => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
     const response = await rawRequest(port, rawGet(target));
@@ -1418,6 +1655,8 @@ describe("path traversal", () => {
   });
 
   it("cannot escape with backslashes", async () => {
+    expect.hasAssertions();
+
     const { port } = await startServer();
 
     const response = await rawRequest(port, rawGet("/..\\..\\..\\etc\\passwd"));

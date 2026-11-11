@@ -14,42 +14,48 @@ const typecheckFixture = (
   base: string,
   source: string,
 ): { status: number | null; output: string } => {
-  const dir = mkdtempSync(path.join(ROOT, "node_modules", ".boundary-"));
+  const directory = mkdtempSync(path.join(ROOT, "node_modules", ".boundary-"));
   try {
-    writeFileSync(path.join(dir, "fixture.ts"), source);
+    writeFileSync(path.join(directory, "fixture.ts"), source);
     writeFileSync(
-      path.join(dir, "tsconfig.json"),
+      path.join(directory, "tsconfig.json"),
       JSON.stringify({ extends: path.join(ROOT, base), include: ["fixture.ts"] }),
     );
     const result = spawnSync(
       process.execPath,
-      [TSC, "-p", path.join(dir, "tsconfig.json"), "--noEmit"],
+      [TSC, "-p", path.join(directory, "tsconfig.json"), "--noEmit"],
       {
         encoding: "utf8",
       },
     );
     return { output: `${result.stdout}${result.stderr}`, status: result.status };
   } finally {
-    rmSync(dir, { force: true, recursive: true });
+    rmSync(directory, { force: true, recursive: true });
   }
 };
 
 describe("type boundaries", () => {
   it("rejects DOM globals in code the root project checks", () => {
+    expect.hasAssertions();
+
     const { output, status } = typecheckFixture(
       "tsconfig.json",
       "export const title = (): string => document.title;\n",
     );
+
     expect(output).not.toContain("TS2688");
     expect(output).toMatch(/fixture\.ts.*TS(2584|2304).*document/);
     expect(status).not.toBe(0);
   }, 60_000);
 
   it("rejects Node modules in the browser app", () => {
+    expect.hasAssertions();
+
     const { output, status } = typecheckFixture(
       "src/app/tsconfig.json",
       'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n',
     );
+
     expect(output).not.toContain("TS5083");
     expect(output).toMatch(/fixture\.ts.*TS(2307|2591).*node:fs/);
     expect(status).not.toBe(0);

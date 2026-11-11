@@ -16,8 +16,10 @@ const row = (
 
 const inOrder = <T>(rows: T[]): T[] => rows;
 
-describe("flattenTreeRows", () => {
+describe(flattenTreeRows, () => {
   it("keeps sorted siblings attached to their parents", () => {
+    expect.hasAssertions();
+
     const rows = [
       row("root-a", 2),
       row("child-2", 2, { parentId: "root-a" }),
@@ -33,19 +35,21 @@ describe("flattenTreeRows", () => {
       sortRows: (siblings) => siblings.toSorted((left, right) => left.order - right.order),
     });
 
-    expect(visible.map(({ row: item }) => item.id)).toEqual([
+    expect(visible.map(({ row: item }) => item.id)).toStrictEqual([
       "root-b",
       "root-a",
       "child-1",
       "child-2",
       "grandchild",
     ]);
-    expect(visible.map(({ depth }) => depth)).toEqual([0, 0, 1, 1, 2]);
-    expect(visible.map(({ childCount }) => childCount)).toEqual([0, 2, 0, 1, 0]);
+    expect(visible.map(({ depth }) => depth)).toStrictEqual([0, 0, 1, 1, 2]);
+    expect(visible.map(({ childCount }) => childCount)).toStrictEqual([0, 2, 0, 1, 0]);
     expect(visible.every(({ matched }) => matched)).toBe(true);
   });
 
   it("reveals a filtered descendant and carries collapsed ancestors as context", () => {
+    expect.hasAssertions();
+
     const root = row("root", 0, { collapsed: true });
     const child = row("child", 0, { parentId: root.id });
     const leaf = row("leaf", 0, { parentId: child.id });
@@ -57,12 +61,14 @@ describe("flattenTreeRows", () => {
       sortRows: inOrder,
     });
 
-    expect(visible.map(({ row: item }) => item.id)).toEqual(["root", "child", "leaf"]);
-    expect(visible.map(({ depth }) => depth)).toEqual([0, 1, 2]);
-    expect(visible.map(({ matched }) => matched)).toEqual([false, false, true]);
+    expect(visible.map(({ row: item }) => item.id)).toStrictEqual(["root", "child", "leaf"]);
+    expect(visible.map(({ depth }) => depth)).toStrictEqual([0, 1, 2]);
+    expect(visible.map(({ matched }) => matched)).toStrictEqual([false, false, true]);
   });
 
   it("hides a collapsed branch without reviving its descendants as roots", () => {
+    expect.hasAssertions();
+
     const root = row("root", 0, { collapsed: true });
     const child = row("child", 0, { parentId: root.id });
     const grandchild = row("grandchild", 0, { parentId: child.id });
@@ -76,11 +82,13 @@ describe("flattenTreeRows", () => {
       sortRows: inOrder,
     });
 
-    expect(visible.map(({ row: item }) => item.id)).toEqual(["root", "sibling"]);
+    expect(visible.map(({ row: item }) => item.id)).toStrictEqual(["root", "sibling"]);
     expect(visible[0]?.childCount).toBe(1);
   });
 
   it("renders orphaned, self-parented and cyclic rows exactly once", () => {
+    expect.hasAssertions();
+
     const rows = [
       row("a", 0, { parentId: "c" }),
       row("b", 0, { parentId: "a" }),
@@ -97,11 +105,13 @@ describe("flattenTreeRows", () => {
     });
     const ids = visible.map(({ row: item }) => item.id);
 
-    expect(ids).toEqual(["orphan", "self", "a", "b", "c"]);
+    expect(ids).toStrictEqual(["orphan", "self", "a", "b", "c"]);
     expect(new Set(ids).size).toBe(rows.length);
   });
 
   it("handles a deeply nested sheet without recursive stack growth", () => {
+    expect.hasAssertions();
+
     const rows = Array.from({ length: 15_000 }, (_, index) =>
       row(
         `row-${String(index)}`,
@@ -122,8 +132,10 @@ describe("flattenTreeRows", () => {
   });
 });
 
-describe("collectRowFamilyIds", () => {
+describe(collectRowFamilyIds, () => {
   it("collects complete branches, preserves missing roots and terminates on cycles", () => {
+    expect.hasAssertions();
+
     const rows = [
       row("root", 0),
       row("child", 0, { parentId: "root" }),
@@ -133,8 +145,8 @@ describe("collectRowFamilyIds", () => {
       row("cycle-b", 0, { parentId: "cycle-a" }),
     ];
 
-    expect([...collectRowFamilyIds(rows, ["root"])]).toEqual(["root", "child", "grandchild"]);
-    expect([...collectRowFamilyIds(rows, ["cycle-a"])]).toEqual(["cycle-a", "cycle-b"]);
-    expect([...collectRowFamilyIds(rows, ["missing"])]).toEqual(["missing"]);
+    expect([...collectRowFamilyIds(rows, ["root"])]).toStrictEqual(["root", "child", "grandchild"]);
+    expect([...collectRowFamilyIds(rows, ["cycle-a"])]).toStrictEqual(["cycle-a", "cycle-b"]);
+    expect([...collectRowFamilyIds(rows, ["missing"])]).toStrictEqual(["missing"]);
   });
 });

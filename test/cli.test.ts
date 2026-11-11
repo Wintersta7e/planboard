@@ -6,6 +6,8 @@ describe("cli entry point", () => {
   });
 
   it("wires argv and the app html into the runtime, and reports the exit code", async () => {
+    expect.hasAssertions();
+
     const written: string[] = [];
     const argv = process.argv;
     const exitCode = process.exitCode;
@@ -24,6 +26,7 @@ describe("cli entry point", () => {
 
     expect(written.join("")).toContain("gameplan -- a local planning board for game projects.");
     expect(process.exitCode).toBe(0);
+
     process.exitCode = exitCode;
   });
 });

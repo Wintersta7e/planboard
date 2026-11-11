@@ -1,6 +1,7 @@
 import js from "@eslint/js";
 import prettier from "eslint-config-prettier/flat";
 import { createNodeResolver, importX } from "eslint-plugin-import-x";
+import vitest from "@vitest/eslint-plugin";
 import * as regexp from "eslint-plugin-regexp";
 import sonarjs from "eslint-plugin-sonarjs";
 import unicorn from "eslint-plugin-unicorn";
@@ -8,7 +9,7 @@ import { defineConfig } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-// The files already held to the full rule set. Tests and the browser app follow.
+// The files already held to the full rule set. The browser app follows.
 const FULL = [
   "bin/**/*.js",
   "e2e/**/*.ts",
@@ -16,6 +17,7 @@ const FULL = [
   "scripts/**/*.mjs",
   "src/*.ts",
   "src/app/tree.ts",
+  "test/**/*.ts",
   "vitest.config.ts",
 ];
 
@@ -117,6 +119,28 @@ export default defineConfig(
     files: ["e2e/**/*.ts"],
     rules: {
       "unicorn/isolated-functions": ["error", { overrideGlobals: globals.browser }],
+    },
+  },
+  {
+    files: ["test/**/*.ts"],
+    extends: [vitest.configs.all],
+    // The tests are linted with type information, so the plugin may use it: valid-title then accepts
+    // the function a describe block is named after, as prefer-describe-function-title asks.
+    settings: { vitest: { typecheck: true } },
+    // Each rule turned off here names why and how many findings it covered when it was turned off.
+    rules: {
+      // Contradicts vitest/require-hook, which stays on and asks for setup in hooks. 1 finding.
+      "vitest/no-hooks": "off",
+      // Each duplicates vitest/padding-around-all, which stays on and covers the same blank lines.
+      // padding-around-expect-groups: 44 findings, the same 44 sites as padding-around-all; the
+      // other six: 0 findings each.
+      "vitest/padding-around-after-all-blocks": "off",
+      "vitest/padding-around-after-each-blocks": "off",
+      "vitest/padding-around-before-all-blocks": "off",
+      "vitest/padding-around-before-each-blocks": "off",
+      "vitest/padding-around-describe-blocks": "off",
+      "vitest/padding-around-expect-groups": "off",
+      "vitest/padding-around-test-blocks": "off",
     },
   },
   {
