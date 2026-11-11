@@ -65,3 +65,28 @@ test("a project is added through the picker, switched to and back, and removed",
   expect(registry.projects.map((project) => project.name)).toEqual([home]);
   await access(path.join(second, "gameplan.json"));
 });
+
+test("the picker's up button goes to the folder above the one it shows", async ({
+  board,
+  page,
+}) => {
+  const home = path.dirname(board.file);
+  const second = path.join(home, "second");
+  await mkdir(path.join(second, "inner"), { recursive: true });
+  await page.goto(board.url);
+
+  await page.getByRole("button", { exact: true, name: "◧ overview" }).click();
+  await page.getByRole("button", { exact: true, name: "+ new project" }).click();
+  const picker = page.locator("#pickDlg");
+  const folder = picker.getByRole("textbox", { name: "Folder path" });
+  await expect(folder).toHaveValue(home);
+  await picker.getByRole("button", { name: /second/ }).click();
+  await expect(folder).toHaveValue(second);
+  await picker.getByRole("button", { name: /inner/ }).click();
+  await expect(folder).toHaveValue(path.join(second, "inner"));
+
+  await picker.locator("#pickUp").click();
+  await expect(folder).toHaveValue(second);
+  await picker.locator("#pickUp").click();
+  await expect(folder).toHaveValue(home);
+});

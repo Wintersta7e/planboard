@@ -122,6 +122,7 @@ interface AppState {
   saveTimer: number | undefined;
   dirty: boolean; // an edit has not reached the server yet
   pickPath: string; // the folder the picker shows -- see browseTo
+  pickParent: string; // the folder above it, "" at a root
 }
 const state: AppState = {
   DB: undefined,
@@ -143,6 +144,7 @@ const state: AppState = {
   saveTimer: undefined,
   dirty: false,
   pickPath: "",
+  pickParent: "",
 };
 const undoStack: string[] = [];
 
@@ -442,10 +444,10 @@ function renderHeader(c: Caps): void {
   for (const v of VIEWS) {
     if (!v.always && !c[v.cap]) continue;
     const b = element("button", state.view === v.id ? "on" : "", v.label);
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       state.view = v.id;
       render();
-    };
+    });
     box.append(b);
   }
 }
@@ -460,7 +462,7 @@ function renderTabs(): void {
     b.setAttribute("aria-selected", String(s.id === state.sheetId));
     b.append(element("span", undefined, s.name));
     b.append(element("span", "n", String(s.rows.length)));
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       // A dblclick handler here would never fire: the first click re-renders, so the second
       // one lands on a freshly built button and the browser sees two clicks on two nodes,
       // never a double-click. Pair the clicks ourselves instead.
@@ -477,13 +479,13 @@ function renderTabs(): void {
       state.sort = undefined;
       state.q = "";
       render();
-    };
+    });
     b.title = "double-click to rename";
     nav.append(b);
   }
   const add = element("button", "add", "+");
   add.title = "new sheet";
-  add.onclick = addSheet;
+  add.addEventListener("click", addSheet);
   nav.append(add);
 }
 
@@ -538,19 +540,19 @@ function renderSub(c: Caps): void {
   const x = element("button", undefined, "✕");
   x.title = "clear filter";
   x.style.visibility = needle() ? "" : "hidden";
-  x.onclick = () => {
+  x.addEventListener("click", () => {
     state.q = "";
     render();
-  };
+  });
   f.append(x);
 
   // Re-render only the body, so the caret stays in the filter box while typing.
-  fi.oninput = () => {
+  fi.addEventListener("input", () => {
     state.q = fi.value;
     f.classList.toggle("on", !!needle());
     x.style.visibility = needle() ? "" : "hidden";
     renderMain(caps());
-  };
+  });
   box.append(f);
 
   if (!sc) return;
@@ -642,10 +644,10 @@ function treeCell(s: Sheet, r: Row, meta: VisibleTreeRow<Row>, node: HTMLElement
     toggle.title = `${action} ${count}`;
     toggle.setAttribute("aria-label", `${action} ${count}`);
     toggle.setAttribute("aria-expanded", String(!r.collapsed));
-    toggle.onclick = (event) => {
+    toggle.addEventListener("click", (event) => {
       event.stopPropagation();
       toggleRow(s, r);
-    };
+    });
     branch.append(toggle);
   } else {
     branch.append(element("span", "treespacer"));
@@ -675,11 +677,11 @@ function cellNode(
     input.type = "checkbox";
     const checked = r[c.id];
     input.checked = !!checked;
-    input.onchange = () => {
+    input.addEventListener("change", () => {
       mutate(() => {
         r[c.id] = input.checked;
       });
-    };
+    });
     return finish(input);
   }
 
@@ -696,11 +698,11 @@ function cellNode(
     for (const o of choices) sel2.append(new Option(o, o));
     sel2.value = String(r[c.id] ?? "");
     sel2.setAttribute("aria-label", c.name);
-    sel2.onchange = () => {
+    sel2.addEventListener("change", () => {
       mutate(() => {
         r[c.id] = sel2.value;
       });
-    };
+    });
     wrap.append(pill);
     wrap.append(sel2);
     return finish(wrap);
@@ -746,11 +748,11 @@ function cellNode(
     for (const o of values) picker.append(new Option(String(o), String(o)));
     picker.value = String(v);
     picker.setAttribute("aria-label", c.name);
-    picker.onchange = () => {
+    picker.addEventListener("change", () => {
       mutate(() => {
         r[c.id] = picker.value;
       });
-    };
+    });
     wrap.append(chip);
     wrap.append(picker);
     box.append(wrap);
@@ -758,10 +760,10 @@ function cellNode(
     if (v) {
       const jump = element("button", `jump${isDangling ? " dangling" : ""}`, "↗");
       jump.title = chip.title;
-      jump.onclick = (event) => {
+      jump.addEventListener("click", (event) => {
         event.stopPropagation();
         jumpTo(c.ref, v);
-      };
+      });
       box.append(jump);
     }
     return finish(box);
@@ -777,23 +779,23 @@ function cellNode(
   // Snapshot on focus, not per keystroke, so one typed edit is one undo step. The model
   // updates live but we do NOT re-render — that would eat the caret.
   let before: Cell = r[c.id] ?? "";
-  input.onfocus = () => {
+  input.addEventListener("focus", () => {
     snapshot();
     before = input.value;
-  };
-  input.oninput = () => {
+  });
+  input.addEventListener("input", () => {
     r[c.id] = input.value;
     save();
-  };
-  input.onchange = () => {
+  });
+  input.addEventListener("change", () => {
     // A link stores the target's primary text, so renaming a row would strand every
     // reference to it. Carry the rename across instead of leaving dangling links behind.
     // Same undo step as the rename itself — the snapshot was taken on focus.
     if (c === pt && before && input.value && before !== input.value)
       renameReferences(s, before, input.value);
     render(); // committed: refresh anything derived from this text
-  };
-  input.onkeydown = (event) => {
+  });
+  input.addEventListener("keydown", (event) => {
     switch (event.key) {
       case "Enter": {
         event.preventDefault();
@@ -809,7 +811,7 @@ function cellNode(
         break;
       }
     }
-  };
+  });
   row.append(input);
 
   if (c === pt) {
@@ -817,9 +819,9 @@ function cellNode(
     if (bl.count) {
       const b = element("button", "backlink", `↰ ${String(bl.count)}`);
       b.title = bl.title;
-      b.onclick = () => {
+      b.addEventListener("click", () => {
         jumpTo(bl.sheetId, r[c.id]);
-      };
+      });
       row.append(b);
     }
   }
@@ -842,19 +844,19 @@ function tableHead(s: Sheet): HTMLTableSectionElement {
     }
     const pencil = element("button", "pencil", "✎");
     pencil.title = "edit column";
-    pencil.onclick = (event) => {
+    pencil.addEventListener("click", (event) => {
       event.stopPropagation();
       openCol(col);
-    };
+    });
     h.append(pencil);
     th.append(h);
     // asc -> desc -> off
-    th.onclick = () => {
+    th.addEventListener("click", () => {
       if (state.sort?.col !== col.id) state.sort = { col: col.id, dir: 1 };
       else if (state.sort.dir > 0) state.sort = { col: col.id, dir: -1 };
       else state.sort = undefined;
       render();
-    };
+    });
     hr.append(th);
   }
   hr.append(element("th", "grip"));
@@ -884,7 +886,7 @@ function renderTable(c: Caps, main: HTMLElement): void {
     );
     if (!needle()) {
       const b = element("button", "primary", "+ add first row");
-      b.onclick = addRow;
+      b.addEventListener("click", addRow);
       empty.append(b);
     }
     panel.append(empty);
@@ -912,25 +914,25 @@ function renderTable(c: Caps, main: HTMLElement): void {
     const n = rowNumbers.get(r);
     const grip = element("td", "grip", isPicked ? "✓" : String(n));
     grip.title = "select row · shift-click for range";
-    grip.onclick = (event) => {
+    grip.addEventListener("click", (event) => {
       toggleSel(r.id, ids, ri, event.shiftKey);
-    };
+    });
     tr.append(grip);
     for (const [ci, col] of s.columns.entries()) tr.append(cellNode(s, r, col, ci, c.pt, tree));
     const dtd = element("td", "mid rowactions");
     const add = element("button", "rowadd", "+");
     add.title = "add sub-row";
     add.setAttribute("aria-label", "Add sub-row");
-    add.onclick = () => {
+    add.addEventListener("click", () => {
       addSubRow(s, r);
-    };
+    });
     dtd.append(add);
     const del = element("button", "rowdel", "✕");
     del.title = "delete row";
     del.setAttribute("aria-label", "Delete row");
-    del.onclick = () => {
+    del.addEventListener("click", () => {
       deleteRows(s, [r.id]);
-    };
+    });
     dtd.append(del);
     tr.append(dtd);
     tbody.append(tr);
@@ -944,24 +946,24 @@ function renderTable(c: Caps, main: HTMLElement): void {
 function tableFoot(s: Sheet): HTMLDivElement {
   const foot = element("div", "foot");
   const add = element("button", undefined, "+ row");
-  add.onclick = addRow;
+  add.addEventListener("click", addRow);
   const col = element("button", undefined, "+ column");
-  col.onclick = () => {
+  col.addEventListener("click", () => {
     openCol();
-  };
+  });
   const ren = element("button", undefined, "rename sheet");
-  ren.onclick = () => {
+  ren.addEventListener("click", () => {
     renameSheet(s);
-  };
+  });
   const dup = element("button", undefined, "duplicate sheet");
   dup.title = "a new sheet with these columns and no rows";
-  dup.onclick = () => {
+  dup.addEventListener("click", () => {
     dupSheet(s);
-  };
+  });
   const del = element("button", "del", "delete sheet");
-  del.onclick = () => {
+  del.addEventListener("click", () => {
     delSheet(s);
-  };
+  });
   foot.append(add);
   foot.append(col);
   foot.append(ren);
@@ -1011,11 +1013,11 @@ function bulkBar(c: Caps): HTMLDivElement {
     for (const o of stateOptions) {
       const b = element("button", undefined, o);
       paint(b, o);
-      b.onclick = () => {
+      b.addEventListener("click", () => {
         mutate(() => {
           for (const r of s.rows) if (present(state.sel)[r.id]) r[sc.id] = o;
         });
-      };
+      });
       states.append(b);
     }
     bar.append(states);
@@ -1024,20 +1026,20 @@ function bulkBar(c: Caps): HTMLDivElement {
   bar.append(element("span", "grow"));
   const cp = element("button", "quiet", "copy to…");
   cp.title = "copy these rows into another sheet";
-  cp.onclick = () => {
+  cp.addEventListener("click", () => {
     openCopy(s);
-  };
+  });
   bar.append(cp);
   const del = element("button", "danger", "delete");
-  del.onclick = () => {
+  del.addEventListener("click", () => {
     deleteRows(s, Object.keys(present(state.sel)));
-  };
+  });
   const cl = element("button", "quiet", "clear");
-  cl.onclick = () => {
+  cl.addEventListener("click", () => {
     state.sel = undefined;
     state.selAnchor = undefined;
     render();
-  };
+  });
   bar.append(del);
   bar.append(cl);
   return bar;
@@ -1080,11 +1082,11 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     head.append(element("span", "n", String(cards.length)));
     const add = element("button", "add", "+");
     add.title = "add card";
-    add.onclick = () => {
+    add.addEventListener("click", () => {
       mutate(() => {
         s.rows.push({ id: uid(), [sc.id]: value, [pt.id]: "" });
       });
-    };
+    });
     head.append(add);
     col.append(head);
 
@@ -1111,31 +1113,31 @@ function renderBoard(c: Caps, main: HTMLElement): void {
         }
         if (meta.childNodes.length > 0) card.append(meta);
       }
-      card.ondragstart = (event) => {
+      card.addEventListener("dragstart", (event) => {
         state.dragId = r.id;
         card.classList.add("dragging");
         const transfer = present(event.dataTransfer);
         transfer.effectAllowed = "move";
         transfer.setData("text/plain", r.id);
-      };
-      card.ondragend = () => {
+      });
+      card.addEventListener("dragend", () => {
         state.dragId = undefined;
         card.classList.remove("dragging");
-      };
+      });
       list.append(card);
     }
     if (cards.length === 0) list.append(element("div", "drop", "drop here"));
     col.append(list);
 
-    col.ondragover = (event) => {
+    col.addEventListener("dragover", (event) => {
       event.preventDefault();
       present(event.dataTransfer).dropEffect = "move";
       col.classList.add("over");
-    };
-    col.ondragleave = () => {
+    });
+    col.addEventListener("dragleave", () => {
       col.classList.remove("over");
-    };
-    col.ondrop = (event) => {
+    });
+    col.addEventListener("drop", (event) => {
       event.preventDefault();
       col.classList.remove("over");
       // An empty id falls through to the drag payload too; the payload is read only then.
@@ -1147,7 +1149,7 @@ function renderBoard(c: Caps, main: HTMLElement): void {
           row[sc.id] = value;
         });
       }
-    };
+    });
     return col;
   };
 
@@ -1212,11 +1214,11 @@ function renderDay(c: Caps, main: HTMLElement): void {
         input.placeholder = "—";
         input.setAttribute("aria-label", `${textOr(r[pt.id], "row")} · ${col.name}`);
         input.style.borderLeft = `2px solid hsl(${h} 55% 50% / .35)`;
-        input.onfocus = snapshot;
-        input.oninput = () => {
+        input.addEventListener("focus", snapshot);
+        input.addEventListener("input", () => {
           r[col.id] = input.value;
           save();
-        };
+        });
         cellBox.append(input);
         line.append(cellBox);
       }
@@ -1322,9 +1324,9 @@ function renderRelations(c: Caps, main: HTMLElement): void {
         b.title = `open in ${lk.sheet.name}`;
         b.append(element("b", undefined, lk.sheet.name));
         b.append(document.createTextNode(lk.desc || "—"));
-        b.onclick = () => {
+        b.addEventListener("click", () => {
           jumpTo(lk.sheet.id, name);
-        };
+        });
         row.append(b);
       }
       box.append(row);
@@ -1459,9 +1461,9 @@ function renderGraph(c: Caps, main: HTMLElement): void {
       paint(pill, st);
       node.append(pill);
     }
-    node.onclick = () => {
+    node.addEventListener("click", () => {
       jumpTo(s.id, name);
-    };
+    });
     wrap.append(node);
   }
 
@@ -1490,7 +1492,7 @@ function renderDash(main: HTMLElement): void {
   phead.append(pcaps);
   const np = element("button", "primary", "+ new project");
   np.style.cssText = "padding:6px 12px;font-size:12px;border-radius:8px";
-  np.onclick = newProject;
+  np.addEventListener("click", newProject);
   phead.append(np);
   psec.append(phead);
 
@@ -1512,9 +1514,9 @@ function renderDash(main: HTMLElement): void {
     );
     b.title = p.path;
     if (!isActive) {
-      b.onclick = () => {
+      b.addEventListener("click", () => {
         void switchProject(p.id);
-      };
+      });
     }
     slot.append(b);
 
@@ -1523,10 +1525,10 @@ function renderDash(main: HTMLElement): void {
       const x = element("button", "pdel", "✕");
       x.title = `remove ${p.name} from this list`;
       x.setAttribute("aria-label", `Remove ${p.name} from the list`);
-      x.onclick = (event) => {
+      x.addEventListener("click", (event) => {
         event.stopPropagation();
         void removeProject(p);
-      };
+      });
       slot.append(x);
     }
     prow.append(slot);
@@ -1667,13 +1669,13 @@ function renderDash(main: HTMLElement): void {
       b.append(segs);
     }
     b.append(element("div", "rows", `${String(card.total)} rows`));
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       state.dash = false;
       state.sheetId = card.s.id;
       state.view = "table";
       state.q = "";
       render();
-    };
+    });
     sgrid.append(b);
   }
   ssec.append(sgrid);
@@ -1714,9 +1716,9 @@ function listCard(
     const st = element("span", "chip", entry.state);
     paint(st, entry.state);
     b.append(st);
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       jumpTo(entry.sheet.id, entry.item);
-    };
+    });
     items.append(b);
   }
   card.append(items);
@@ -1965,17 +1967,17 @@ function openCopy(s: Sheet): void {
     b.append(element("span", "cols", hint));
     // Nothing to carry means nothing but blank rows would land there.
     b.disabled = !carried;
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       $("#copyDlg", HTMLDialogElement).close();
       copyRowsTo(s, to);
-    };
+    });
     list.append(b);
   }
   $("#copyDlg", HTMLDialogElement).showModal();
 }
-$("#copyCancel", HTMLElement).onclick = () => {
+$("#copyCancel", HTMLElement).addEventListener("click", () => {
   $("#copyDlg", HTMLDialogElement).close();
-};
+});
 
 function renameSheet(s: Sheet): void {
   ask("Rename sheet", s.name, "", (v) => {
@@ -2058,10 +2060,10 @@ function drawColTypes(): void {
   for (const [id, label] of COLTYPES) {
     const b = element("button", present(state.colDraft).type === id ? "on" : "", label);
     b.type = "button";
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       present(state.colDraft).type = id;
       drawColTypes();
-    };
+    });
     box.append(b);
   }
   $("#colOptWrap", HTMLElement).style.display =
@@ -2070,10 +2072,10 @@ function drawColTypes(): void {
     present(state.colDraft).type === "ref" ? "" : "none";
 }
 
-$("#colCancel", HTMLElement).onclick = () => {
+$("#colCancel", HTMLElement).addEventListener("click", () => {
   $("#colDlg", HTMLDialogElement).close();
-};
-$("#colSave", HTMLElement).onclick = () => {
+});
+$("#colSave", HTMLElement).addEventListener("click", () => {
   const name = $("#colName", HTMLInputElement).value.trim();
   if (!name) {
     $("#colName", HTMLInputElement).focus();
@@ -2095,8 +2097,8 @@ $("#colSave", HTMLElement).onclick = () => {
     else s.columns.push({ id: uid(), name, type, options, ref: reference, w: 150 });
   });
   $("#colDlg", HTMLDialogElement).close();
-};
-$("#colDel", HTMLElement).onclick = () => {
+});
+$("#colDel", HTMLElement).addEventListener("click", () => {
   const c = present(state.colDraft).editing;
   if (!c || !confirm(`Delete column “${c.name}” and its data?`)) return;
   const s = sheet();
@@ -2105,7 +2107,7 @@ $("#colDel", HTMLElement).onclick = () => {
     for (const r of s.rows) Reflect.deleteProperty(r, c.id);
   });
   $("#colDlg", HTMLDialogElement).close();
-};
+});
 
 // ---- prompt ----
 function ask(title: string, value: string, hint: string, done: (value: string) => void): void {
@@ -2122,15 +2124,15 @@ const okPrompt = (): void => {
   if (v && state.promptDone) state.promptDone(v);
   state.promptDone = undefined;
 };
-$("#promptOk", HTMLElement).onclick = okPrompt;
-$("#promptCancel", HTMLElement).onclick = () => {
+$("#promptOk", HTMLElement).addEventListener("click", okPrompt);
+$("#promptCancel", HTMLElement).addEventListener("click", () => {
   $("#promptDlg", HTMLDialogElement).close();
-};
-$("#promptVal", HTMLInputElement).onkeydown = (event) => {
+});
+$("#promptVal", HTMLInputElement).addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
   okPrompt();
-};
+});
 
 // ================= projects =================
 // A reply that is not JSON at all reads as {}, so the caller reports the status instead.
@@ -2226,18 +2228,16 @@ async function browseTo(directory: string | null): Promise<void> {
   state.pickPath = data.path;
   $("#pickPath", HTMLInputElement).value = data.path;
   $("#pickUp", HTMLButtonElement).disabled = !data.parent;
-  $("#pickUp", HTMLButtonElement).onclick = () => {
-    void browseTo(data.parent);
-  };
+  state.pickParent = data.parent ?? "";
 
   const roots = clear($("#pickRoots", HTMLElement));
   for (const r of data.roots) {
     const b = element("button", undefined, r.name);
     b.type = "button";
     b.title = r.path;
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       void browseTo(r.path);
-    };
+    });
     roots.append(b);
   }
 
@@ -2252,9 +2252,9 @@ async function browseTo(directory: string | null): Promise<void> {
     b.append(element("span", "ico", "▸"));
     b.append(element("span", "nm", d.name));
     if (d.hasBoard) b.append(element("span", "board", "board"));
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       void browseTo(d.path);
-    };
+    });
     list.append(b);
   }
 }
@@ -2282,17 +2282,21 @@ async function pickProject(): Promise<void> {
   await switchProject(body.id); // an existing board is opened, never overwritten
 }
 
-$("#pickCancel", HTMLElement).onclick = () => {
+// Bound once: each folder the picker shows only moves the parent this button goes up to.
+$("#pickUp", HTMLButtonElement).addEventListener("click", () => {
+  if (state.pickParent) void browseTo(state.pickParent);
+});
+$("#pickCancel", HTMLElement).addEventListener("click", () => {
   $("#pickDlg", HTMLDialogElement).close();
-};
-$("#pickPath", HTMLInputElement).onkeydown = (event) => {
+});
+$("#pickPath", HTMLInputElement).addEventListener("keydown", (event) => {
   if (event.key !== "Enter") return;
   event.preventDefault();
   void browseTo($("#pickPath", HTMLInputElement).value.trim());
-};
-$("#pickOk", HTMLElement).onclick = () => {
+});
+$("#pickOk", HTMLElement).addEventListener("click", () => {
   void pickProject();
-};
+});
 
 // ================= command palette =================
 function palItems(): PaletteItem[] {
@@ -2410,10 +2414,10 @@ function drawPalette(): void {
     b.append(element("span", "icon", it.icon));
     b.append(element("span", "lbl", it.label));
     b.append(element("span", "hint", it.hint));
-    b.onclick = () => {
+    b.addEventListener("click", () => {
       $("#palDlg", HTMLDialogElement).close();
       it.run();
-    };
+    });
     box.append(b);
   }
 }
@@ -2426,11 +2430,11 @@ function openPalette(): void {
   $("#palDlg", HTMLDialogElement).showModal();
   $("#palQ", HTMLInputElement).focus();
 }
-$("#palQ", HTMLInputElement).oninput = () => {
+$("#palQ", HTMLInputElement).addEventListener("input", () => {
   state.palIndex = 0;
   drawPalette();
-};
-$("#palQ", HTMLInputElement).onkeydown = (event) => {
+});
+$("#palQ", HTMLInputElement).addEventListener("keydown", (event) => {
   const items = palItems();
   switch (event.key) {
     case "ArrowDown": {
@@ -2454,7 +2458,7 @@ $("#palQ", HTMLInputElement).onkeydown = (event) => {
       break;
     }
   }
-};
+});
 
 // ================= chrome =================
 function toggleTheme(): void {
@@ -2468,11 +2472,11 @@ async function toggleOverview(): Promise<void> {
   if (state.dash) await loadProjects();
   render();
 }
-$("#theme", HTMLElement).onclick = toggleTheme;
-$("#search", HTMLElement).onclick = openPalette;
-$("#overview", HTMLElement).onclick = () => {
+$("#theme", HTMLElement).addEventListener("click", toggleTheme);
+$("#search", HTMLElement).addEventListener("click", openPalette);
+$("#overview", HTMLElement).addEventListener("click", () => {
   void toggleOverview();
-};
+});
 
 addEventListener("keydown", (event) => {
   const isTyping =
