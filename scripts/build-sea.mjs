@@ -52,7 +52,14 @@ const resolvePackageBin = async (packageJsonPath, packageName, binName) => {
   throw new Error(`Could not find ${binName} bin in ${packageName}/package.json`);
 };
 
-await run("npm", ["run", "build"]);
+// The steps of `npm run build`, run by this Node: under Windows Node, npm is npm.cmd and a plain
+// spawn cannot start it.
+await run(process.execPath, [
+  path.join(root, "node_modules", "typescript", "bin", "tsc"),
+  "-p",
+  "tsconfig.build.json",
+]);
+await run(process.execPath, [path.join(root, "scripts", "copy-gameplan-app.mjs")]);
 await mkdir(seaDirectory, { recursive: true });
 
 const appHtml = await readFile(path.join(outputDirectory, "app.html"), "utf8");

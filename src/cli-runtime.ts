@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { ChildProcess, ExecFileException } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import type * as http from "node:http";
 import path from "node:path";
@@ -68,7 +69,11 @@ export interface BrowserPlatform {
 /**
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export type LaunchCommand = (command: string, commandArguments: readonly string[]) => void;
+export type LaunchCommand = (
+  command: string,
+  commandArguments: readonly string[],
+  onError: (error: ExecFileException) => void,
+) => void;
 
 /**
 A rejected command line. Reported on stderr with an exit code, never as a stack trace.
@@ -204,18 +209,38 @@ export const currentBrowserPlatform = (): BrowserPlatform => ({
   platform: process.platform,
 });
 
-const spawnDetached: LaunchCommand = (command, commandArguments) => {
-  execFile(command, commandArguments, () => {
-    // best effort; the URL is printed regardless
+/**
+Starts the command without waiting on it; a failure goes to `onError`, never a throw.
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
+export const spawnDetached = (
+  command: string,
+  commandArguments: readonly string[],
+  onError: (error: ExecFileException) => void,
+): ChildProcess =>
+  execFile(command, commandArguments, (error) => {
+    if (error) onError(error);
   });
+
+const ignoreLaunchError = (): void => {
+  // best effort; the URL is printed regardless
 };
 
 /**
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export const openBrowser = (url: string, launch: LaunchCommand = spawnDetached): void => {
-  const opener = detectBrowserOpener(url, currentBrowserPlatform());
-  launch(opener.command, opener.args);
+export const openBrowser = (
+  url: string,
+  launch: LaunchCommand = spawnDetached,
+  target: BrowserPlatform = currentBrowserPlatform(),
+): void => {
+  const opener = detectBrowserOpener(url, target);
+  launch(opener.command, opener.args, (error) => {
+    // wslview is an optional package under WSL; the Windows shell is always reachable.
+    if (opener.command !== "wslview" || error.code !== "ENOENT") return;
+    const windows = detectBrowserOpener(url, { isWsl: false, platform: "win32" });
+    launch(windows.command, windows.args, ignoreLaunchError);
+  });
 };
 
 const listenOnce = async (server: http.Server, port: number): Promise<void> =>

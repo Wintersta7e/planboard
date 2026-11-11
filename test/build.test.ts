@@ -177,3 +177,18 @@ describe("server build and package", () => {
     expect(missing).toStrictEqual([]);
   });
 });
+
+// Windows Node finds npm only as npm.cmd, which needs a shell; Node itself is always at hand.
+describe("executable build", () => {
+  it("runs every build step with the Node that runs it", () => {
+    expect.hasAssertions();
+
+    const script = readFileSync(path.join(ROOT, "scripts", "build-sea.mjs"), "utf8");
+    const spawned = Array.from(script.matchAll(/\brun\(([^,\s]+),/g), (match) => match[1]);
+
+    expect(spawned.length).toBeGreaterThan(0);
+    expect(spawned.filter((command) => command !== "process.execPath")).toStrictEqual([]);
+    expect(script).toContain('"typescript", "bin", "tsc"');
+    expect(script).toContain('"copy-gameplan-app.mjs"');
+  });
+});

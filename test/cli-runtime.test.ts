@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type * as http from "node:http";
@@ -17,9 +18,10 @@ import {
   PortUnavailableError,
   runGameplanCli,
   runGameplanEntry,
+  spawnDetached,
   UsageError,
 } from "../src/cli-runtime.js";
-import type { GameplanCliResult } from "../src/cli-runtime.js";
+import type { BrowserPlatform, GameplanCliResult, LaunchCommand } from "../src/cli-runtime.js";
 import { busyPort, closeHttpServer, freePort, temporaryDirectory } from "./helpers.js";
 
 const APP_HTML = "<!doctype html><title>gameplan</title>";
@@ -278,6 +280,81 @@ describe("browser opener", () => {
     });
 
     expect(launched).toStrictEqual([detectBrowserOpener(SERVED_URL, currentBrowserPlatform())]);
+  });
+
+  // Each launch fails with the code queued for it; the list records what was tried.
+  const failingLauncher = (
+    codes: (string | undefined)[],
+  ): { launch: LaunchCommand; tried: string[][] } => {
+    const tried: string[][] = [];
+    const launch: LaunchCommand = (command, commandArguments, onError) => {
+      tried.push([command, ...commandArguments]);
+      const code = codes.shift();
+      if (code !== undefined) onError(Object.assign(new Error(code), { code }));
+    };
+    return { launch, tried };
+  };
+
+  // Ubuntu on WSL ships without wslview; the Windows shell is always reachable through interop.
+  it("falls back to the Windows shell when WSL has no wslview", () => {
+    expect.hasAssertions();
+
+    const { launch, tried } = failingLauncher(["ENOENT"]);
+    openBrowser(SERVED_URL, launch, { isWsl: true, platform: "linux" });
+
+    expect(tried).toStrictEqual([
+      ["wslview", SERVED_URL],
+      ["cmd.exe", "/c", "start", "", SERVED_URL],
+    ]);
+  });
+
+  it("stops quietly when the Windows shell is missing too", () => {
+    expect.hasAssertions();
+
+    const { launch, tried } = failingLauncher(["ENOENT", "ENOENT"]);
+
+    expect(() => {
+      openBrowser(SERVED_URL, launch, { isWsl: true, platform: "linux" });
+    }).not.toThrow();
+    expect(tried).toHaveLength(2);
+  });
+
+  it.each<[string, BrowserPlatform, string | undefined]>([
+    ["wslview ran and failed", { isWsl: true, platform: "linux" }, "1"],
+    ["wslview opened the page", { isWsl: true, platform: "linux" }, undefined],
+    ["xdg-open is missing outside WSL", { isWsl: false, platform: "linux" }, "ENOENT"],
+  ])("tries nothing else when %s", (_case, target, code) => {
+    expect.hasAssertions();
+
+    const { launch, tried } = failingLauncher([code]);
+    openBrowser(SERVED_URL, launch, target);
+
+    expect(tried).toHaveLength(1);
+  });
+
+  it("reports a command that cannot start instead of throwing", async () => {
+    expect.hasAssertions();
+
+    const code = await new Promise<unknown>((resolve) => {
+      spawnDetached("gameplan-no-such-opener", [SERVED_URL], (error) => {
+        resolve(error.code);
+      });
+    });
+
+    expect(code).toBe("ENOENT");
+  });
+
+  it("reports nothing when the command succeeds", async () => {
+    expect.hasAssertions();
+
+    const errors: unknown[] = [];
+    const child = spawnDetached(process.execPath, ["-e", ""], (error) => {
+      errors.push(error);
+    });
+    // execFile reports on the same close event, registered before this listener.
+    await once(child, "close");
+
+    expect(errors).toStrictEqual([]);
   });
 });
 
