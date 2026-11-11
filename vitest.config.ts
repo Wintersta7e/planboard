@@ -22,5 +22,7 @@ export default defineConfig({
       },
     },
     include: ["test/**/*.test.ts"],
+    // A test that passes only after another one has run fails here instead of hiding.
+    sequence: { shuffle: true },
   },
 });

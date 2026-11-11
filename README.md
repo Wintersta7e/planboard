@@ -79,19 +79,37 @@ scripts call package entry files directly instead of relying on `node_modules/.b
 ## Development
 
 The browser source is separated by responsibility: `src/app.html` contains markup, `src/app.css`
-contains presentation, `src/app/main.js` coordinates the UI, and the other modules in `src/app/`
+contains presentation, `src/app/main.ts` coordinates the UI, and the other modules in `src/app/`
 hold reusable typed model logic. The build bundles and inlines those assets into the single offline `dist/app.html`.
 
 From this repository:
 
 ```bash
 npm install --no-bin-links
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
+npm run check
+```
+
+`npm run check` runs every gate in order and stops at the first one that fails. Each one also runs
+on its own:
+
+```bash
+npm run format:check # Prettier
+npm run lint         # ESLint over the TypeScript and scripts
+npm run lint:css     # stylelint over src/app.css
+npm run typecheck    # the server, the browser app and the end-to-end suite
+npm run knip         # unused files, exports and dependencies
+npm run depcruise    # import boundaries and cycles
+npm run jscpd        # copy-pasted code
+npm test             # unit tests with coverage, in a shuffled order
 npm run build
+npm run e2e          # browser tests against the built dist/app.html
+```
+
+Outside `check`:
+
+```bash
 npm run build:sea
+npm run build:sea:win
 npm run audit
 ```
 

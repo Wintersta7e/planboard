@@ -301,3 +301,82 @@ describe("hygiene gates", () => {
     }).toMatchObject({ status: 0, warnings: [] });
   }, 120_000);
 });
+
+// The order matters: cheap static gates first, the build before the browser suite that serves it.
+const CHECK_STEPS = [
+  "format:check",
+  "lint",
+  "lint:css",
+  "typecheck",
+  "knip",
+  "depcruise",
+  "jscpd",
+  "test",
+  "build",
+  "e2e",
+];
+
+// Runs the real check script with a stand-in npm that records each step and fails the named one.
+const runCheck = async (failing: string): Promise<{ ran: string[]; status: number | null }> => {
+  const manifest = JSON.parse(readRepositoryFile("package.json")) as {
+    scripts: Record<string, string>;
+  };
+  const directory = await temporaryDirectory();
+  const log = path.join(directory, "steps.log");
+  await writeFile(
+    path.join(directory, "npm"),
+    '#!/bin/sh\necho "$2" >> "$STEPS_LOG"\n[ "$2" != "$FAILING_STEP" ]\n',
+    { mode: 0o755 },
+  );
+  await writeFile(log, "");
+  // The shell npm itself runs scripts with; the stand-in is found through PATH, as npm would be.
+  const { status } = spawnSync("/bin/sh", ["-c", manifest.scripts["check"] ?? "exit 9"], {
+    env: {
+      ...process.env,
+      FAILING_STEP: failing,
+      PATH: `${directory}${path.delimiter}${process.env["PATH"] ?? ""}`,
+      STEPS_LOG: log,
+    },
+  });
+  const steps = await readFile(log, "utf8");
+  return { ran: steps.split("\n").filter(Boolean), status };
+};
+
+describe("the one check command", () => {
+  it("chains every gate in order", () => {
+    expect.hasAssertions();
+
+    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
+      scripts: Record<string, string>;
+    };
+
+    expect(manifest.scripts["check"]).toBe(
+      CHECK_STEPS.map((step) => `npm run ${step}`).join(" && "),
+    );
+  });
+
+  it.each(CHECK_STEPS)("stops with a non-zero exit at a failing %s", async (failing) => {
+    expect.hasAssertions();
+
+    const { ran, status } = await runCheck(failing);
+
+    expect({ ran, status }).toStrictEqual({
+      ran: CHECK_STEPS.slice(0, CHECK_STEPS.indexOf(failing) + 1),
+      status: 1,
+    });
+  });
+
+  it("runs every gate and exits 0 when all of them pass", async () => {
+    expect.hasAssertions();
+    await expect(runCheck("")).resolves.toStrictEqual({ ran: CHECK_STEPS, status: 0 });
+  });
+
+  // Order-dependent tests show up as failures in some runs instead of hiding behind a fixed order.
+  it("runs the unit tests in a shuffled order", async () => {
+    expect.hasAssertions();
+
+    const { default: config } = await import("../vitest.config.js");
+
+    expect(config.test?.sequence?.shuffle).toBe(true);
+  });
+});
