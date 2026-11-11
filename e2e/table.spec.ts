@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 
-import { expect, readJson, seedRows, test } from "./fixtures.js";
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "beta", f3: "live", id: "fe1" },
@@ -64,4 +64,28 @@ test("a link to a sheet whose columns were all deleted draws with nothing to pic
   const link = page.getByRole("combobox", { exact: true, name: "Character" });
   await expect(link.locator("option")).toHaveText(["—"]);
   await expect(page.locator("#main tbody .refchip")).toHaveClass("refchip dangling");
+});
+
+test("a link picker lists its sheet's rows only once it is focused", async ({ board, page }) => {
+  const names = ["N0", "N1", "N2", "N3", "N4"];
+  await seedRows(board, {
+    features: names.map((name, k) => ({ f1: name, f4: names[k - 1] ?? "", id: `fe${String(k)}` })),
+  });
+  await page.goto(board.url);
+  const link = (rowId: string) =>
+    page.locator(`#main tbody tr[data-row-id="${rowId}"] select[aria-label="Blocked by"]`);
+
+  // Until then each picker holds only what it shows, so a render costs one option per cell.
+  await expect(link("fe0").locator("option")).toHaveText(["—"]);
+  await expect(link("fe4").locator("option")).toHaveText(["—", "N3"]);
+  await expect(link("fe4")).toHaveValue("N3");
+
+  await link("fe4").focus();
+  await expect(link("fe4").locator("option")).toHaveText(["—", ...names]);
+  await expect(link("fe4")).toHaveValue("N3");
+  await link("fe4").selectOption("N1");
+  await saved(page);
+  const data = await readJson(board);
+  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows;
+  expect(rows?.map((row) => row["f4"])).toEqual(["", "N0", "N1", "N2", "N1"]);
 });

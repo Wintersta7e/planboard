@@ -803,10 +803,17 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
   chip.append(document.createTextNode(textOr(v, "link…")));
   chip.title = referenceTitle(v, c, target, isDangling, warnState);
 
+  // Every ref cell listing every target row made each render quadratic in the rows, so the
+  // picker holds only its own value until it is focused, which opening it by mouse or key does.
   const picker = element("select");
-  picker.append(new Option("—", ""));
-  for (const o of values) picker.append(new Option(o, o));
-  picker.value = String(v);
+  const fill = (options: string[]): void => {
+    picker.replaceChildren(new Option("—", ""), ...options.map((o) => new Option(o, o)));
+    picker.value = String(v);
+  };
+  fill(isDangling || !v ? [] : [linkText(v)]);
+  picker.addEventListener("focus", () => {
+    fill(values);
+  });
   picker.setAttribute("aria-label", c.name);
   picker.addEventListener("change", () => {
     mutate(() => {
