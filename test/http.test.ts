@@ -1167,18 +1167,22 @@ describe("/api/projects via POST", () => {
   it.skipIf(isWindows)("rejects a directory it cannot write into with 400", async () => {
     expect.hasAssertions();
 
-    const { dir, url } = await startServer();
+    const { dir, registryPath, url } = await startServer();
     const projectDirectory = path.join(dir, "ReadOnly");
     await mkdir(projectDirectory, { mode: 0o555 });
     // Restore write access afterwards so the temp-dir cleanup can remove it.
     onTestFinished(async () => {
       await chmod(projectDirectory, 0o755);
     });
+    const registryBefore = await readFile(registryPath, "utf8");
 
     const response = await postProject(url, projectDirectory);
 
     expect(response.status).toBe(400);
-    expect(parseJson(await response.text())).toHaveProperty("error");
+    // A named error, not the system's message with the board's path in it.
+    await expect(response.json()).resolves.toStrictEqual({ error: "dir is not writable" });
+    await expect(readFile(registryPath, "utf8")).resolves.toBe(registryBefore);
+    await expect(readdir(projectDirectory)).resolves.toStrictEqual([]);
   });
 });
 

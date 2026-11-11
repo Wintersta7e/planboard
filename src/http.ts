@@ -369,7 +369,12 @@ const createBoardIfMissing = async (
       return "existing";
     }
 
-    throw error;
+    // The system's message names the board's full path; the reply carries a named error instead.
+    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+      throw new Error("dir is not writable", { cause: error });
+    }
+
+    throw new Error("could not create gameplan.json", { cause: error });
   }
 };
 

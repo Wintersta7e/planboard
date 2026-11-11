@@ -1,8 +1,11 @@
 import * as fs from "node:fs/promises";
+import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { readBrowseTarget, readProjectDirectory } from "../src/http.js";
+import { createGameplanServer, readBrowseTarget, readProjectDirectory } from "../src/http.js";
+import { registerProject } from "../src/projects.js";
+import { listenOnEphemeralPort, temporaryDirectory } from "./helpers.js";
 
 // EPERM cannot be provoked from an unprivileged test, so stat() is made to fail with it. Every
 // export stays a spy on the real function until a test says otherwise.
@@ -45,5 +48,78 @@ describe("a stat() refused with EPERM", () => {
     await expect(readProjectDirectory({ dir: "/somewhere" })).rejects.toThrow(
       "EIO: system message",
     );
+  });
+});
+
+interface RefusedCreate {
+  body: unknown;
+  projectDirectory: string;
+  registryAfter: string;
+  registryBefore: string;
+  status: number;
+}
+
+// The next writeFile() a project create makes is the new board's; ENOSPC and EPERM cannot be
+// provoked on demand, so that one call fails with the code instead.
+const postProjectWhenCreateFails = async (code: string): Promise<RefusedCreate> => {
+  const directory = await temporaryDirectory();
+  const registryPath = path.join(directory, "registry", "projects.json");
+  const filePath = path.join(directory, "gameplan.json");
+  await registerProject(filePath, registryPath);
+  const server = createGameplanServer({
+    appHtml: "<!doctype html><title>gameplan</title>",
+    filePath,
+    onCreated: () => {
+      // This request never creates the default board.
+    },
+    projectName: "DemoGame",
+    registryPath,
+  });
+  const { url } = await listenOnEphemeralPort(server);
+  const projectDirectory = path.join(directory, "Refused");
+  await fs.mkdir(projectDirectory);
+  const registryBefore = await fs.readFile(registryPath, "utf8");
+  const error = Object.assign(
+    new Error(`${code}: system message, open '${projectDirectory}/gameplan.json'`),
+    { code },
+  );
+  vi.mocked(fs.writeFile).mockRejectedValueOnce(error);
+
+  const response = await fetch(`${url}/api/projects`, {
+    body: JSON.stringify({ dir: projectDirectory }),
+    headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+
+  return {
+    body: await response.json(),
+    projectDirectory,
+    registryAfter: await fs.readFile(registryPath, "utf8"),
+    registryBefore,
+    status: response.status,
+  };
+};
+
+describe("a board create refused by the filesystem", () => {
+  it("answers EPERM with the not-writable error and registers nothing", async () => {
+    expect.hasAssertions();
+
+    const result = await postProjectWhenCreateFails("EPERM");
+
+    expect(result.status).toBe(400);
+    expect(result.body).toStrictEqual({ error: "dir is not writable" });
+    expect(result.registryAfter).toBe(result.registryBefore);
+    await expect(fs.readdir(result.projectDirectory)).resolves.toStrictEqual([]);
+  });
+
+  it("answers any other errno with a named error, never the system's message", async () => {
+    expect.hasAssertions();
+
+    const result = await postProjectWhenCreateFails("ENOSPC");
+
+    expect(result.status).toBe(400);
+    expect(result.body).toStrictEqual({ error: "could not create gameplan.json" });
+    expect(result.registryAfter).toBe(result.registryBefore);
+    await expect(fs.readdir(result.projectDirectory)).resolves.toStrictEqual([]);
   });
 });
