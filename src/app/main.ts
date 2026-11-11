@@ -2352,10 +2352,12 @@ $("#palQ", HTMLInputElement).onkeydown = (e) => {
 
 /* ================= chrome ================= */
 function toggleTheme(): void {
+  if (!DB) return; // the repaint below draws the board, so the button waits until it loads
   document.documentElement.dataset["theme"] = DARK ? "light" : "dark";
   render(); // re-reads --dark, then repaints every hue-derived colour for the new theme
 }
 async function toggleOverview(): Promise<void> {
+  if (!DB) return; // the overview summarises the board, so it waits until the board loads
   dash = !dash;
   if (dash) await loadProjects();
   render();

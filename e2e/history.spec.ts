@@ -59,6 +59,36 @@ test("the palette waits for the board instead of failing", async ({ board, page 
   await expect(palette.getByRole("button", { name: /New row/ })).toBeVisible();
 });
 
+test("the theme and overview buttons wait for the board instead of failing", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: FEATURES });
+  const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
+  await page.route("**/api/data", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const loading = page.waitForRequest("**/api/data");
+  await page.goto(board.url, { waitUntil: "domcontentloaded" });
+  await loading;
+  const root = page.locator("html");
+  const overview = page.locator("#overview");
+
+  // Before the board arrives both buttons do nothing, as the palette and undo do.
+  await page.locator("#theme").click();
+  await overview.click();
+  await expect(root).not.toHaveAttribute("data-theme");
+  await expect(overview).not.toHaveClass(/\bon\b/);
+
+  release(true);
+  await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await page.locator("#theme").click();
+  await expect(root).toHaveAttribute("data-theme", /^(light|dark)$/);
+  await overview.click();
+  await expect(overview).toHaveClass(/\bon\b/);
+});
+
 test("undo puts the previous value back on screen and on disk", async ({ board, page }) => {
   await seedRows(board, { features: FEATURES });
   await page.goto(board.url);
