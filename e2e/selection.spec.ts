@@ -90,3 +90,41 @@ test("a row whose id is __proto__ can be selected and bulk-edited alone", async 
     { f1: "Boss one", f3: "live", id: "__proto__" },
   ]);
 });
+
+test("a filter drops the selected rows it hides, so bulk actions touch only drawn rows", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+
+  await page.locator(grip("fe1")).click();
+  await page.locator(grip("fe2")).click();
+  await page.locator(grip("fe3")).click();
+  await expect(page.locator("#bulk .count")).toHaveText("3 selected");
+  await page.getByRole("textbox", { name: "Filter Features" }).fill("arena");
+  await expect(page.locator("#main tbody tr")).toHaveCount(2);
+  await expect(page.locator("#bulk .count")).toHaveText("1 selected");
+
+  const rows = await setSelectedLive(board, page);
+  expect(rows?.filter((row) => row["f3"] === "live").map((row) => row.id)).toEqual(["fe1"]);
+
+  // Clearing the filter brings the hidden rows back unselected.
+  await page.getByRole("button", { name: "✕", exact: true }).click();
+  await expect(page.locator("#main tbody tr.picked")).toHaveCount(1);
+  await page.locator("#bulk button.danger").click();
+  await saved(page);
+  const data = await readJson(board);
+  const left = data.sheets.find((sheet) => sheet.id === "features")?.rows;
+  expect(left?.map((row) => row.id)).toEqual(["fe2", "fe3", "fe4", "fe5", "fe6"]);
+});
+
+test("a filter that matches nothing leaves no selection behind", async ({ board, page }) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+
+  await page.locator(grip("fe2")).click();
+  await page.getByRole("textbox", { name: "Filter Features" }).fill("nothing like this");
+  await expect(page.locator("#main tbody tr")).toHaveCount(0);
+  await expect(page.locator("#bulk")).toHaveCount(0);
+});

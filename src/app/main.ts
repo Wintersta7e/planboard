@@ -986,11 +986,20 @@ function tableRow(
 
 function renderTable(c: Caps, main: HTMLElement): void {
   const s = c.s;
+  const rows = tableRows(s);
+  // A selected row the filter hides would still take bulk actions it is not shown under.
+  if (state.sel) {
+    const kept: Selection = new Set();
+    for (const { row } of rows) if (state.sel.has(row.id)) kept.add(row.id);
+    if (kept.size < state.sel.size) {
+      storeSel(kept);
+      state.selAnchor = undefined;
+    }
+  }
 
   if (state.sel) main.append(bulkBar(c));
 
   const panel = element("div", "panel");
-  const rows = tableRows(s);
 
   if (rows.length === 0) {
     emptyTable(s, panel);
