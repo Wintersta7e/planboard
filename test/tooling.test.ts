@@ -506,3 +506,124 @@ describe("mutation testing", () => {
     );
   });
 });
+
+const CI_WORKFLOW = ".github/workflows/ci.yml";
+
+const CI_JOBS = ["verify", "mutation", "security", "workflows", "ci-ok"] as const;
+
+// One job's lines, from its key under `jobs:` up to the next job or top-level key.
+const jobBlock = (workflow: string, job: string): string => {
+  const lines = workflow.split("\n");
+  const start = lines.indexOf(`  ${job}:`);
+  if (start === -1) return "";
+  const end = lines.findIndex((line, index) => index > start && /^ {0,2}\S/.test(line));
+  return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+};
+
+// The pieces a pattern cuts the text into, less one: how many times it occurs.
+const countOf = (text: string, pattern: RegExp): number => text.split(pattern).length - 1;
+
+describe("the CI workflow", () => {
+  // A tag can be moved to other code after review; a commit SHA cannot.
+  it("pins every action to a full commit SHA with its version beside it", () => {
+    expect.hasAssertions();
+
+    const workflows = globSync(".github/workflows/*.yml", { cwd: ROOT });
+    const uses = workflows.flatMap((file) =>
+      readRepositoryFile(file)
+        .split("\n")
+        .filter((line) => /^\s*(?:- )?uses:/.test(line)),
+    );
+
+    expect(workflows).toContain(CI_WORKFLOW);
+    expect(uses.length).toBeGreaterThan(0);
+
+    for (const line of uses) {
+      expect(line).toMatch(/uses: [\w./-]+@[\da-f]{40} # v\d+\.\d+\.\d+$/);
+    }
+  });
+
+  it("grants nothing by default, cancels superseded runs and installs from the lockfile", () => {
+    expect.hasAssertions();
+
+    const workflow = readRepositoryFile(CI_WORKFLOW);
+
+    expect(workflow).toMatch(/^permissions: \{\}$/m);
+    expect(workflow).toMatch(/^concurrency:\n(?: {2}.*\n)*? {2}cancel-in-progress: true$/m);
+    expect(workflow).toContain("npm ci");
+    expect(workflow).not.toContain("npm install");
+  });
+
+  it("bounds every job, scopes its permissions and drops the checkout token", () => {
+    expect.hasAssertions();
+
+    const workflow = readRepositoryFile(CI_WORKFLOW);
+
+    for (const job of CI_JOBS) {
+      const block = jobBlock(workflow, job);
+
+      // A failure prints the block, whose first line names the job.
+      expect(block).toMatch(/^ {4}timeout-minutes: \d+$/m);
+      expect(block).toMatch(/^ {4}permissions:/m);
+    }
+
+    expect(countOf(workflow, /uses: actions\/checkout@/g)).toBeGreaterThan(0);
+    expect(countOf(workflow, /persist-credentials: false/g)).toBe(
+      countOf(workflow, /uses: actions\/checkout@/g),
+    );
+  });
+
+  it("runs every gate in its own job", () => {
+    expect.hasAssertions();
+
+    const workflow = readRepositoryFile(CI_WORKFLOW);
+    const verify = jobBlock(workflow, "verify");
+    const security = jobBlock(workflow, "security");
+
+    expect(verify).toMatch(/npx playwright install --with-deps chromium\n[\s\S]*npm run check/);
+    expect(jobBlock(workflow, "mutation")).toContain("npm run mutation");
+    expect(security).toContain("npm run audit");
+    expect(security).toMatch(/osv-scanner scan/);
+    expect(security).toMatch(/gitleaks (?:detect|git)/);
+  });
+
+  // The aggregate is the one required check: it must run even when a job it needs failed, and it
+  // must then fail itself, or a red job would leave the branch mergeable.
+  it("fails the aggregate job unless every other job succeeded", () => {
+    expect.hasAssertions();
+
+    const block = jobBlock(readRepositoryFile(CI_WORKFLOW), "ci-ok");
+    const needs = /^ {4}needs: \[(?<jobs>[^\]]*)\]$/m.exec(block)?.groups?.["jobs"] ?? "";
+
+    expect(needs.split(",").map((job) => job.trim())).toStrictEqual(
+      CI_JOBS.filter((job) => job !== "ci-ok"),
+    );
+    expect(block).toMatch(/^ {4}if: always\(\)$/m);
+    expect(block).toContain("needs.*.result");
+    expect(block).toMatch(/"success"/);
+    expect(block).toMatch(/exit 1/);
+  });
+
+  it("lints the workflows with actionlint and zizmor at exact, verified versions", () => {
+    expect.hasAssertions();
+
+    const block = jobBlock(readRepositoryFile(CI_WORKFLOW), "workflows");
+
+    expect(block).toMatch(/ACTIONLINT_VERSION: \d+\.\d+\.\d+$/m);
+    expect(block).toMatch(/ZIZMOR_VERSION: \d+\.\d+\.\d+$/m);
+    expect(countOf(block, /sha256sum --check --strict/g)).toBe(2);
+    expect(block).toMatch(/^ {8}run: actionlint$/m);
+    expect(block).toMatch(/^ {8}run: zizmor \.github\/$/m);
+  });
+
+  it("has Dependabot update npm and the actions, grouped and after a cooldown", () => {
+    expect.hasAssertions();
+
+    const config = readRepositoryFile(".github/dependabot.yml");
+
+    expect(config).toMatch(/package-ecosystem: npm$/m);
+    expect(config).toMatch(/package-ecosystem: github-actions$/m);
+    expect(countOf(config, /^ {4}groups:$/gm)).toBe(2);
+    expect(countOf(config, /^ {4}cooldown:\n {6}default-days: 7$/gm)).toBe(2);
+  });
+});

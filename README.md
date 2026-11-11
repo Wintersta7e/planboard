@@ -142,5 +142,8 @@ WSL produces a Linux executable; run the same command under Windows Node to prod
 
 ## CI
 
-CI runs install, Prettier check, lint, typecheck, tests with coverage, build, `npm audit`, OSV
-Scanner, and Gitleaks.
+CI installs with `npm ci` and runs four jobs: `verify` (`npm run check`, end-to-end tests
+included), `mutation` (`npm run mutation`), `security` (`npm audit`, OSV Scanner, Gitleaks) and
+`workflows` (actionlint, zizmor). `ci-ok` fails unless all four succeeded, so it is the one check a
+branch rule needs. Actions are pinned to commit SHAs and the scanners to checksummed releases;
+Dependabot proposes npm and action updates weekly, grouped, a week after each release.
