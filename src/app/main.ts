@@ -1301,10 +1301,9 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     .filter((x) => x !== sc && x !== pt && (x.type === "select" || x.type === "check"))
     .slice(0, 3);
 
-  const column = (value: string, label: string): HTMLDivElement => {
+  const column = (value: string, label: string, cards: Row[]): HTMLDivElement => {
     const sw = swatch(value);
     const col = element("div", "bcol");
-    const cards = rows.filter((r) => (r[sc.id] ?? "") === value);
 
     const head = element("div", "bhead");
     const dot = element("span", "dot");
@@ -1345,7 +1344,8 @@ function renderBoard(c: Caps, main: HTMLElement): void {
       const id = (state.dragId ?? "") || present(event.dataTransfer).getData("text/plain");
       const row = s.rows.find((x) => x.id === id);
       state.dragId = undefined;
-      if (row) {
+      // A card already here stays as it is: in the trailing column that keeps a stray state.
+      if (row && !cards.includes(row)) {
         mutate(() => {
           row[sc.id] = value;
         });
@@ -1355,9 +1355,15 @@ function renderBoard(c: Caps, main: HTMLElement): void {
   };
 
   const stateOptions = sc.options ?? [];
-  for (const o of stateOptions) board.append(column(o, o));
-  const states = rows.map((r) => r[sc.id]);
-  if (states.some((v) => !v)) board.append(column("", "· unassigned"));
+  const isIn = (r: Row, o: string): boolean => (r[sc.id] ?? "") === o;
+  for (const o of stateOptions) {
+    const cards = rows.filter((r) => isIn(r, o));
+    board.append(column(o, o, cards));
+  }
+  // Every row no option column holds -- no state, or one the options no longer list -- so that
+  // no card silently drops off the board. A card dropped here loses its state.
+  const others = rows.filter((r) => stateOptions.every((o) => !isIn(r, o)));
+  if (others.length > 0) board.append(column("", "—", others));
   main.append(board);
 }
 
@@ -1373,18 +1379,17 @@ function renderDay(c: Caps, main: HTMLElement): void {
   box.id = "day";
   const grid = `display:grid;grid-template-columns:170px repeat(${String(c.slotCols.length)},minmax(122px,1fr))`;
 
-  const days = dayCol.options ?? [];
-  for (const day of days) {
-    const rows = visible(s).filter((r) => or(r[dayCol.id], "") === day);
-    if (rows.length === 0) continue;
-
+  // `day` is "" for the rows on no listed day.
+  const section = (day: string, rows: Row[]): void => {
     const sec = element("div", "dsec");
     const head = element("div", "dhead");
     const pill = element("span", "chip");
-    pill.textContent = day;
+    pill.textContent = day || "unscheduled";
     paint(pill, day);
     head.append(pill);
-    head.append(element("span", "count", `${String(rows.length)} scheduled`));
+    head.append(
+      element("span", "count", `${String(rows.length)} ${day ? "scheduled" : "without a day"}`),
+    );
     sec.append(head);
 
     const panel = element("div", "panel");
@@ -1425,7 +1430,18 @@ function renderDay(c: Caps, main: HTMLElement): void {
     }
     sec.append(panel);
     box.append(sec);
+  };
+
+  const days = dayCol.options ?? [];
+  const shown = visible(s);
+  const isOn = (r: Row, day: string): boolean => or(r[dayCol.id], "") === day;
+  for (const day of days) {
+    const onDay = shown.filter((r) => isOn(r, day));
+    if (onDay.length > 0) section(day, onDay);
   }
+  // No day, or one the options no longer list: still shown, so that no row silently drops out.
+  const unscheduled = shown.filter((r) => days.every((day) => !isOn(r, day)));
+  if (unscheduled.length > 0) section("", unscheduled);
   main.append(box);
 }
 
