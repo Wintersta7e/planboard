@@ -11,13 +11,15 @@ export default defineConfig({
       // A ratchet, not a target: these sit just under what the suite reaches today, so a drop
       // fails `npm test` (and CI) instead of going unnoticed. Raise them, never lower them.
       thresholds: {
-        branches: 94,
-        functions: 94,
-        lines: 98,
-        statements: 98,
-        // The seam the UI talks to, and the store that holds the only copy of the plan. Pinned
-        // per file so a large well-covered file cannot mask a regression in either.
-        "src/http.ts": { branches: 90, functions: 100, lines: 97, statements: 97 },
+        branches: 97,
+        functions: 98,
+        lines: 99,
+        statements: 99,
+        // The seam the UI talks to, the store that holds the only copy of the plan, and the row
+        // tree the browser app shares. Pinned per file so a large well-covered file cannot mask a
+        // regression in any of them.
+        "src/app/tree.ts": { branches: 100, functions: 100, lines: 100, statements: 100 },
+        "src/http.ts": { branches: 96, functions: 100, lines: 99, statements: 99 },
         "src/store.ts": { branches: 100, functions: 100, lines: 100, statements: 100 },
       },
     },

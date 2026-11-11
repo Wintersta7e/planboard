@@ -399,7 +399,39 @@ describe("the one check command", () => {
 
     expect(config.test?.sequence?.shuffle).toBe(true);
   });
+
+  // The coverage thresholds are a ratchet: these are the values it started from, and none may
+  // ever drop below them. The tree helpers are shared with the browser app and pinned on their own.
+  it("keeps every coverage threshold at or above where the ratchet started", async () => {
+    expect.hasAssertions();
+
+    const { default: config } = await import("../vitest.config.js");
+    const thresholds = config.test?.coverage?.thresholds as Record<string, CoverageFloors> &
+      CoverageFloors;
+
+    for (const metric of COVERAGE_METRICS) {
+      expect(thresholds[metric]).toBeGreaterThanOrEqual(COVERAGE_FLOORS_AT_START.global[metric]);
+
+      for (const file of ["src/http.ts", "src/store.ts"] as const) {
+        expect(thresholds[file]?.[metric]).toBeGreaterThanOrEqual(
+          COVERAGE_FLOORS_AT_START[file][metric],
+        );
+      }
+    }
+
+    expect(thresholds["src/app/tree.ts"]?.branches).toBeGreaterThanOrEqual(thresholds.branches);
+  });
 });
+
+const COVERAGE_METRICS = ["branches", "functions", "lines", "statements"] as const;
+
+type CoverageFloors = Record<(typeof COVERAGE_METRICS)[number], number>;
+
+const COVERAGE_FLOORS_AT_START = {
+  global: { branches: 94, functions: 94, lines: 98, statements: 98 },
+  "src/http.ts": { branches: 90, functions: 100, lines: 97, statements: 97 },
+  "src/store.ts": { branches: 100, functions: 100, lines: 100, statements: 100 },
+} satisfies Record<string, CoverageFloors>;
 
 // The suites that only drive the tools themselves: they exercise nothing in src, so a mutant can
 // never change their result and running them per mutant is wasted time.
