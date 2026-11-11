@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 
 import type { GameplanFile } from "../src/types.js";
-import { expect, readJson, test } from "./fixtures.js";
+import { expect, readJson, seedRows, test } from "./fixtures.js";
 
 // A sheet that links to itself but has no select column, so it has no state to read. Its note
 // column's id is the text a missing column id turns into when used as a key.
@@ -34,4 +34,30 @@ test("the graph of a sheet without a state column marks every blocker as not don
   const edges = graph.locator("svg path");
   await expect(edges).toHaveCount(1);
   await expect(edges).toHaveAttribute("stroke", "var(--block)");
+});
+
+test("Object.prototype names as row ids or blocker names do not move graph nodes", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Build", id: "constructor" },
+      { f1: "Ship", f4: "Build", id: "fe2" },
+      { f1: "Polish", f4: "toString", id: "fe3" },
+    ],
+  });
+  await page.goto(board.url);
+
+  await page.getByRole("button", { name: "⋔ graph" }).click();
+  const graph = page.locator("#graphwrap");
+  // Build and Polish start the chain (Polish names no row), Ship waits one step behind Build.
+  const node = (name: string) => graph.locator(".node", { hasText: name });
+  await expect(node("Build")).toHaveCSS("left", "12px");
+  await expect(node("Polish")).toHaveCSS("left", "12px");
+  await expect(node("Polish")).toHaveCSS("top", "88px");
+  await expect(node("Ship")).toHaveCSS("left", "262px");
+  const edges = graph.locator("svg path");
+  await expect(edges).toHaveCount(1);
+  await expect(edges).toHaveAttribute("d", "M 206 41 C 234 41, 234 41, 262 41");
 });

@@ -1,4 +1,4 @@
-import { expect, seedRows, test } from "./fixtures.js";
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "Arena one", id: "fe1" },
@@ -27,4 +27,34 @@ test("a shift-click range in a filtered sheet selects only the rows it spans", a
   await page.locator(grip("fe1")).click({ modifiers: ["Shift"] });
   await expect(page.locator("#main tbody tr.picked")).toHaveCount(2);
   await expect(page.locator("#bulk .count")).toHaveText("2 selected");
+});
+
+test("a row whose id is an Object.prototype name is selected only when it is picked", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Arena one", id: "fe1" },
+      { f1: "Boss one", id: "constructor" },
+    ],
+  });
+  await page.goto(board.url);
+
+  await page.locator(grip("fe1")).click();
+  await expect(page.locator("#bulk .count")).toHaveText("1 selected");
+  await expect(page.locator("#main tbody tr.picked")).toHaveCount(1);
+
+  await page.locator("#bulk .states button", { hasText: "live" }).click();
+  await saved(page);
+  const data = await readJson(board);
+  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows;
+  expect(rows).toEqual([
+    { f1: "Arena one", f3: "live", id: "fe1" },
+    { f1: "Boss one", id: "constructor" },
+  ]);
+
+  await page.locator(grip("constructor")).click();
+  await expect(page.locator("#bulk .count")).toHaveText("2 selected");
+  await expect(page.locator("#main tbody tr.picked")).toHaveCount(2);
 });

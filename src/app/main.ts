@@ -156,6 +156,10 @@ const present = <T>(value: T | null | undefined): T => {
 };
 // The board is loaded before anything renders; every reader goes through here.
 const loadedBoard = (): GameplanFile => present(state.DB);
+// Row ids come from the file, so one can be an inherited name such as `constructor`; only an
+// own key counts as selected.
+const isSelected = (rowId: string): boolean =>
+  state.sel !== undefined && Object.hasOwn(state.sel, rowId);
 
 const $ = <T extends Element>(selector: string, type: new () => T): T => {
   const node = document.querySelector(selector);
@@ -903,7 +907,7 @@ function renderTable(c: Caps, main: HTMLElement): void {
   const rowNumbers = new Map(s.rows.map((row, index) => [row, index + 1]));
   for (const [ri, tree] of rows.entries()) {
     const r = tree.row;
-    const isPicked = !!state.sel?.[r.id];
+    const isPicked = isSelected(r.id);
     const classes = [
       isPicked ? "picked" : "",
       tree.depth ? "subrow" : "",
@@ -989,7 +993,7 @@ function toggleSel(rowId: string, ids: string[], index: number, isShiftClick: bo
     const range = ids.slice(lo, hi + 1);
     for (const id of range) next[id] = true;
   } else {
-    if (next[rowId]) Reflect.deleteProperty(next, rowId);
+    if (isSelected(rowId)) Reflect.deleteProperty(next, rowId);
     else next[rowId] = true;
     state.selAnchor = index;
   }
@@ -1015,7 +1019,7 @@ function bulkBar(c: Caps): HTMLDivElement {
       paint(b, o);
       b.addEventListener("click", () => {
         mutate(() => {
-          for (const r of s.rows) if (present(state.sel)[r.id]) r[sc.id] = o;
+          for (const r of s.rows) if (isSelected(r.id)) r[sc.id] = o;
         });
       });
       states.append(b);
@@ -1360,22 +1364,22 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   const selfReference = present(c.selfRef);
   const pt = present(c.pt);
   const rows = visible(s);
-  const byName: Record<string, Row> = {};
+  const byName = new Map<string, Row>();
   for (const r of rows) {
     const n = textOr(r[pt.id], "");
-    if (n) byName[n] = r;
+    if (n) byName.set(n, r);
   }
 
   // depth = longest chain of blockers behind this row; a cycle stops at 0 rather than
   // recursing forever.
   const depth: Record<string, number> = {};
   const walk = (r: Row, seen: Record<string, number>): number => {
-    const known = depth[r.id];
+    const known = Object.hasOwn(depth, r.id) ? depth[r.id] : undefined;
     if (known !== undefined) return known;
-    if (seen[r.id]) return 0;
+    if (Object.hasOwn(seen, r.id)) return 0;
     seen[r.id] = 1;
     const bv = r[selfReference.id];
-    const blocker = bv ? byName[String(bv)] : undefined;
+    const blocker = bv ? byName.get(String(bv)) : undefined;
     const d = blocker && blocker !== r ? walk(blocker, seen) + 1 : 0;
     depth[r.id] = d;
     return d;
@@ -1404,7 +1408,7 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   const edges: { from: Point; to: Point; blocked: boolean }[] = [];
   for (const r of rows) {
     const bv = r[selfReference.id];
-    const blocker = bv ? byName[String(bv)] : undefined;
+    const blocker = bv ? byName.get(String(bv)) : undefined;
     if (!blocker || blocker === r) continue;
     const from = pos[blocker.id];
     const to = pos[r.id];
@@ -1923,7 +1927,7 @@ function colPairs(from: Sheet, to: Sheet): { pairs: [string, string][]; dropped:
 
 function copyRowsTo(s: Sheet, to: Sheet): void {
   const { pairs } = colPairs(s, to);
-  const originals = s.rows.filter((r) => present(state.sel)[r.id]);
+  const originals = s.rows.filter((r) => isSelected(r.id));
   const copiedIds = new Map(originals.map((r) => [r.id, uid()]));
   const made = originals.map((r) => {
     const row: Row = { id: present(copiedIds.get(r.id)) };
