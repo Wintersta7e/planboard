@@ -45,6 +45,19 @@ describe("browser build", () => {
     expect(html).not.toContain("@inline");
   });
 
+  // esbuild writes a \n inside a template literal as a real line break; indenting the script
+  // would put spaces into text the user reads.
+  it("keeps multi-line text in the script exactly as written", () => {
+    expect.hasAssertions();
+
+    const html = readFileSync(path.join(ROOT, "dist", "app.html"), "utf8");
+    const middle = html.indexOf("The board file stays where it is:");
+    const literal = html.slice(html.lastIndexOf("`", middle), html.indexOf("`", middle) + 1);
+
+    expect(literal).toContain("You can add it back any time");
+    expect(literal.split("\n").filter((line) => line.startsWith(" "))).toStrictEqual([]);
+  });
+
   it("leaves no separate browser script in the sources", () => {
     expect.hasAssertions();
     expect(existsSync(path.join(ROOT, "src", "app.js"))).toBe(false);

@@ -61,10 +61,12 @@ let builtHtml = replaceOnce(
   indent(styled),
   "src/app.html",
 );
+// The script goes in unindented: esbuild writes a \n inside a template literal as a real line
+// break, so an indent would land inside text the user reads.
 builtHtml = replaceOnce(
   builtHtml,
   `${INLINE_INDENT}${SCRIPT_MARKER}`,
-  indent(appJs.replaceAll("</script", String.raw`<\/script`)),
+  appJs.trimEnd().replaceAll("</script", String.raw`<\/script`),
   "src/app.html",
 );
 
