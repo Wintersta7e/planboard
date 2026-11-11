@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import type * as http from "node:http";
 import path from "node:path";
-import * as process from "node:process";
+// The default export is the live process object; a namespace import's properties are read-only,
+// and the entry sets process.exitCode.
+import process from "node:process";
 
 import { createGameplanServer } from "./http.js";
 import { registerProject } from "./projects.js";
@@ -32,13 +34,17 @@ export interface RunGameplanCliOptions {
   stdout?: NodeJS.WritableStream;
 }
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
 export interface GameplanCliResult {
   /**
-  0 when the server started or --help was printed, 1 when the command line was rejected.
+  0 when the server started or --help was printed, 1 when the command line was rejected or the
+  port could not be had.
   */
   exitCode: number;
   /**
-  The listening server, or undefined when nothing was started (--help, bad arguments).
+  The listening server, or undefined when nothing was started (--help, bad arguments, no port).
   */
   server: http.Server | undefined;
 }
@@ -69,6 +75,12 @@ A rejected command line. Reported on stderr with an exit code, never as a stack 
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export class UsageError extends Error {}
+
+/**
+No port to serve on: taken, or not one this user may bind. The message is the whole report.
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
+export class PortUnavailableError extends Error {}
 
 const DEFAULT_FILE = "gameplan.json";
 const DEFAULT_PORT = 7777;
@@ -219,8 +231,32 @@ const listenOnce = async (server: http.Server, port: number): Promise<void> =>
     });
   });
 
-const isPortTaken = (error: unknown): boolean =>
-  error instanceof Error && (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+// What a failed listen on `port` means for the walk from `first` to `last`: undefined to try the
+// next port, or the error to stop on.
+const errorToStopOn = (
+  error: NodeJS.ErrnoException,
+  first: number,
+  port: number,
+  last: number,
+): Error | undefined => {
+  if (error.code === "EACCES") {
+    return new PortUnavailableError(`port ${String(port)} is not permitted`);
+  }
+
+  if (error.code !== "EADDRINUSE") {
+    return error;
+  }
+
+  if (port < last) {
+    return;
+  }
+
+  return new PortUnavailableError(
+    port === first
+      ? `port ${String(port)} is already in use`
+      : `ports ${String(first)}-${String(port)} are all in use`,
+  );
+};
 
 /**
 Bind a port, walking forward when the default one is taken.
@@ -231,6 +267,8 @@ the error closes before anyone can read it.
 
 An explicit --port is never second-guessed. If you named a port you want that port, and being
 quietly served somewhere else would be worse than being told no.
+
+A port that is taken, or that this user may not bind, ends in a PortUnavailableError naming it.
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export const listenWithFallback = async (
@@ -245,8 +283,9 @@ export const listenWithFallback = async (
       await listenOnce(server, port);
       return port;
     } catch (error) {
-      if (port >= last || !isPortTaken(error)) {
-        throw error;
+      const stop = errorToStopOn(error as NodeJS.ErrnoException, first, port, last);
+      if (stop !== undefined) {
+        throw stop;
       }
     }
   }
@@ -302,6 +341,9 @@ const startGameplan = async (
   return { exitCode: 0, server };
 };
 
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through runGameplanEntry.
+*/
 export const runGameplanCli = async (
   options: RunGameplanCliOptions,
 ): Promise<GameplanCliResult> => {
@@ -311,6 +353,11 @@ export const runGameplanCli = async (
   try {
     return await startGameplan(options, stdout);
   } catch (error) {
+    if (error instanceof PortUnavailableError) {
+      stderr.write(`gameplan: ${error.message}\n`);
+      return { exitCode: 1, server: undefined };
+    }
+
     if (!(error instanceof UsageError)) {
       throw error;
     }
@@ -318,5 +365,20 @@ export const runGameplanCli = async (
     stderr.write(`gameplan: ${error.message}\n`);
     stderr.write("try: gameplan --help\n");
     return { exitCode: 1, server: undefined };
+  }
+};
+
+/**
+What `bin/gameplan.js` and both single-file executables run: the command's exit code becomes the
+process's, and a failure to start is one line on stderr with exit 1 instead of a stack trace.
+*/
+export const runGameplanEntry = async (options: RunGameplanCliOptions): Promise<void> => {
+  try {
+    const result = await runGameplanCli(options);
+    process.exitCode = result.exitCode;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    (options.stderr ?? process.stderr).write(`gameplan: ${message}\n`);
+    process.exitCode = 1;
   }
 };

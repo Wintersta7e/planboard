@@ -125,7 +125,9 @@ export const startGameplan = async (
       return { child, url };
     } catch (error) {
       await stop(child);
-      const hasLostThePort = error instanceof Error && error.message.includes("EADDRINUSE");
+      // The CLI's one-line report for a taken --port.
+      const hasLostThePort =
+        error instanceof Error && error.message.includes(`port ${String(port)} is already in use`);
       if (!hasLostThePort || attempt >= MAX_START_ATTEMPTS) throw error;
     }
   }

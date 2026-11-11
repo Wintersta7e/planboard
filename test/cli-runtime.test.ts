@@ -2,10 +2,10 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type * as http from "node:http";
 import path from "node:path";
-import * as process from "node:process";
+import process from "node:process";
 import { Writable } from "node:stream";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, type MockInstance, onTestFinished, vi } from "vitest";
 
 import {
   currentBrowserPlatform,
@@ -14,7 +14,9 @@ import {
   listenWithFallback,
   openBrowser,
   parseArguments,
+  PortUnavailableError,
   runGameplanCli,
+  runGameplanEntry,
   UsageError,
 } from "../src/cli-runtime.js";
 import type { GameplanCliResult } from "../src/cli-runtime.js";
@@ -97,6 +99,19 @@ const trackedServer = (): http.Server => {
     created.close();
   });
   return created;
+};
+
+// A server whose every listen() fails with `code`: EACCES and a run of taken ports cannot be
+// arranged on demand, and a real busy range would race other processes for those ports.
+const refusingServer = (code: string): { listen: MockInstance; server: http.Server } => {
+  const server = trackedServer();
+  const listen = vi.spyOn(server, "listen").mockImplementation(() => {
+    queueMicrotask(() => {
+      server.emit("error", Object.assign(new Error(`listen ${code}`), { code }));
+    });
+    return server;
+  });
+  return { listen, server };
 };
 
 describe(parseArguments, () => {
@@ -386,13 +401,19 @@ describe(runGameplanCli, () => {
     expect(run.stdout().split(`created ${filePath}`)).toHaveLength(2);
   });
 
-  it("fails loudly when the port is already taken", async () => {
+  // One line a person can act on, not a Node stack trace, and nothing written for a start that
+  // never happened.
+  it("names a taken port in one line, exits 1, and writes no board", async () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
     const port = await busyPort();
+    const run = await runCli(["--no-open", "--port", String(port)], cwd);
 
-    await expect(runCli(["--no-open", "--port", String(port)], cwd)).rejects.toThrow("EADDRINUSE");
+    expect(run.result.exitCode).toBe(1);
+    expect(run.stderr()).toBe(`gameplan: port ${String(port)} is already in use\n`);
+    expect(run.stdout()).toBe("");
+    await expect(readdir(cwd)).resolves.not.toContain("gameplan.json");
   });
 
   describe(listenWithFallback, () => {
@@ -420,7 +441,9 @@ describe(runGameplanCli, () => {
 
       const taken = await busyPort();
 
-      await expect(listenWithFallback(trackedServer(), taken, true)).rejects.toThrow("EADDRINUSE");
+      await expect(listenWithFallback(trackedServer(), taken, true)).rejects.toThrow(
+        new PortUnavailableError(`port ${String(taken)} is already in use`),
+      );
     });
 
     // 65535 is the last port there is. Without the clamp the walk would step to 65536, which is
@@ -437,8 +460,42 @@ describe(runGameplanCli, () => {
       });
 
       await expect(listenWithFallback(trackedServer(), 65_535, false)).rejects.toThrow(
-        "EADDRINUSE",
+        new PortUnavailableError("port 65535 is already in use"),
       );
+    });
+
+    it("names the whole range when every port it tried was taken", async () => {
+      expect.hasAssertions();
+
+      const { listen, server } = refusingServer("EADDRINUSE");
+
+      await expect(listenWithFallback(server, 7777, false)).rejects.toThrow(
+        new PortUnavailableError("ports 7777-7797 are all in use"),
+      );
+      expect(listen).toHaveBeenCalledTimes(21);
+    });
+
+    // A port below 1024 needs privileges on most systems; walking on would not help.
+    it.each([true, false])(
+      "names a port it may not bind and stops there (explicit: %s)",
+      async (isExplicit) => {
+        expect.hasAssertions();
+
+        const { listen, server } = refusingServer("EACCES");
+
+        await expect(listenWithFallback(server, 80, isExplicit)).rejects.toThrow(
+          new PortUnavailableError("port 80 is not permitted"),
+        );
+        expect(listen).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("passes any other listen failure through", async () => {
+      expect.hasAssertions();
+
+      await expect(
+        listenWithFallback(refusingServer("EADDRNOTAVAIL").server, 7777, false),
+      ).rejects.toMatchObject({ code: "EADDRNOTAVAIL" });
     });
   });
 
@@ -457,5 +514,60 @@ describe(runGameplanCli, () => {
     const second = await runCli(["--no-open", "--port", String(port)], cwd);
 
     expect(second.result.exitCode).toBe(0);
+  });
+});
+
+// What bin/gameplan.js and both single-file executables run: the exit code the command line
+// earned, and one line instead of a stack trace for anything else that stops the start.
+const runEntry = async (
+  argv: readonly string[],
+  cwd: string,
+): Promise<{ exitCode: typeof process.exitCode; stderr: string }> => {
+  const error = collector();
+  const before = process.exitCode;
+  try {
+    await runGameplanEntry({
+      appHtml: APP_HTML,
+      argv,
+      cwd,
+      registryPath: path.join(cwd, ".gameplan-test-registry", "projects.json"),
+      stderr: error.stream,
+      stdout: collector().stream,
+    });
+    return { exitCode: process.exitCode, stderr: error.text() };
+  } finally {
+    process.exitCode = before;
+  }
+};
+
+describe(runGameplanEntry, () => {
+  it("exits 1 on a bad command line", async () => {
+    expect.hasAssertions();
+
+    const run = await runEntry(["--port", "abc"], await temporaryDirectory());
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("gameplan: invalid --port value: abc\n");
+  });
+
+  it("exits 0 for --help", async () => {
+    expect.hasAssertions();
+
+    const run = await runEntry(["--help"], await temporaryDirectory());
+
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr).toBe("");
+  });
+
+  it("reports any other failure to start in one line and exits 1", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    const port = await freePort();
+    await writeFile(path.join(cwd, "plan"), "not a directory", "utf8");
+    const run = await runEntry(["--no-open", "--port", String(port), "--file", "plan/x.json"], cwd);
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toMatch(/^gameplan: EEXIST: [^\n]*\n$/u);
   });
 });

@@ -65,18 +65,14 @@ const executablePath = path.join(outputDirectory, executableName);
 
 await writeFile(
   entryPath,
-  `import { runGameplanCli } from "../cli-runtime.js";
+  `import { runGameplanEntry } from "../cli-runtime.js";
 
 const appHtml = ${JSON.stringify(appHtml)};
 
-void runGameplanCli({
+void runGameplanEntry({
   appHtml,
   argv: process.argv.slice(2),
   cwd: process.cwd(),
-}).catch((error) => {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
-  process.exitCode = 1;
 });
 `,
 );

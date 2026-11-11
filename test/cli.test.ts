@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 describe("cli entry point", () => {
@@ -29,4 +31,21 @@ describe("cli entry point", () => {
 
     process.exitCode = exitCode;
   });
+});
+
+// The executables are too slow to build in the unit suite, so this pins what they bundle: the
+// same entry as bin/gameplan.js, which sets the exit code (unit-tested in cli-runtime.test.ts).
+describe("single-file executable entries", () => {
+  it.each(["build-sea.mjs", "build-sea-win.mjs"])(
+    "%s runs the shared entry, not the bare command",
+    (script) => {
+      expect.hasAssertions();
+
+      const source = readFileSync(new URL(`../scripts/${script}`, import.meta.url), "utf8");
+
+      expect(source).toContain('import { runGameplanEntry } from "../cli-runtime.js";');
+      expect(source).toContain("void runGameplanEntry({");
+      expect(source).not.toContain("runGameplanCli");
+    },
+  );
 });

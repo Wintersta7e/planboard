@@ -51,17 +51,14 @@ const buildExecutable = async () => {
   const entryPath = path.join(seaDirectory, "sea-entry.mjs");
   writeFileSync(
     entryPath,
-    `import { runGameplanCli } from "../cli-runtime.js";
+    `import { runGameplanEntry } from "../cli-runtime.js";
 
 const appHtml = ${JSON.stringify(appHtml)};
 
-void runGameplanCli({
+void runGameplanEntry({
   appHtml,
   argv: process.argv.slice(2),
   cwd: process.cwd(),
-}).catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
 });
 `,
   );
