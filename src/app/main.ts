@@ -10,6 +10,7 @@ import type {
   Row,
   Sheet,
 } from "../types.js";
+import { uid } from "./ids.js";
 import { collectRowFamilyIds, flattenTreeRows } from "./tree.js";
 import type { VisibleTreeRow } from "./tree.js";
 
@@ -166,7 +167,6 @@ const $ = <T extends Element>(selector: string, type: new () => T): T => {
   if (!(node instanceof type)) throw new TypeError(`no ${selector} element`);
   return node;
 };
-const uid = (): string => Math.random().toString(36).slice(2, 9);
 const element = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls?: string,
