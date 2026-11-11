@@ -1595,11 +1595,46 @@ function renderGraph(c: Caps, main: HTMLElement): void {
 }
 
 // ================= overview =================
-function renderDash(main: HTMLElement): void {
-  const box = element("div");
-  box.id = "dash";
+type ProjectEntry = Registry["projects"][number];
 
-  // projects
+function projectSlot(p: ProjectEntry): HTMLDivElement {
+  const isActive = p.id === state.REG.activeId;
+  const slot = element("div", "pslot");
+  const b = element("button", `pcard${isActive ? " on" : ""}${p.missing ? " gone" : ""}`);
+  const nm = element("div", "nm");
+  if (isActive) nm.append(element("i"));
+  nm.append(document.createTextNode(p.name));
+  b.append(nm);
+  b.append(
+    element(
+      "div",
+      "meta",
+      p.missing ? "file missing" : `${String(p.items)} items · ${String(p.sheets)} sheets`,
+    ),
+  );
+  b.title = p.path;
+  if (!isActive) {
+    b.addEventListener("click", () => {
+      void switchProject(p.id);
+    });
+  }
+  slot.append(b);
+
+  // The open project has nowhere to switch back to if it removes itself, so it keeps no ✕.
+  if (!isActive) {
+    const x = element("button", "pdel", "✕");
+    x.title = `remove ${p.name} from this list`;
+    x.setAttribute("aria-label", `Remove ${p.name} from the list`);
+    x.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void removeProject(p);
+    });
+    slot.append(x);
+  }
+  return slot;
+}
+
+function projectsSection(): HTMLDivElement {
   const psec = element("div");
   const phead = element("div");
   phead.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:10px";
@@ -1613,46 +1648,21 @@ function renderDash(main: HTMLElement): void {
   psec.append(phead);
 
   const prow = element("div", "prow");
-  for (const p of state.REG.projects) {
-    const isActive = p.id === state.REG.activeId;
-    const slot = element("div", "pslot");
-    const b = element("button", `pcard${isActive ? " on" : ""}${p.missing ? " gone" : ""}`);
-    const nm = element("div", "nm");
-    if (isActive) nm.append(element("i"));
-    nm.append(document.createTextNode(p.name));
-    b.append(nm);
-    b.append(
-      element(
-        "div",
-        "meta",
-        p.missing ? "file missing" : `${String(p.items)} items · ${String(p.sheets)} sheets`,
-      ),
-    );
-    b.title = p.path;
-    if (!isActive) {
-      b.addEventListener("click", () => {
-        void switchProject(p.id);
-      });
-    }
-    slot.append(b);
-
-    // The open project has nowhere to switch back to if it removes itself, so it keeps no ✕.
-    if (!isActive) {
-      const x = element("button", "pdel", "✕");
-      x.title = `remove ${p.name} from this list`;
-      x.setAttribute("aria-label", `Remove ${p.name} from the list`);
-      x.addEventListener("click", (event) => {
-        event.stopPropagation();
-        void removeProject(p);
-      });
-      slot.append(x);
-    }
-    prow.append(slot);
-  }
+  for (const p of state.REG.projects) prow.append(projectSlot(p));
   psec.append(prow);
-  box.append(psec);
+  return psec;
+}
 
-  // overall ring + tiles
+interface SheetProgress {
+  s: Sheet;
+  sc: Column | undefined;
+  opts: string[];
+  total: number;
+  pct: number | undefined;
+}
+
+// Completion over the sheets whose state column has a done option, and each sheet's own share.
+function sheetProgress(): { done: number; total: number; sheetCards: SheetProgress[] } {
   let total = 0;
   let done = 0;
   const sheetCards = loadedBoard().sheets.map((s) => {
@@ -1673,32 +1683,34 @@ function renderDash(main: HTMLElement): void {
       pct: isCompletable && n ? Math.round((d / n) * 100) : undefined,
     };
   });
+  return { done, sheetCards, total };
+}
 
+// Rows whose link points at a row that is not done yet.
+function blockedBy(s: Sheet, c: Column): ListEntry[] {
   const blocked: ListEntry[] = [];
-  for (const s of loadedBoard().sheets) {
-    for (const c of s.columns) {
-      if (c.type !== "ref") continue;
-      const target = loadedBoard().sheets.find((x) => x.id === c.ref);
-      if (!target) continue;
-      const tsc = stateCol(target);
-      if (!tsc) continue;
-      const tp = primaryText(target);
-      const sp = primaryText(s);
-      for (const r of s.rows) {
-        const v = r[c.id];
-        if (!v) continue;
-        const trow = target.rows.find((x) => x[present(tp).id] === v);
-        if (!trow || isDone(trow[tsc.id])) continue;
-        blocked.push({
-          sheet: s,
-          item: textOr(r[present(sp).id], "—"),
-          tail: `→ ${String(v)}`,
-          state: or(trow[tsc.id], "?"),
-        });
-      }
-    }
+  const target = loadedBoard().sheets.find((x) => x.id === c.ref);
+  if (!target) return blocked;
+  const tsc = stateCol(target);
+  if (!tsc) return blocked;
+  const tp = primaryText(target);
+  const sp = primaryText(s);
+  for (const r of s.rows) {
+    const v = r[c.id];
+    if (!v) continue;
+    const trow = target.rows.find((x) => x[present(tp).id] === v);
+    if (!trow || isDone(trow[tsc.id])) continue;
+    blocked.push({
+      sheet: s,
+      item: textOr(r[present(sp).id], "—"),
+      tail: `→ ${String(v)}`,
+      state: or(trow[tsc.id], "?"),
+    });
   }
+  return blocked;
+}
 
+function attentionEntries(): ListEntry[] {
   const attention: ListEntry[] = [];
   for (const s of loadedBoard().sheets) {
     const sc = stateCol(s);
@@ -1714,8 +1726,10 @@ function renderDash(main: HTMLElement): void {
       });
     }
   }
+  return attention;
+}
 
-  const overall = total ? Math.round((done / total) * 100) : 0;
+function dashTiles(overall: number, blocked: number, attention: number): HTMLDivElement {
   const tiles = element("div", "tiles");
   const ov = element("div", "overall");
   const ring = element("div", "ring");
@@ -1740,13 +1754,13 @@ function renderDash(main: HTMLElement): void {
     { k: "items", v: String(items), c: "var(--text)" },
     {
       k: "blocked",
-      v: String(blocked.length),
-      c: blocked.length > 0 ? "var(--block)" : "var(--faint)",
+      v: String(blocked),
+      c: blocked > 0 ? "var(--block)" : "var(--faint)",
     },
     {
       k: "needs attention",
-      v: String(attention.length),
-      c: attention.length > 0 ? "var(--warn)" : "var(--faint)",
+      v: String(attention),
+      c: attention > 0 ? "var(--warn)" : "var(--faint)",
     },
   ];
   for (const t of tileData) {
@@ -1757,43 +1771,61 @@ function renderDash(main: HTMLElement): void {
     d.append(element("div", "k", t.k));
     tiles.append(d);
   }
-  box.append(tiles);
+  return tiles;
+}
+
+function sheetCard(card: SheetProgress): HTMLButtonElement {
+  const sc = card.sc;
+  const b = element("button", "scard");
+  const top = element("div", "top");
+  top.append(element("span", "nm", card.s.name));
+  top.append(element("span", "pct", card.pct === undefined ? "—" : `${String(card.pct)}%`));
+  b.append(top);
+  if (sc && card.total) {
+    const segs = element("div", "segs");
+    for (const o of card.opts) {
+      const n = card.s.rows.filter((r) => r[sc.id] === o).length;
+      if (!n) continue;
+      const seg = element("div");
+      seg.style.cssText = `height:100%;width:${String((n / card.total) * 100)}%;background:${
+        swatch(o).fg
+      }`;
+      seg.title = `${o} · ${String(n)}`;
+      segs.append(seg);
+    }
+    b.append(segs);
+  }
+  b.append(element("div", "rows", `${String(card.total)} rows`));
+  b.addEventListener("click", () => {
+    state.dash = false;
+    state.sheetId = card.s.id;
+    state.view = "table";
+    state.q = "";
+    render();
+  });
+  return b;
+}
+
+function renderDash(main: HTMLElement): void {
+  const box = element("div");
+  box.id = "dash";
+
+  box.append(projectsSection());
+
+  // overall ring + tiles
+  const { done, total, sheetCards } = sheetProgress();
+  const blocked = loadedBoard().sheets.flatMap((s) =>
+    s.columns.filter((c) => c.type === "ref").flatMap((c) => blockedBy(s, c)),
+  );
+  const attention = attentionEntries();
+  const overall = total ? Math.round((done / total) * 100) : 0;
+  box.append(dashTiles(overall, blocked.length, attention.length));
 
   // per-sheet progress
   const ssec = element("div");
   ssec.append(element("div", "seccaps", "sheets"));
   const sgrid = element("div", "sheetgrid");
-  for (const card of sheetCards) {
-    const sc = card.sc;
-    const b = element("button", "scard");
-    const top = element("div", "top");
-    top.append(element("span", "nm", card.s.name));
-    top.append(element("span", "pct", card.pct === undefined ? "—" : `${String(card.pct)}%`));
-    b.append(top);
-    if (sc && card.total) {
-      const segs = element("div", "segs");
-      for (const o of card.opts) {
-        const n = card.s.rows.filter((r) => r[sc.id] === o).length;
-        if (!n) continue;
-        const seg = element("div");
-        seg.style.cssText = `height:100%;width:${String((n / card.total) * 100)}%;background:${
-          swatch(o).fg
-        }`;
-        seg.title = `${o} · ${String(n)}`;
-        segs.append(seg);
-      }
-      b.append(segs);
-    }
-    b.append(element("div", "rows", `${String(card.total)} rows`));
-    b.addEventListener("click", () => {
-      state.dash = false;
-      state.sheetId = card.s.id;
-      state.view = "table";
-      state.q = "";
-      render();
-    });
-    sgrid.append(b);
-  }
+  for (const card of sheetCards) sgrid.append(sheetCard(card));
   ssec.append(sgrid);
   box.append(ssec);
 
@@ -2415,6 +2447,72 @@ $("#pickOk", HTMLElement).addEventListener("click", () => {
 });
 
 // ================= command palette =================
+function viewCommands(c: Caps): PaletteItem[] {
+  const cmds: PaletteItem[] = [];
+  for (const v of VIEWS) {
+    if (v.id === state.view && !state.dash) continue;
+    if (!v.always && !c[v.cap]) continue;
+    cmds.push({
+      icon: "▦",
+      label: `Switch to ${v.id === "cast" ? "relations" : v.id}`,
+      hint: "view",
+      run: () => {
+        state.view = v.id;
+        state.dash = false;
+        render();
+      },
+    });
+  }
+  return cmds;
+}
+
+function sheetCommands(): PaletteItem[] {
+  const cmds: PaletteItem[] = [];
+  for (const other of loadedBoard().sheets) {
+    if (other.id === state.sheetId) continue;
+    cmds.push({
+      icon: "›",
+      label: `Go to ${other.name}`,
+      hint: "sheet",
+      run: () => {
+        state.sheetId = other.id;
+        state.dash = false;
+        state.sel = undefined;
+        state.q = "";
+        render();
+      },
+    });
+  }
+  return cmds;
+}
+
+// Up to five rows of the open sheet whose text holds the query.
+function rowHits(s: Sheet, query: string, typed: string): PaletteItem[] {
+  const pt = primaryText(s);
+  const hits: PaletteItem[] = [];
+  for (const r of s.rows) {
+    const text = s.columns
+      .map((col) => r[col.id])
+      .filter((v) => typeof v === "string")
+      .join(" ")
+      .toLowerCase();
+    if (!text.includes(query)) continue;
+    hits.push({
+      icon: "·",
+      label: textOr(r[present(pt).id], "row"),
+      hint: s.name,
+      run: () => {
+        state.q = typed;
+        state.view = "table";
+        state.dash = false;
+        render();
+      },
+    });
+    if (hits.length >= 5) break;
+  }
+  return hits;
+}
+
 function palItems(): PaletteItem[] {
   const typed = $("#palQ", HTMLInputElement).value.trim();
   const query = typed.toLowerCase();
@@ -2457,63 +2555,12 @@ function palItems(): PaletteItem[] {
         render();
       },
     },
+    ...viewCommands(c),
+    ...sheetCommands(),
   ];
-  for (const v of VIEWS) {
-    if (v.id === state.view && !state.dash) continue;
-    if (!v.always && !c[v.cap]) continue;
-    cmds.push({
-      icon: "▦",
-      label: `Switch to ${v.id === "cast" ? "relations" : v.id}`,
-      hint: "view",
-      run: () => {
-        state.view = v.id;
-        state.dash = false;
-        render();
-      },
-    });
-  }
-  for (const other of loadedBoard().sheets) {
-    if (other.id === state.sheetId) continue;
-    cmds.push({
-      icon: "›",
-      label: `Go to ${other.name}`,
-      hint: "sheet",
-      run: () => {
-        state.sheetId = other.id;
-        state.dash = false;
-        state.sel = undefined;
-        state.q = "";
-        render();
-      },
-    });
-  }
 
   const items = cmds.filter((x) => !query || x.label.toLowerCase().includes(query));
-  if (query) {
-    const pt = primaryText(s);
-    const hits: PaletteItem[] = [];
-    for (const r of s.rows) {
-      const text = s.columns
-        .map((col) => r[col.id])
-        .filter((v) => typeof v === "string")
-        .join(" ")
-        .toLowerCase();
-      if (!text.includes(query)) continue;
-      hits.push({
-        icon: "·",
-        label: textOr(r[present(pt).id], "row"),
-        hint: s.name,
-        run: () => {
-          state.q = typed;
-          state.view = "table";
-          state.dash = false;
-          render();
-        },
-      });
-      if (hits.length >= 5) break;
-    }
-    items.push(...hits);
-  }
+  if (query) items.push(...rowHits(s, query, typed));
   return items;
 }
 
