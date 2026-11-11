@@ -2,7 +2,7 @@ import * as http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import * as os from "node:os";
-import * as path from "node:path";
+import path from "node:path";
 import * as process from "node:process";
 
 import { defaultTemplate } from "./template.js";

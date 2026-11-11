@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
-import * as path from "node:path";
+import path from "node:path";
 
 import { expect, freePort, startGameplan, stop, test } from "./fixtures.js";
 

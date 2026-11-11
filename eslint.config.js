@@ -108,10 +108,6 @@ export default defineConfig(
       // Fights Prettier, which strips the parentheses this rule asks for; sonarjs/no-nested-conditional
       // stays on and covers the same code. 0 findings.
       "unicorn/no-nested-ternary": "off",
-      // tsconfig keeps allowSyntheticDefaultImports off, so TypeScript cannot default-import
-      // node:path as this rule asks; the namespace import is the form both accept. Settles the 7
-      // findings in the TypeScript sources; the scripts keep their default import.
-      "unicorn/import-style": ["error", { styles: { path: { namespace: true } } }],
     },
   },
   {

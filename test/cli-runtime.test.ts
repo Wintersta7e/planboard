@@ -1,7 +1,7 @@
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type * as http from "node:http";
-import * as path from "node:path";
+import path from "node:path";
 import * as process from "node:process";
 import { Writable } from "node:stream";
 

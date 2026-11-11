@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import * as path from "node:path";
+import path from "node:path";
 
 import { defaultTemplate } from "./template.js";
 

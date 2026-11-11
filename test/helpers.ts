@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
-import * as path from "node:path";
+import path from "node:path";
 
 import { onTestFinished } from "vitest";
 

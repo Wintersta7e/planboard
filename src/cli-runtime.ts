@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import type * as http from "node:http";
-import * as path from "node:path";
+import path from "node:path";
 import * as process from "node:process";
 
 import { createGameplanServer } from "./http.js";

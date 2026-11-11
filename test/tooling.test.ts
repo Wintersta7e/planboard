@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import * as path from "node:path";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ESLint } from "eslint";
@@ -61,6 +61,26 @@ describe("tooling configuration", () => {
       erasableSyntaxOnly: true,
       noUncheckedSideEffectImports: true,
     });
+  });
+
+  // A silenced deprecation hides the moment the option stops working; take the default instead.
+  it.each([
+    "tsconfig.base.json",
+    "tsconfig.json",
+    "tsconfig.build.json",
+    "e2e/tsconfig.json",
+    "src/app/tsconfig.json",
+  ])("silences no compiler deprecation in %s", (file) => {
+    expect.hasAssertions();
+
+    const project = JSON.parse(readRepositoryFile(file)) as {
+      compilerOptions?: Record<string, unknown>;
+    };
+    const options = project.compilerOptions ?? {};
+
+    expect(options).not.toHaveProperty("ignoreDeprecations");
+    expect(options["allowSyntheticDefaultImports"]).not.toBe(false);
+    expect(options["esModuleInterop"]).not.toBe(false);
   });
 
   // Node code must not see DOM types; only the browser-driven e2e code may.
