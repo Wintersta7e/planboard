@@ -173,7 +173,13 @@ const readProjectOverviews = async (registryPath: string): Promise<ProjectOvervi
   );
 };
 
-const readBrowseTarget = async (requestUrl: string, active: ActiveProject): Promise<string> => {
+/**
+@internal Exported for the unit tests; the shipped entry reaches it through this module.
+*/
+export const readBrowseTarget = async (
+  requestUrl: string,
+  active: ActiveProject,
+): Promise<string> => {
   if (!requestUrl.includes("?")) {
     return path.dirname(active.filePath);
   }
