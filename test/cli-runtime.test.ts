@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, Server } from "node:http";
 import type * as http from "node:http";
 import path from "node:path";
 import process from "node:process";
@@ -83,6 +83,38 @@ const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => 
   return { opened, result, stderr: error.text, stdout: out.text };
 };
 
+// How many starts may lose their port to another process before the failure is reported.
+const MAX_START_ATTEMPTS = 5;
+
+// Start on a port found free. That port is released before the start binds it, so any other
+// socket may take it in between, and the start then rightly refuses it with its one-line report.
+// Only that refusal is retried, on a fresh port; every other outcome reaches the test as it was.
+const onFreePort = async <T>(
+  start: (port: number) => Promise<T>,
+  stderrOf: (outcome: T) => string,
+): Promise<{ outcome: T; port: number }> => {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    const outcome = await start(port);
+    const hasLostThePort =
+      stderrOf(outcome) === `gameplan: port ${String(port)} is already in use\n`;
+    if (!hasLostThePort || attempt >= MAX_START_ATTEMPTS) {
+      return { outcome, port };
+    }
+  }
+};
+
+const runCliOnFreePort = async (
+  cwd: string,
+  ...flags: readonly string[]
+): Promise<CliRun & { port: number }> => {
+  const { outcome, port } = await onFreePort(
+    async (candidate) => runCli([...flags, "--port", String(candidate)], cwd),
+    (run) => run.stderr(),
+  );
+  return { ...outcome, port };
+};
+
 const startInFreshDirectory = async (): Promise<{
   cwd: string;
   filePath: string;
@@ -90,8 +122,7 @@ const startInFreshDirectory = async (): Promise<{
   run: CliRun;
 }> => {
   const cwd = await temporaryDirectory();
-  const port = await freePort();
-  const run = await runCli(["--no-open", "--port", String(port)], cwd);
+  const { port, ...run } = await runCliOnFreePort(cwd, "--no-open");
   return { cwd, filePath: path.join(cwd, "gameplan.json"), port, run };
 };
 
@@ -435,10 +466,8 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const port = await freePort();
-    const argv = ["--no-open", "--port", String(port), "--file", "sub/dir/board.json"];
 
-    const run = await runCli(argv, cwd);
+    const run = await runCliOnFreePort(cwd, "--no-open", "--file", "sub/dir/board.json");
 
     expect(run.result.exitCode).toBe(0);
 
@@ -455,22 +484,21 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const port = await freePort();
 
-    const run = await runCli(["--port", String(port)], cwd);
+    const run = await runCliOnFreePort(cwd);
 
-    expect(run.opened).toStrictEqual([`http://127.0.0.1:${String(port)}`]);
+    expect(run.opened).toStrictEqual([`http://127.0.0.1:${String(run.port)}`]);
   });
 
   it("only announces 'created' the first time", async () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const first = await runCli(["--no-open", "--port", String(await freePort())], cwd);
+    const first = await runCliOnFreePort(cwd, "--no-open");
 
     expect(first.stdout()).toContain("created ");
 
-    const second = await runCli(["--no-open", "--port", String(await freePort())], cwd);
+    const second = await runCliOnFreePort(cwd, "--no-open");
 
     expect(second.stdout()).not.toContain("created ");
   });
@@ -479,12 +507,11 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const port = await freePort();
     const filePath = path.join(cwd, "gameplan.json");
-    const run = await runCli(["--no-open", "--port", String(port)], cwd);
+    const run = await runCliOnFreePort(cwd, "--no-open");
     await rm(filePath);
 
-    const response = await fetch(`http://127.0.0.1:${String(port)}/api/data`);
+    const response = await fetch(`http://127.0.0.1:${String(run.port)}/api/data`);
 
     expect(response.status).toBe(404);
     await expect(readdir(cwd)).resolves.not.toContain("gameplan.json");
@@ -617,17 +644,20 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const port = await freePort();
     // A plain file where the board's directory has to go: nothing can be written under it.
     await writeFile(path.join(cwd, "plan"), "not a directory", "utf8");
-    const argv = ["--no-open", "--port", String(port), "--file", "plan/story.json"];
+    const listen = vi.spyOn(Server.prototype, "listen");
+    onTestFinished(() => {
+      listen.mockRestore();
+    });
 
-    await expect(runCli(argv, cwd)).rejects.toThrow("EEXIST");
+    await expect(runCliOnFreePort(cwd, "--no-open", "--file", "plan/story.json")).rejects.toThrow(
+      "EEXIST",
+    );
 
-    // The failed start-up must not leave a listening socket behind.
-    const second = await runCli(["--no-open", "--port", String(port)], cwd);
-
-    expect(second.result.exitCode).toBe(0);
+    // The failed start-up must not leave a listening socket behind. Asked of the server that bound
+    // the port, not by binding it again: any other socket may take a released port in between.
+    expect(listen.mock.contexts.at(-1)).toHaveProperty("listening", false);
   });
 });
 
@@ -677,9 +707,11 @@ describe(runGameplanEntry, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const port = await freePort();
     await writeFile(path.join(cwd, "plan"), "not a directory", "utf8");
-    const run = await runEntry(["--no-open", "--port", String(port), "--file", "plan/x.json"], cwd);
+    const { outcome: run } = await onFreePort(
+      async (port) => runEntry(["--no-open", "--port", String(port), "--file", "plan/x.json"], cwd),
+      (entry) => entry.stderr,
+    );
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toMatch(/^gameplan: EEXIST: [^\n]*\n$/u);
