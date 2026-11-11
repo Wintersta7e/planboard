@@ -61,3 +61,22 @@ test("Object.prototype names as row ids or blocker names do not move graph nodes
   await expect(edges).toHaveCount(1);
   await expect(edges).toHaveAttribute("d", "M 206 41 C 234 41, 234 41, 262 41");
 });
+
+test("a row whose id is __proto__ takes its own place in the graph", async ({ board, page }) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Build", id: "__proto__" },
+      { f1: "Ship", f4: "Build", id: "fe2" },
+      { f1: "Polish", f4: "Ship", id: "fe3" },
+    ],
+  });
+  await page.goto(board.url);
+
+  await page.getByRole("button", { name: "⋔ graph" }).click();
+  const graph = page.locator("#graphwrap");
+  const node = (name: string) => graph.locator(".node", { hasText: name });
+  await expect(node("Build")).toHaveCSS("left", "12px");
+  await expect(node("Ship")).toHaveCSS("left", "262px");
+  await expect(node("Polish")).toHaveCSS("left", "512px");
+  await expect(graph.locator("svg path")).toHaveCount(2);
+});

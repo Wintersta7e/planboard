@@ -20,7 +20,9 @@ type ViewId = "table" | "board" | "day" | "cast" | "graph";
 type CapKey = "day" | "relations" | "graph";
 // The overview starts from an empty list, before the server has named the open project.
 type Registry = Omit<ProjectListResponse, "activeId"> & { activeId: string | undefined };
-type Selection = Record<string, true>;
+// Row ids come from the file, so one can be an inherited name such as `constructor` or
+// `__proto__`; a Set or Map holds any string as itself, where a plain object key would not.
+type Selection = Set<string>;
 
 interface SortState {
   col: string;
@@ -157,10 +159,11 @@ const present = <T>(value: T | null | undefined): T => {
 };
 // The board is loaded before anything renders; every reader goes through here.
 const loadedBoard = (): GameplanFile => present(state.DB);
-// Row ids come from the file, so one can be an inherited name such as `constructor`; only an
-// own key counts as selected.
-const isSelected = (rowId: string): boolean =>
-  state.sel !== undefined && Object.hasOwn(state.sel, rowId);
+const isSelected = (rowId: string): boolean => state.sel?.has(rowId) === true;
+// An empty selection is stored as none, so every reader asks one question.
+const storeSel = (next: Selection): void => {
+  state.sel = next.size > 0 ? next : undefined;
+};
 
 const $ = <T extends Element>(selector: string, type: new () => T): T => {
   const node = document.querySelector(selector);
@@ -971,7 +974,7 @@ function tableRow(
 function renderTable(c: Caps, main: HTMLElement): void {
   const s = c.s;
 
-  if (state.sel && Object.keys(state.sel).length > 0) main.append(bulkBar(c));
+  if (state.sel) main.append(bulkBar(c));
 
   const panel = element("div", "panel");
   const rows = tableRows(s);
@@ -1033,27 +1036,27 @@ function tableFoot(s: Sheet): HTMLDivElement {
 }
 
 function toggleSel(rowId: string, ids: string[], index: number, isShiftClick: boolean): void {
-  const next: Selection = { ...state.sel };
+  const next = new Set(state.sel);
   if (isShiftClick && state.selAnchor !== undefined) {
     const lo = Math.min(state.selAnchor, index);
     const hi = Math.max(state.selAnchor, index);
     // An anchor from a longer, unfiltered list can reach past `ids`; the range stops at the
     // rows that are drawn.
     const range = ids.slice(lo, hi + 1);
-    for (const id of range) next[id] = true;
+    for (const id of range) next.add(id);
   } else {
-    if (isSelected(rowId)) Reflect.deleteProperty(next, rowId);
-    else next[rowId] = true;
+    if (isSelected(rowId)) next.delete(rowId);
+    else next.add(rowId);
     state.selAnchor = index;
   }
-  state.sel = Object.keys(next).length > 0 ? next : undefined;
+  storeSel(next);
   render();
 }
 
 function bulkBar(c: Caps): HTMLDivElement {
   const s = c.s;
   const sc = c.sc;
-  const n = Object.keys(present(state.sel)).length;
+  const n = present(state.sel).size;
   const bar = element("div");
   bar.id = "bulk";
   bar.append(element("span", "count", `${String(n)} selected`));
@@ -1085,7 +1088,7 @@ function bulkBar(c: Caps): HTMLDivElement {
   bar.append(cp);
   const del = element("button", "danger", "delete");
   del.addEventListener("click", () => {
-    deleteRows(s, Object.keys(present(state.sel)));
+    deleteRows(s, [...present(state.sel)]);
   });
   const cl = element("button", "quiet", "clear");
   cl.addEventListener("click", () => {
@@ -1437,7 +1440,7 @@ interface Edge {
 }
 
 interface GraphLayout {
-  pos: Record<string, Point>;
+  pos: Map<string, Point>;
   W: number;
   H: number;
 }
@@ -1445,35 +1448,35 @@ interface GraphLayout {
 function graphLayout(rows: Row[], blockerOf: (r: Row) => Row | undefined): GraphLayout {
   // depth = longest chain of blockers behind this row; a cycle stops at 0 rather than
   // recursing forever.
-  const depth: Record<string, number> = {};
-  const walk = (r: Row, seen: Record<string, number>): number => {
-    const known = Object.hasOwn(depth, r.id) ? depth[r.id] : undefined;
+  const depth = new Map<string, number>();
+  const walk = (r: Row, seen: Set<string>): number => {
+    const known = depth.get(r.id);
     if (known !== undefined) return known;
-    if (Object.hasOwn(seen, r.id)) return 0;
-    seen[r.id] = 1;
+    if (seen.has(r.id)) return 0;
+    seen.add(r.id);
     const blocker = blockerOf(r);
     const d = blocker && blocker !== r ? walk(blocker, seen) + 1 : 0;
-    depth[r.id] = d;
+    depth.set(r.id, d);
     return d;
   };
-  for (const r of rows) walk(r, {});
+  for (const r of rows) walk(r, new Set());
 
   const layers: Record<number, Row[]> = {};
   for (const r of rows) {
-    const d = depth[r.id] ?? 0;
+    const d = depth.get(r.id) ?? 0;
     const layer = layers[d] ?? [];
     layers[d] = layer;
     layer.push(r);
   }
 
-  const pos: Record<string, Point> = {};
+  const pos = new Map<string, Point>();
   const depths = Object.keys(layers)
     .map(Number)
     .toSorted((a, b) => a - b);
   for (const d of depths) {
     const layer = present(layers[d]);
     for (const [index, r] of layer.entries()) {
-      pos[r.id] = { x: PX + d * GX, y: PY + index * GY };
+      pos.set(r.id, { x: PX + d * GX, y: PY + index * GY });
     }
   }
   const maxL = Math.max(0, ...Object.keys(layers).map(Number));
@@ -1488,14 +1491,14 @@ function graphEdges(
   rows: Row[],
   blockerOf: (r: Row) => Row | undefined,
   sc: Column | undefined,
-  pos: Record<string, Point>,
+  pos: Map<string, Point>,
 ): Edge[] {
   const edges: Edge[] = [];
   for (const r of rows) {
     const blocker = blockerOf(r);
     if (!blocker || blocker === r) continue;
-    const from = pos[blocker.id];
-    const to = pos[r.id];
+    const from = pos.get(blocker.id);
+    const to = pos.get(r.id);
     if (!from || !to) continue;
     // Without a state column no blocker can be done, so the edge counts as blocked.
     edges.push({ from, to, blocked: !(sc && isDone(blocker[sc.id])) });
@@ -1581,7 +1584,10 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   }
   wrap.append(svg);
 
-  for (const r of rows) wrap.append(graphNode(c, r, present(pos[r.id])));
+  for (const r of rows) {
+    const at = present(pos.get(r.id));
+    wrap.append(graphNode(c, r, at));
+  }
 
   panel.append(wrap);
   main.append(panel);
@@ -1967,9 +1973,9 @@ function toggleRow(s: Sheet, r: Row): void {
     else delete r.collapsed;
     // A collapsed selected child would be invisible but still affected by bulk actions.
     if (!isCollapsing || !state.sel) return;
-    const next = { ...state.sel };
-    for (const id of hidden) Reflect.deleteProperty(next, id);
-    state.sel = Object.keys(next).length > 0 ? next : undefined;
+    const next = new Set(state.sel);
+    for (const id of hidden) next.delete(id);
+    storeSel(next);
     state.selAnchor = undefined;
   });
 }
@@ -2007,9 +2013,9 @@ function deleteRows(s: Sheet, rowIds: string[]): void {
   mutate(() => {
     s.rows = s.rows.filter((r) => !family.has(r.id));
     if (state.sel) {
-      const next = { ...state.sel };
-      for (const id of family) Reflect.deleteProperty(next, id);
-      state.sel = Object.keys(next).length > 0 ? next : undefined;
+      const next = new Set(state.sel);
+      for (const id of family) next.delete(id);
+      storeSel(next);
     }
     state.selAnchor = undefined;
   });
@@ -2085,7 +2091,7 @@ function copyRowsTo(s: Sheet, to: Sheet): void {
   // Land on the copies with them still selected: seeing the rows arrive beats being told they
   // did. Undo takes the whole paste back in one step.
   state.sheetId = to.id;
-  state.sel = Object.fromEntries(made.map((r): [string, true] => [r.id, true]));
+  storeSel(new Set(made.map((r) => r.id)));
   state.selAnchor = undefined;
   state.sort = undefined;
   state.q = "";
@@ -2095,7 +2101,7 @@ function copyRowsTo(s: Sheet, to: Sheet): void {
 }
 
 function openCopy(s: Sheet): void {
-  const n = Object.keys(present(state.sel)).length;
+  const n = present(state.sel).size;
   $("#copyTitle", HTMLElement).textContent = `Copy ${String(n)} row${n === 1 ? "" : "s"} to…`;
   const list = clear($("#copyList", HTMLElement));
   const others = loadedBoard().sheets.filter((x) => x.id !== s.id);

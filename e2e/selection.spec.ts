@@ -58,3 +58,30 @@ test("a row whose id is an Object.prototype name is selected only when it is pic
   await expect(page.locator("#bulk .count")).toHaveText("2 selected");
   await expect(page.locator("#main tbody tr.picked")).toHaveCount(2);
 });
+
+test("a row whose id is __proto__ can be selected and bulk-edited alone", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, {
+    features: [
+      { f1: "Arena one", id: "fe1" },
+      { f1: "Boss one", id: "__proto__" },
+    ],
+  });
+  await page.goto(board.url);
+
+  await page.locator(grip("__proto__")).click();
+  await expect(page.locator("#bulk .count")).toHaveText("1 selected");
+  await expect(page.locator("#main tbody tr.picked")).toHaveCount(1);
+  await expect(page.locator('#main tbody tr.picked[data-row-id="__proto__"]')).toHaveCount(1);
+
+  await page.locator("#bulk .states button", { hasText: "live" }).click();
+  await saved(page);
+  const data = await readJson(board);
+  const rows = data.sheets.find((sheet) => sheet.id === "features")?.rows;
+  expect(rows).toEqual([
+    { f1: "Arena one", id: "fe1" },
+    { f1: "Boss one", f3: "live", id: "__proto__" },
+  ]);
+});
