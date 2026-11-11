@@ -931,9 +931,9 @@ function toggleSel(rowId: string, ids: string[], idx: number, shift: boolean): v
   if (shift && selAnchor != null) {
     const lo = Math.min(selAnchor, idx);
     const hi = Math.max(selAnchor, idx);
-    // An anchor from a longer, unfiltered list can reach past `ids`; such a slot keys as
-    // "undefined", the way an object key always converts.
-    for (let i = lo; i <= hi; i++) next[String(ids[i])] = true;
+    // An anchor from a longer, unfiltered list can reach past `ids`; the range stops at the
+    // rows that are drawn.
+    for (const id of ids.slice(lo, hi + 1)) next[id] = true;
   } else {
     if (next[rowId]) Reflect.deleteProperty(next, rowId);
     else next[rowId] = true;
