@@ -20,14 +20,14 @@
     "build:sea": "node scripts/build-sea.mjs",
     "build:sea:win": "node scripts/build-sea-win.mjs",
     "dev": "npm run build && node bin/gameplan.js --no-open",
-    "e2e": "node node_modules/@playwright/test/cli.js test",
+    "e2e": "node node_modules/@playwright/test/cli.js test -c e2e/playwright.config.ts",
     "format": "node node_modules/prettier/bin/prettier.cjs --write .",
     "format:check": "node node_modules/prettier/bin/prettier.cjs --check .",
     "lint": "node node_modules/eslint/bin/eslint.js . --max-warnings 0",
     "prettier:check": "npm run format:check",
     "start": "node bin/gameplan.js",
     "test": "node node_modules/vitest/vitest.mjs run --coverage",
-    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit"
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p e2e/tsconfig.json"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

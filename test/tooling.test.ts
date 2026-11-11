@@ -33,4 +33,38 @@ describe("tooling configuration", () => {
     };
     expect(versions.filter((entry) => !patched(entry.split("@").at(-1) ?? ""))).toEqual([]);
   });
+
+  it("turns on the stricter compiler flags for every project", () => {
+    const base = JSON.parse(readRepoFile("tsconfig.base.json")) as {
+      compilerOptions: Record<string, unknown>;
+    };
+    expect(base.compilerOptions).toMatchObject({
+      allowUnreachableCode: false,
+      allowUnusedLabels: false,
+      erasableSyntaxOnly: true,
+      noUncheckedSideEffectImports: true,
+    });
+  });
+
+  // Node code must not see DOM types; only the browser-driven e2e code may.
+  it("keeps DOM types out of the root project and gives them to e2e", () => {
+    interface Project {
+      compilerOptions: { lib?: string[] };
+      include: string[];
+    }
+    const root = JSON.parse(readRepoFile("tsconfig.json")) as Project;
+    expect(root.compilerOptions.lib).toEqual(["ES2024"]);
+    expect(
+      root.include.filter((entry) => entry.includes("e2e") || entry.includes("playwright")),
+    ).toEqual([]);
+
+    const e2e = JSON.parse(readRepoFile("e2e/tsconfig.json")) as Project;
+    expect(e2e.compilerOptions.lib).toEqual(["ES2024", "DOM", "DOM.Iterable"]);
+
+    const manifest = JSON.parse(readRepoFile("package.json")) as {
+      scripts: Record<string, string>;
+    };
+    expect(manifest.scripts["typecheck"]).toContain("-p e2e/tsconfig.json");
+    expect(manifest.scripts["e2e"]).toContain("-c e2e/playwright.config.ts");
+  });
 });

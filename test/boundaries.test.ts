@@ -1,0 +1,47 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const TSC = path.join(ROOT, "node_modules", "typescript", "bin", "tsc");
+
+// Type-checks one fixture under a throwaway project that extends `base`. The project sits
+// inside node_modules so that the inherited `types` still resolve from the repo's own packages.
+const typecheckFixture = (
+  base: string,
+  source: string,
+): { status: number | null; output: string } => {
+  const dir = mkdtempSync(path.join(ROOT, "node_modules", ".boundary-"));
+  try {
+    writeFileSync(path.join(dir, "fixture.ts"), source);
+    writeFileSync(
+      path.join(dir, "tsconfig.json"),
+      JSON.stringify({ extends: path.join(ROOT, base), include: ["fixture.ts"] }),
+    );
+    const result = spawnSync(
+      process.execPath,
+      [TSC, "-p", path.join(dir, "tsconfig.json"), "--noEmit"],
+      {
+        encoding: "utf8",
+      },
+    );
+    return { output: `${result.stdout}${result.stderr}`, status: result.status };
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+};
+
+describe("type boundaries", () => {
+  it("rejects DOM globals in code the root project checks", () => {
+    const { output, status } = typecheckFixture(
+      "tsconfig.json",
+      "export const title = (): string => document.title;\n",
+    );
+    expect(output).not.toContain("TS2688");
+    expect(output).toMatch(/fixture\.ts.*TS(2584|2304).*document/);
+    expect(status).not.toBe(0);
+  }, 60_000);
+});
