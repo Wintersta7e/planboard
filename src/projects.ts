@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
 
-import { writeJsonAtomic } from "./store.js";
+import { parseJsonText, writeJsonAtomic } from "./store.js";
 import type { ProjectEntry } from "./types.js";
 
 export interface ProjectRegistry {
@@ -65,15 +65,55 @@ export const projectIdForPath = (filePath: string): string =>
 export const projectNameForPath = (filePath: string): string =>
   path.basename(path.dirname(path.resolve(filePath)));
 
+const parseRegistry = (text: string): ProjectRegistry | undefined => {
+  try {
+    const data = parseJsonText(text);
+    return isProjectRegistry(data) ? data : undefined;
+  } catch {
+    return;
+  }
+};
+
+/**
+Move a registry that holds no readable list out of the way, so the next write cannot destroy it.
+The bookmarks in it may still be worth recovering by hand.
+*/
+const keepUnreadableRegistry = async (registryPath: string): Promise<void> => {
+  const stamp = new Date().toISOString().replaceAll(/[-:]|\.\d+/gu, "");
+  const keptPath = `${registryPath}.corrupt-${stamp}`;
+  try {
+    await rename(registryPath, keptPath);
+  } catch (error) {
+    // Another request moved it first; anything else must not end in the file being written over.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return;
+    }
+
+    throw error;
+  }
+
+  process.stderr.write(
+    `gameplan: could not read the project list; kept it as ${keptPath} and started a new one\n`,
+  );
+};
+
 export const readProjectRegistry = async (
   registryPath = resolveProjectRegistryPath(),
 ): Promise<ProjectRegistry> => {
+  let text: string;
   try {
-    const data = JSON.parse(await readFile(registryPath, "utf8")) as unknown;
-    return isProjectRegistry(data) ? data : emptyRegistry();
+    text = await readFile(registryPath, "utf8");
   } catch {
     return emptyRegistry();
   }
+
+  const registry = parseRegistry(text);
+  if (registry !== undefined) {
+    return registry;
+  }
+
+  await keepUnreadableRegistry(registryPath);
+  return emptyRegistry();
 };
 
 /**

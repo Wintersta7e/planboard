@@ -3,8 +3,9 @@ import type { Server } from "node:http";
 import * as net from "node:net";
 import * as os from "node:os";
 import path from "node:path";
+import * as process from "node:process";
 
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 
 export interface RunningServer {
   port: number;
@@ -19,6 +20,21 @@ export interface RawResponse {
   head: string;
   status: number;
 }
+
+/**
+What the current test writes to stderr, captured instead of printed; restored when it finishes.
+*/
+export const captureStderr = (): string[] => {
+  const lines: string[] = [];
+  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+    lines.push(String(chunk));
+    return true;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  return lines;
+};
 
 /**
 A temp dir, removed when the current test finishes. Tests never write into the repo.

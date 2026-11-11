@@ -268,10 +268,6 @@ const startGameplan = async (
   const server = createGameplanServer({
     appHtml: options.appHtml,
     filePath,
-    onCreated: (createdPath) => {
-      stdout.write(`created ${createdPath}\n`);
-    },
-    projectName,
     registryPath: options.registryPath,
   });
 

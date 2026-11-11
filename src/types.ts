@@ -40,6 +40,10 @@ export interface ProjectEntry {
 }
 
 export interface ProjectSummary {
+  /**
+  The file is there but holds no board: it will not parse, or has no sheets array.
+  */
+  invalid: boolean;
   items: number;
   missing: boolean;
   sheets: number;

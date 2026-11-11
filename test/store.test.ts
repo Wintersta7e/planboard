@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -5,9 +6,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   ensureBoardFile,
+  formatJson,
   isBoardShaped,
+  MissingBoardError,
   readBoardText,
   resolveBoardPath,
+  StaleBoardError,
   writeBoardTextAtomic,
 } from "../src/store.js";
 import { temporaryDirectory } from "./helpers.js";
@@ -50,16 +54,26 @@ describe("jSON store", () => {
     expect(board).toMatchObject({ project: "DemoGame", version: 1 });
   });
 
-  it("reads a missing board after creating it", async () => {
+  it("refuses to read a missing board, and creates nothing in its place", async () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
 
-    const board = await readBoardText({ filePath, projectName: "ReadGame" });
+    await expect(readBoardText(path.join(directory, "gone", "gameplan.json"))).rejects.toThrow(
+      MissingBoardError,
+    );
+    await expect(readdir(directory)).resolves.toStrictEqual([]);
+  });
 
-    expect(board.created).toBe(true);
-    expect(parseJson(board.text)).toMatchObject({ project: "ReadGame", version: 1 });
+  it("counts a board whose folder became a file as missing", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    await writeFile(path.join(directory, "plan"), "not a folder", "utf8");
+
+    await expect(readBoardText(path.join(directory, "plan", "gameplan.json"))).rejects.toThrow(
+      MissingBoardError,
+    );
   });
 
   it("writes valid JSON through a temp file and rename", async () => {
@@ -121,6 +135,96 @@ describe("board shape guard", () => {
     expect.hasAssertions();
 
     await expectRefusedWriteKeepsBoard("null", '"sheets"');
+  });
+});
+
+const etagOf = (bytes: Buffer | string): string =>
+  `"${createHash("sha256").update(bytes).digest("hex")}"`;
+
+// A board on disk in bytes the store would never write itself, and the revision of those bytes.
+const boardOnDisk = async (): Promise<{ etag: string; filePath: string; original: string }> => {
+  const directory = await temporaryDirectory();
+  const filePath = path.join(directory, "gameplan.json");
+  const original = '{"sheets":[] }';
+  await writeFile(filePath, original, "utf8");
+  return { etag: etagOf(original), filePath, original };
+};
+
+describe("board revisions", () => {
+  it("tags a read with the hash of the bytes on disk", async () => {
+    expect.hasAssertions();
+
+    const { etag, filePath, original } = await boardOnDisk();
+
+    await expect(readBoardText(filePath)).resolves.toStrictEqual({
+      etag,
+      text: original,
+    });
+  });
+
+  it("writes against the current revision and returns the revision it wrote", async () => {
+    expect.hasAssertions();
+
+    const { etag, filePath } = await boardOnDisk();
+
+    const written = await writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etag);
+
+    expect(written).toBe(etagOf(await readFile(filePath)));
+    expect(written).toBe(etagOf(formatJson(emptyBoard)));
+  });
+
+  it("refuses a stale revision and leaves the board as it was", async () => {
+    expect.hasAssertions();
+
+    const { filePath, original } = await boardOnDisk();
+
+    await expect(
+      writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etagOf("older bytes")),
+    ).rejects.toThrow(StaleBoardError);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
+  });
+
+  it("refuses any revision once the board file is gone", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const filePath = path.join(directory, "gameplan.json");
+
+    await expect(
+      writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), etagOf("")),
+    ).rejects.toThrow(StaleBoardError);
+    await expect(readdir(directory)).resolves.toStrictEqual([]);
+  });
+
+  it("passes any other failure to read the current revision through", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+
+    await expect(
+      writeBoardTextAtomic(directory, JSON.stringify(emptyBoard), etagOf("")),
+    ).rejects.toMatchObject({ code: "EISDIR" });
+  });
+
+  it("lets only one of two concurrent writes against the same revision land", async () => {
+    expect.hasAssertions();
+
+    const { etag, filePath } = await boardOnDisk();
+    const boards = ["Left", "Right"].map((project) => ({ ...emptyBoard, project }));
+
+    const results = await Promise.allSettled(
+      boards.map(async (board) => writeBoardTextAtomic(filePath, JSON.stringify(board), etag)),
+    );
+
+    expect(
+      results.map((result) => result.status).toSorted((left, right) => left.localeCompare(right)),
+    ).toStrictEqual(["fulfilled", "rejected"]);
+
+    const winner = boards[results.findIndex((result) => result.status === "fulfilled")];
+    const loser = results.find((result) => result.status === "rejected");
+
+    expect(loser?.reason).toBeInstanceOf(StaleBoardError);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(formatJson(winner));
   });
 });
 

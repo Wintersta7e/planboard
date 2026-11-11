@@ -16,7 +16,7 @@ const failWith = (code: string): void => {
   vi.mocked(fs.stat).mockRejectedValueOnce(error);
 };
 
-const active = { filePath: "/board/gameplan.json", id: "p", projectName: "p" };
+const active = { filePath: "/board/gameplan.json", id: "p" };
 
 describe("a stat() refused with EPERM", () => {
   it("answers the project route's unreadable error, not the system's message", async () => {
@@ -69,10 +69,6 @@ const postProjectWhenCreateFails = async (code: string): Promise<RefusedCreate> 
   const server = createGameplanServer({
     appHtml: "<!doctype html><title>gameplan</title>",
     filePath,
-    onCreated: () => {
-      // This request never creates the default board.
-    },
-    projectName: "DemoGame",
     registryPath,
   });
   const { url } = await listenOnEphemeralPort(server);

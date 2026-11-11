@@ -13,7 +13,16 @@ import {
   resolveProjectRegistryPath,
   unregisterProject,
 } from "./projects.js";
-import { type BoardFileState, formatJson, readBoardText, writeBoardTextAtomic } from "./store.js";
+import {
+  type BoardFileState,
+  formatJson,
+  InvalidBoardError,
+  MissingBoardError,
+  parseBoard,
+  readBoardText,
+  StaleBoardError,
+  writeBoardTextAtomic,
+} from "./store.js";
 import type {
   BrowseDirectory,
   BrowseResponse,
@@ -27,9 +36,10 @@ import type {
 
 export interface GameplanServerOptions {
   appHtml: string;
+  /**
+  The board open at start. Launching the tool creates it; the server only ever reads it.
+  */
   filePath: string;
-  onCreated?: (filePath: string) => void;
-  projectName: string;
   /** Tests point this at a temp file; the CLI forwards its own optional flag, so undefined is a
   value the caller can legitimately pass and means "use the real per-user registry". */
   registryPath?: string | undefined;
@@ -38,7 +48,6 @@ export interface GameplanServerOptions {
 interface ActiveProject {
   filePath: string;
   id: string;
-  projectName: string;
 }
 
 interface GameplanServerState {
@@ -54,8 +63,14 @@ const errorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : String(error);
 };
 
-const send = (response: ServerResponse, code: number, type: string, body: string): void => {
-  response.writeHead(code, { "Cache-Control": "no-store", "Content-Type": type });
+const send = (
+  response: ServerResponse,
+  code: number,
+  type: string,
+  body: string,
+  headers: Record<string, string> = {},
+): void => {
+  response.writeHead(code, { ...headers, "Cache-Control": "no-store", "Content-Type": type });
   response.end(body);
 };
 
@@ -151,26 +166,29 @@ const statIfExists = async (
   }
 };
 
+// A file that cannot be read at all counts as missing; one that reads but holds no board, invalid.
 const readProjectSummary = async (filePath: string): Promise<ProjectSummary> => {
+  let text: string;
   try {
-    const data = JSON.parse(await readFile(filePath, "utf8")) as unknown;
-    const sheetsValue = isRecord(data) ? data["sheets"] : undefined;
-    if (!isUnknownArray(sheetsValue)) {
-      return { items: 0, missing: true, sheets: 0 };
-    }
-
-    let items = 0;
-    for (const sheet of sheetsValue) {
-      const rowsValue = isRecord(sheet) ? sheet["rows"] : undefined;
-      if (isUnknownArray(rowsValue)) {
-        items += rowsValue.length;
-      }
-    }
-
-    return { items, missing: false, sheets: sheetsValue.length };
+    text = await readFile(filePath, "utf8");
   } catch {
-    return { items: 0, missing: true, sheets: 0 };
+    return { invalid: false, items: 0, missing: true, sheets: 0 };
   }
+
+  const board = parseBoard(text);
+  if (board === undefined) {
+    return { invalid: true, items: 0, missing: false, sheets: 0 };
+  }
+
+  let items = 0;
+  for (const sheet of board.sheets) {
+    const rowsValue = isRecord(sheet) ? sheet["rows"] : undefined;
+    if (isUnknownArray(rowsValue)) {
+      items += rowsValue.length;
+    }
+  }
+
+  return { invalid: false, items, missing: false, sheets: board.sheets.length };
 };
 
 const readProjectOverviews = async (registryPath: string): Promise<ProjectOverview[]> => {
@@ -379,7 +397,6 @@ const createBoardIfMissing = async (
 };
 
 interface RouteContext {
-  options: GameplanServerOptions;
   request: IncomingMessage;
   requestUrl: string;
   response: ServerResponse;
@@ -426,23 +443,44 @@ const sendProjectList = async ({ response, state }: RouteContext): Promise<void>
   );
 };
 
-const readData: RouteHandler = async ({ options, response, state }) => {
-  const board = await readBoardText({
-    filePath: state.active.filePath,
-    projectName: state.active.projectName,
-  });
-  if (board.created) {
-    options.onCreated?.(state.active.filePath);
+const readData: RouteHandler = async ({ response, state }) => {
+  let board: Awaited<ReturnType<typeof readBoardText>>;
+  try {
+    board = await readBoardText(state.active.filePath);
+  } catch (error) {
+    if (error instanceof MissingBoardError) {
+      sendJsonError(response, 404, error.message);
+      return;
+    }
+
+    if (!(error instanceof InvalidBoardError)) {
+      throw error;
+    }
+
+    sendJsonError(response, 422, error.message);
+    return;
   }
-  send(response, 200, "application/json", board.text);
+  send(response, 200, "application/json", board.text, { ETag: board.etag });
 };
 
+// If-Match is optional so scripts that PUT a board keep working; the page always sends it. The
+// file compared is the one active once the body has arrived, so a save meant for a project that
+// was switched away from meanwhile fails the check instead of landing in the wrong board.
 const writeData: RouteHandler = async ({ request, response, state }) => {
   const body = await readRequestBody(request);
   try {
-    await writeBoardTextAtomic(state.active.filePath, body);
-    send(response, 200, "application/json", '{"ok":true}');
+    const etag = await writeBoardTextAtomic(
+      state.active.filePath,
+      body,
+      request.headers["if-match"],
+    );
+    send(response, 200, "application/json", '{"ok":true}', { ETag: etag });
   } catch (error) {
+    if (error instanceof StaleBoardError) {
+      sendJsonError(response, 412, error.message);
+      return;
+    }
+
     send(response, 400, "application/json", JSON.stringify({ error: errorMessage(error) }));
   }
 };
@@ -495,11 +533,7 @@ const switchProject: RouteHandler = async (context) => {
     return;
   }
 
-  state.active = {
-    filePath: project.path,
-    id: project.id,
-    projectName: project.name,
-  };
+  state.active = { filePath: project.path, id: project.id };
   send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
 };
 
@@ -574,7 +608,7 @@ const handleRequest = async (
       return;
     }
 
-    await handler({ options, request, requestUrl, response, state });
+    await handler({ request, requestUrl, response, state });
   } catch (error) {
     send(response, 500, "text/plain", errorMessage(error));
   }
@@ -583,11 +617,7 @@ const handleRequest = async (
 export const createGameplanServer = (options: GameplanServerOptions): http.Server => {
   const activePath = path.resolve(options.filePath);
   const state: GameplanServerState = {
-    active: {
-      filePath: activePath,
-      id: projectIdForPath(activePath),
-      projectName: options.projectName,
-    },
+    active: { filePath: activePath, id: projectIdForPath(activePath) },
     registryPath: options.registryPath ?? resolveProjectRegistryPath(),
   };
 
