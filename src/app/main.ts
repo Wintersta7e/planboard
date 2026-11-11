@@ -1099,6 +1099,47 @@ function bulkBar(c: Caps): HTMLDivElement {
 }
 
 // ================= board =================
+function cardMeta(r: Row, metaCols: Column[]): HTMLDivElement {
+  const meta = element("div", "meta");
+  for (const mc of metaCols) {
+    const metaValue = r[mc.id];
+    if (mc.type === "check") {
+      const t = element("span", "tag", `${metaValue ? "✓ " : "○ "}${mc.name}`);
+      t.style.color = metaValue ? "var(--text)" : "var(--faint)";
+      meta.append(t);
+      continue;
+    }
+    if (!metaValue) continue;
+    const t = element("span", "tag", metaValue);
+    paint(t, metaValue);
+    meta.append(t);
+  }
+  return meta;
+}
+
+function boardCard(r: Row, pt: Column, colour: string, metaCols: Column[]): HTMLDivElement {
+  const card = element("div", "card");
+  card.draggable = true;
+  card.style.borderLeftColor = colour;
+  card.append(element("div", "title", textOr(r[pt.id], "untitled")));
+  if (metaCols.length > 0) {
+    const meta = cardMeta(r, metaCols);
+    if (meta.childNodes.length > 0) card.append(meta);
+  }
+  card.addEventListener("dragstart", (event) => {
+    state.dragId = r.id;
+    card.classList.add("dragging");
+    const transfer = present(event.dataTransfer);
+    transfer.effectAllowed = "move";
+    transfer.setData("text/plain", r.id);
+  });
+  card.addEventListener("dragend", () => {
+    state.dragId = undefined;
+    card.classList.remove("dragging");
+  });
+  return card;
+}
+
 function renderBoard(c: Caps, main: HTMLElement): void {
   const s = c.s;
   const sc = c.sc;
@@ -1144,41 +1185,7 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     col.append(head);
 
     const list = element("div", "bcards");
-    for (const r of cards) {
-      const card = element("div", "card");
-      card.draggable = true;
-      card.style.borderLeftColor = sw.fg;
-      card.append(element("div", "title", textOr(r[pt.id], "untitled")));
-      if (metaCols.length > 0) {
-        const meta = element("div", "meta");
-        for (const mc of metaCols) {
-          const metaValue = r[mc.id];
-          if (mc.type === "check") {
-            const t = element("span", "tag", `${metaValue ? "✓ " : "○ "}${mc.name}`);
-            t.style.color = metaValue ? "var(--text)" : "var(--faint)";
-            meta.append(t);
-            continue;
-          }
-          if (!metaValue) continue;
-          const t = element("span", "tag", metaValue);
-          paint(t, metaValue);
-          meta.append(t);
-        }
-        if (meta.childNodes.length > 0) card.append(meta);
-      }
-      card.addEventListener("dragstart", (event) => {
-        state.dragId = r.id;
-        card.classList.add("dragging");
-        const transfer = present(event.dataTransfer);
-        transfer.effectAllowed = "move";
-        transfer.setData("text/plain", r.id);
-      });
-      card.addEventListener("dragend", () => {
-        state.dragId = undefined;
-        card.classList.remove("dragging");
-      });
-      list.append(card);
-    }
+    for (const r of cards) list.append(boardCard(r, pt, sw.fg, metaCols));
     if (cards.length === 0) list.append(element("div", "drop", "drop here"));
     col.append(list);
 
@@ -1292,6 +1299,90 @@ const score = (v: Cell): number => {
   return 0;
 };
 
+function castHead(name: string, stateV: Cell, pct: number): HTMLDivElement {
+  const ssw = swatch(stateV);
+  const head = element("div", "chead");
+  const ring = element("div", "ring");
+  ring.style.cssText = `width:48px;height:48px;background:conic-gradient(${
+    stateV ? ssw.fg : "var(--brand)"
+  } ${String(pct)}%, var(--line) 0)`;
+  const hole = element("i", undefined, `${String(pct)}%`);
+  hole.style.cssText = "width:37px;height:37px;font-size:10px;color:var(--text)";
+  ring.append(hole);
+  head.append(ring);
+
+  const who = element("div");
+  who.style.cssText = "flex:1;min-width:0";
+  who.append(element("div", "name", name));
+  if (stateV) {
+    const p = element("span", "statepill", stateV);
+    paint(p, stateV);
+    who.append(p);
+  }
+  head.append(who);
+  return head;
+}
+
+function aspectLine(r: Row, col: Column): HTMLDivElement {
+  const v = or(r[col.id], "none");
+  const sw = swatch(v === "none" ? "" : v);
+  const line = element("div", "aspect");
+  line.append(element("span", "lbl", col.name));
+  const bar = element("div", "bar");
+  const fill = element("i");
+  fill.style.width = `${String(Math.round(score(v) * 100))}%`;
+  fill.style.background = v === "none" ? "var(--line2)" : sw.fg;
+  bar.append(fill);
+  line.append(bar);
+  const tag = element("span", "val", v);
+  paint(tag, v === "none" ? "" : v);
+  line.append(tag);
+  return line;
+}
+
+// Every row in any sheet whose ref column points at this one, in sheet, column and row order.
+const referrers = (s: Sheet, name: string): { sheet: Sheet; row: Row }[] =>
+  loadedBoard().sheets.flatMap((other) =>
+    other.columns
+      .filter((col) => col.type === "ref" && col.ref === s.id)
+      .flatMap((col) =>
+        other.rows.filter((rr) => rr[col.id] === name).map((row) => ({ row, sheet: other })),
+      ),
+  );
+
+// "appears in" -- one link per sheet and description.
+function appearsIn(s: Sheet, name: string): { sheet: Sheet; desc: string }[] {
+  const links: { sheet: Sheet; desc: string }[] = [];
+  const seen = new Set<string>();
+  for (const { sheet, row } of referrers(s, name)) {
+    const dc = sheet.columns.find((x) => x.type === "text");
+    const desc = dc ? textOr(row[dc.id], "").trim() : "";
+    const key = `${sheet.id}|${desc}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push({ desc, sheet });
+  }
+  return links;
+}
+
+function appearsBox(links: { sheet: Sheet; desc: string }[], name: string): HTMLDivElement {
+  const box = element("div", "appears");
+  box.append(element("div", "caps", "appears in"));
+  const row = element("div", "row");
+  for (const lk of links) {
+    const b = element("button");
+    b.title = `open in ${lk.sheet.name}`;
+    b.append(element("b", undefined, lk.sheet.name));
+    b.append(document.createTextNode(lk.desc || "—"));
+    b.addEventListener("click", () => {
+      jumpTo(lk.sheet.id, name);
+    });
+    row.append(b);
+  }
+  box.append(row);
+  return box;
+}
+
 function renderRelations(c: Caps, main: HTMLElement): void {
   const s = c.s;
   const sc = c.sc;
@@ -1306,85 +1397,18 @@ function renderRelations(c: Caps, main: HTMLElement): void {
   for (const r of visible(s)) {
     const name = textOr(r[pt.id], "—");
     const stateV = sc ? or(r[sc.id], "") : "";
-    const ssw = swatch(stateV);
     const sum = aspectCols.reduce((a, x) => a + score(r[x.id]), 0);
     const pct = aspectCols.length > 0 ? Math.round((sum / aspectCols.length) * 100) : 0;
 
     const card = element("div", "ccard");
-    const head = element("div", "chead");
-    const ring = element("div", "ring");
-    ring.style.cssText = `width:48px;height:48px;background:conic-gradient(${
-      stateV ? ssw.fg : "var(--brand)"
-    } ${String(pct)}%, var(--line) 0)`;
-    const hole = element("i", undefined, `${String(pct)}%`);
-    hole.style.cssText = "width:37px;height:37px;font-size:10px;color:var(--text)";
-    ring.append(hole);
-    head.append(ring);
-
-    const who = element("div");
-    who.style.cssText = "flex:1;min-width:0";
-    who.append(element("div", "name", name));
-    if (stateV) {
-      const p = element("span", "statepill", stateV);
-      paint(p, stateV);
-      who.append(p);
-    }
-    head.append(who);
-    card.append(head);
+    card.append(castHead(name, stateV, pct));
 
     const asp = element("div", "aspects");
-    for (const col of aspectCols) {
-      const v = or(r[col.id], "none");
-      const sw = swatch(v === "none" ? "" : v);
-      const line = element("div", "aspect");
-      line.append(element("span", "lbl", col.name));
-      const bar = element("div", "bar");
-      const fill = element("i");
-      fill.style.width = `${String(Math.round(score(v) * 100))}%`;
-      fill.style.background = v === "none" ? "var(--line2)" : sw.fg;
-      bar.append(fill);
-      line.append(bar);
-      const tag = element("span", "val", v);
-      paint(tag, v === "none" ? "" : v);
-      line.append(tag);
-      asp.append(line);
-    }
+    for (const col of aspectCols) asp.append(aspectLine(r, col));
     card.append(asp);
 
-    // "appears in" — every row in any sheet whose ref column points at this one.
-    const links: { sheet: Sheet; desc: string }[] = [];
-    const seen = new Set<string>();
-    for (const other of loadedBoard().sheets) {
-      for (const col of other.columns) {
-        if (col.type !== "ref" || col.ref !== s.id) continue;
-        for (const rr of other.rows) {
-          if (rr[col.id] !== name) continue;
-          const dc = other.columns.find((x) => x.type === "text");
-          const desc = dc ? textOr(rr[dc.id], "").trim() : "";
-          const key = `${other.id}|${desc}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          links.push({ sheet: other, desc });
-        }
-      }
-    }
-    if (links.length > 0) {
-      const box = element("div", "appears");
-      box.append(element("div", "caps", "appears in"));
-      const row = element("div", "row");
-      for (const lk of links) {
-        const b = element("button");
-        b.title = `open in ${lk.sheet.name}`;
-        b.append(element("b", undefined, lk.sheet.name));
-        b.append(document.createTextNode(lk.desc || "—"));
-        b.addEventListener("click", () => {
-          jumpTo(lk.sheet.id, name);
-        });
-        row.append(b);
-      }
-      box.append(row);
-      card.append(box);
-    }
+    const links = appearsIn(s, name);
+    if (links.length > 0) card.append(appearsBox(links, name));
 
     const note = noteCol ? textOr(r[noteCol.id], "") : "";
     if (note) card.append(element("div", "desc", note));
