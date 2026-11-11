@@ -1,0 +1,45 @@
+import { expect, seedRows, test } from "./fixtures.js";
+
+const FEATURES = [
+  { f1: "beta", f3: "live", id: "fe1" },
+  { f1: "Alpha", f3: "idea", f4: "gamma", id: "fe2" },
+  { f1: "gamma", f3: "building", f4: "nowhere", id: "fe3" },
+  { f1: "delta", f4: "beta", id: "fe4" },
+];
+
+// The grip shows each row's position in the sheet, so the grips read top to bottom give the order.
+const order = "#main tbody td.grip";
+
+test("a column header sorts by option order for a select and by text otherwise", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+  const header = (name: string) => page.locator("#main thead th", { hasText: name });
+
+  await header("State").click();
+  await expect(page.locator(order)).toHaveText(["2", "3", "1", "4"]);
+  await header("State").click();
+  await expect(page.locator(order)).toHaveText(["4", "1", "3", "2"]);
+
+  await header("Feature").click();
+  await expect(page.locator(order)).toHaveText(["2", "1", "4", "3"]);
+});
+
+test("a link chip names a missing target, an unfinished blocker or the sheet it opens", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: FEATURES });
+  await page.goto(board.url);
+  const chip = (rowId: string) => page.locator(`#main tbody tr[data-row-id="${rowId}"] .refchip`);
+
+  await expect(chip("fe3")).toHaveClass("refchip dangling");
+  await expect(chip("fe3")).toHaveAttribute("title", "“nowhere” not found in Features");
+  await expect(chip("fe2")).toHaveClass("refchip");
+  await expect(chip("fe2")).toHaveAttribute("title", "blocked · building");
+  await expect(chip("fe4")).toHaveAttribute("title", "open in Features");
+  await expect(chip("fe1")).toHaveClass("refchip unset");
+  await expect(chip("fe1")).toHaveAttribute("title", "open in Features");
+});

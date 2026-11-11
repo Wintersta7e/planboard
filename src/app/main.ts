@@ -338,7 +338,8 @@ const caps = (): Caps => {
   const dayCol = s.columns.find(
     (c) =>
       c.type === "select" &&
-      (/(^|\s)day($|\s)/i.test(c.name) || (c.options ?? []).some((o) => /week(day|end)/i.test(o))),
+      (/(?:^|\s)day(?:$|\s)/i.test(c.name) ||
+        (c.options ?? []).some((o) => /week(?:day|end)/i.test(o))),
   );
   const slotCols = s.columns.filter((c) => c.type === "text" && c !== pt);
   return {
@@ -591,22 +592,27 @@ function sortRows(s: Sheet, rows: Row[]): Row[] {
   const col = s.columns.find((c) => c.id === order.col);
   if (!col) return rows;
   const options = col.options ?? [];
-  const key = (r: Row): number | string => {
+  const numberKey = (r: Row): number => {
     const v = r[col.id];
     if (col.type === "check") return v ? 1 : 0;
     if (col.type === "select") {
       const index = options.findIndex((o) => o === v);
       return index === -1 ? 999 : index;
     }
-    return col.type === "number" ? Number(v) || 0 : String(v ?? "").toLowerCase();
+    return Number(v) || 0;
   };
-  return rows.toSorted((a, b) => {
-    const ka = key(a);
-    const kb = key(b);
-    if (ka < kb) return -order.dir;
-    if (ka > kb) return order.dir;
+  const textKey = (r: Row): string => String(r[col.id] ?? "").toLowerCase();
+  const compare = (isBefore: boolean, isAfter: boolean): number => {
+    if (isBefore) return -order.dir;
+    if (isAfter) return order.dir;
     return 0;
-  });
+  };
+  const isNumeric = col.type === "check" || col.type === "select" || col.type === "number";
+  const byNumber = (a: Row, b: Row): number =>
+    compare(numberKey(a) < numberKey(b), numberKey(a) > numberKey(b));
+  const byText = (a: Row, b: Row): number =>
+    compare(textKey(a) < textKey(b), textKey(a) > textKey(b));
+  return rows.toSorted(isNumeric ? byNumber : byText);
 }
 
 // Filtering exposes a matching child even when its parent is collapsed, and carries its
@@ -661,119 +667,115 @@ function treeCell(s: Sheet, r: Row, meta: VisibleTreeRow<Row>, node: HTMLElement
   return wrap;
 }
 
-function cellNode(
-  s: Sheet,
-  r: Row,
+function checkInput(r: Row, c: Column): HTMLInputElement {
+  const input = element("input");
+  input.type = "checkbox";
+  const checked = r[c.id];
+  input.checked = !!checked;
+  input.addEventListener("change", () => {
+    mutate(() => {
+      r[c.id] = input.checked;
+    });
+  });
+  return input;
+}
+
+function selectPicker(r: Row, c: Column): HTMLDivElement {
+  const wrap = element("div", "picker");
+  const pill = element("span", "pill");
+  pill.append(document.createTextNode(textOr(r[c.id], "—")));
+  pill.append(element("span", "caret", "▾"));
+  paint(pill, r[c.id]);
+  const sel2 = element("select");
+  sel2.append(new Option("—", ""));
+  const choices = c.options ?? [];
+  for (const o of choices) sel2.append(new Option(o, o));
+  sel2.value = String(r[c.id] ?? "");
+  sel2.setAttribute("aria-label", c.name);
+  sel2.addEventListener("change", () => {
+    mutate(() => {
+      r[c.id] = sel2.value;
+    });
+  });
+  wrap.append(pill);
+  wrap.append(sel2);
+  return wrap;
+}
+
+// Health dot: the row a link points at exists but is not done, so the linking row is blocked.
+function blockerState(target: Sheet | undefined, v: Cell): Cell {
+  if (!target || !v) return undefined;
+  const tp = primaryText(target);
+  const tsc = stateCol(target);
+  const trow = target.rows.find((x) => x[present(tp).id] === v);
+  const st = trow && tsc ? trow[tsc.id] : undefined;
+  return st && !isDone(st) ? st : undefined;
+}
+
+function referenceTitle(
+  v: Cell,
   c: Column,
-  ci: number,
-  pt: Column | undefined,
-  tree: VisibleTreeRow<Row>,
-): HTMLTableCellElement {
-  const td = element("td");
-  const finish = (node: HTMLElement): HTMLTableCellElement => {
-    td.append(c === pt ? treeCell(s, r, tree, node) : node);
-    return td;
-  };
+  target: Sheet | undefined,
+  isDangling: boolean,
+  warnState: Cell,
+): string {
+  if (isDangling) return `“${String(v)}” not found in ${String(target?.name ?? c.ref)}`;
+  if (warnState) return `blocked · ${String(warnState)}`;
+  if (target) return `open in ${target.name}`;
+  return "";
+}
 
-  if (c.type === "check") {
-    td.className = "mid";
-    const input = element("input");
-    input.type = "checkbox";
-    const checked = r[c.id];
-    input.checked = !!checked;
-    input.addEventListener("change", () => {
-      mutate(() => {
-        r[c.id] = input.checked;
-      });
-    });
-    return finish(input);
+function referenceCell(r: Row, c: Column): HTMLDivElement {
+  const v = or(r[c.id], "");
+  const values = referenceValues(c.ref);
+  const target = loadedBoard().sheets.find((x) => x.id === c.ref);
+  const isDangling = !!v && !values.includes(v);
+
+  const warnState = isDangling ? undefined : blockerState(target, v);
+
+  const box = element("div", "refcell");
+  const wrap = element("div", "picker");
+  wrap.style.cssText = "flex:1;min-width:0";
+  let chipState = "";
+  if (isDangling) chipState = " dangling";
+  else if (!v) chipState = " unset";
+  const chip = element("span", `refchip${chipState}`);
+  if (warnState) {
+    const dot = element("i", "dot");
+    dot.style.background = swatch(warnState).fg;
+    dot.title = `blocker is “${String(warnState)}” — not done yet`;
+    chip.append(dot);
   }
+  chip.append(document.createTextNode(textOr(v, "link…")));
+  chip.title = referenceTitle(v, c, target, isDangling, warnState);
 
-  if (c.type === "select") {
-    td.className = "pad";
-    const wrap = element("div", "picker");
-    const pill = element("span", "pill");
-    pill.append(document.createTextNode(textOr(r[c.id], "—")));
-    pill.append(element("span", "caret", "▾"));
-    paint(pill, r[c.id]);
-    const sel2 = element("select");
-    sel2.append(new Option("—", ""));
-    const choices = c.options ?? [];
-    for (const o of choices) sel2.append(new Option(o, o));
-    sel2.value = String(r[c.id] ?? "");
-    sel2.setAttribute("aria-label", c.name);
-    sel2.addEventListener("change", () => {
-      mutate(() => {
-        r[c.id] = sel2.value;
-      });
+  const picker = element("select");
+  picker.append(new Option("—", ""));
+  for (const o of values) picker.append(new Option(String(o), String(o)));
+  picker.value = String(v);
+  picker.setAttribute("aria-label", c.name);
+  picker.addEventListener("change", () => {
+    mutate(() => {
+      r[c.id] = picker.value;
     });
-    wrap.append(pill);
-    wrap.append(sel2);
-    return finish(wrap);
-  }
+  });
+  wrap.append(chip);
+  wrap.append(picker);
+  box.append(wrap);
 
-  if (c.type === "ref") {
-    const v = or(r[c.id], "");
-    const values = referenceValues(c.ref);
-    const target = loadedBoard().sheets.find((x) => x.id === c.ref);
-    const isDangling = !!v && !values.includes(v);
-
-    // Health dot: the row we point at exists but is not done, so this row is blocked.
-    let warnState: Cell;
-    if (target && v && !isDangling) {
-      const tp = primaryText(target);
-      const tsc = stateCol(target);
-      const trow = target.rows.find((x) => x[present(tp).id] === v);
-      const st = trow && tsc ? trow[tsc.id] : undefined;
-      if (st && !isDone(st)) warnState = st;
-    }
-
-    const box = element("div", "refcell");
-    const wrap = element("div", "picker");
-    wrap.style.cssText = "flex:1;min-width:0";
-    const chip = element("span", `refchip${isDangling ? " dangling" : v ? "" : " unset"}`);
-    if (warnState) {
-      const dot = element("i", "dot");
-      dot.style.background = swatch(warnState).fg;
-      dot.title = `blocker is “${String(warnState)}” — not done yet`;
-      chip.append(dot);
-    }
-    chip.append(document.createTextNode(textOr(v, "link…")));
-    chip.title = isDangling
-      ? `“${String(v)}” not found in ${String(target ? target.name : c.ref)}`
-      : warnState
-        ? `blocked · ${String(warnState)}`
-        : target
-          ? `open in ${target.name}`
-          : "";
-
-    const picker = element("select");
-    picker.append(new Option("—", ""));
-    for (const o of values) picker.append(new Option(String(o), String(o)));
-    picker.value = String(v);
-    picker.setAttribute("aria-label", c.name);
-    picker.addEventListener("change", () => {
-      mutate(() => {
-        r[c.id] = picker.value;
-      });
+  if (v) {
+    const jump = element("button", `jump${isDangling ? " dangling" : ""}`, "↗");
+    jump.title = chip.title;
+    jump.addEventListener("click", (event) => {
+      event.stopPropagation();
+      jumpTo(c.ref, v);
     });
-    wrap.append(chip);
-    wrap.append(picker);
-    box.append(wrap);
-
-    if (v) {
-      const jump = element("button", `jump${isDangling ? " dangling" : ""}`, "↗");
-      jump.title = chip.title;
-      jump.addEventListener("click", (event) => {
-        event.stopPropagation();
-        jumpTo(c.ref, v);
-      });
-      box.append(jump);
-    }
-    return finish(box);
+    box.append(jump);
   }
+  return box;
+}
 
-  // text / number
+function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefined): HTMLDivElement {
   const row = element("div", "cellrow");
   const input = element("input", "flat");
   input.type = c.type === "number" ? "number" : "text";
@@ -829,7 +831,41 @@ function cellNode(
       row.append(b);
     }
   }
-  return finish(row);
+  return row;
+}
+
+function cellNode(
+  s: Sheet,
+  r: Row,
+  c: Column,
+  ci: number,
+  pt: Column | undefined,
+  tree: VisibleTreeRow<Row>,
+): HTMLTableCellElement {
+  const td = element("td");
+  let node: HTMLElement;
+  switch (c.type) {
+    case "check": {
+      td.className = "mid";
+      node = checkInput(r, c);
+      break;
+    }
+    case "select": {
+      td.className = "pad";
+      node = selectPicker(r, c);
+      break;
+    }
+    case "ref": {
+      node = referenceCell(r, c);
+      break;
+    }
+    default: {
+      // text / number
+      node = textCell(s, r, c, ci, pt);
+    }
+  }
+  td.append(c === pt ? treeCell(s, r, tree, node) : node);
+  return td;
 }
 
 function tableHead(s: Sheet): HTMLTableSectionElement {
@@ -868,6 +904,70 @@ function tableHead(s: Sheet): HTMLTableSectionElement {
   return thead;
 }
 
+// Head first, even with nothing under it. The columns are the whole point of a sheet that has no
+// rows yet -- a fresh one, or a duplicate taken as a template -- and hiding them behind the
+// placeholder reads as "the columns are gone".
+function emptyTable(s: Sheet, panel: HTMLDivElement): void {
+  const head = element("table");
+  head.append(tableHead(s));
+  panel.append(head);
+  const empty = element("div", "empty");
+  empty.append(element("i", undefined, "∅"));
+  empty.append(
+    element("p", undefined, needle() ? "nothing matches that filter" : "this sheet is empty"),
+  );
+  if (!needle()) {
+    const b = element("button", "primary", "+ add first row");
+    b.addEventListener("click", addRow);
+    empty.append(b);
+  }
+  panel.append(empty);
+}
+
+function tableRow(
+  c: Caps,
+  tree: VisibleTreeRow<Row>,
+  ri: number,
+  ids: string[],
+  rowNumbers: Map<Row, number>,
+): HTMLTableRowElement {
+  const s = c.s;
+  const r = tree.row;
+  const isPicked = isSelected(r.id);
+  const classes = [
+    isPicked ? "picked" : "",
+    tree.depth ? "subrow" : "",
+    needle() && !tree.matched ? "tree-context" : "",
+  ].filter(Boolean);
+  const tr = element("tr", classes.join(" "));
+  tr.dataset["rowId"] = r.id;
+  const n = rowNumbers.get(r);
+  const grip = element("td", "grip", isPicked ? "✓" : String(n));
+  grip.title = "select row · shift-click for range";
+  grip.addEventListener("click", (event) => {
+    toggleSel(r.id, ids, ri, event.shiftKey);
+  });
+  tr.append(grip);
+  for (const [ci, col] of s.columns.entries()) tr.append(cellNode(s, r, col, ci, c.pt, tree));
+  const dtd = element("td", "mid rowactions");
+  const add = element("button", "rowadd", "+");
+  add.title = "add sub-row";
+  add.setAttribute("aria-label", "Add sub-row");
+  add.addEventListener("click", () => {
+    addSubRow(s, r);
+  });
+  dtd.append(add);
+  const del = element("button", "rowdel", "✕");
+  del.title = "delete row";
+  del.setAttribute("aria-label", "Delete row");
+  del.addEventListener("click", () => {
+    deleteRows(s, [r.id]);
+  });
+  dtd.append(del);
+  tr.append(dtd);
+  return tr;
+}
+
 function renderTable(c: Caps, main: HTMLElement): void {
   const s = c.s;
 
@@ -877,23 +977,7 @@ function renderTable(c: Caps, main: HTMLElement): void {
   const rows = tableRows(s);
 
   if (rows.length === 0) {
-    // Head first, even with nothing under it. The columns are the whole point of a sheet that
-    // has no rows yet -- a fresh one, or a duplicate taken as a template -- and hiding them
-    // behind the placeholder reads as "the columns are gone".
-    const head = element("table");
-    head.append(tableHead(s));
-    panel.append(head);
-    const empty = element("div", "empty");
-    empty.append(element("i", undefined, "∅"));
-    empty.append(
-      element("p", undefined, needle() ? "nothing matches that filter" : "this sheet is empty"),
-    );
-    if (!needle()) {
-      const b = element("button", "primary", "+ add first row");
-      b.addEventListener("click", addRow);
-      empty.append(b);
-    }
-    panel.append(empty);
+    emptyTable(s, panel);
     main.append(panel);
     main.append(tableFoot(s));
     return;
@@ -905,42 +989,7 @@ function renderTable(c: Caps, main: HTMLElement): void {
   const tbody = element("tbody");
   const ids = rows.map(({ row }) => row.id);
   const rowNumbers = new Map(s.rows.map((row, index) => [row, index + 1]));
-  for (const [ri, tree] of rows.entries()) {
-    const r = tree.row;
-    const isPicked = isSelected(r.id);
-    const classes = [
-      isPicked ? "picked" : "",
-      tree.depth ? "subrow" : "",
-      needle() && !tree.matched ? "tree-context" : "",
-    ].filter(Boolean);
-    const tr = element("tr", classes.join(" "));
-    tr.dataset["rowId"] = r.id;
-    const n = rowNumbers.get(r);
-    const grip = element("td", "grip", isPicked ? "✓" : String(n));
-    grip.title = "select row · shift-click for range";
-    grip.addEventListener("click", (event) => {
-      toggleSel(r.id, ids, ri, event.shiftKey);
-    });
-    tr.append(grip);
-    for (const [ci, col] of s.columns.entries()) tr.append(cellNode(s, r, col, ci, c.pt, tree));
-    const dtd = element("td", "mid rowactions");
-    const add = element("button", "rowadd", "+");
-    add.title = "add sub-row";
-    add.setAttribute("aria-label", "Add sub-row");
-    add.addEventListener("click", () => {
-      addSubRow(s, r);
-    });
-    dtd.append(add);
-    const del = element("button", "rowdel", "✕");
-    del.title = "delete row";
-    del.setAttribute("aria-label", "Delete row");
-    del.addEventListener("click", () => {
-      deleteRows(s, [r.id]);
-    });
-    dtd.append(del);
-    tr.append(dtd);
-    tbody.append(tr);
-  }
+  for (const [ri, tree] of rows.entries()) tbody.append(tableRow(c, tree, ri, ids, rowNumbers));
   table.append(tbody);
   panel.append(table);
   main.append(panel);
@@ -1387,7 +1436,12 @@ function renderGraph(c: Caps, main: HTMLElement): void {
   for (const r of rows) walk(r, {});
 
   const layers: Record<number, Row[]> = {};
-  for (const r of rows) (layers[depth[r.id] ?? 0] ??= []).push(r);
+  for (const r of rows) {
+    const d = depth[r.id] ?? 0;
+    const layer = layers[d] ?? [];
+    layers[d] = layer;
+    layer.push(r);
+  }
 
   const pos: Record<string, Point> = {};
   const depths = Object.keys(layers)
@@ -2484,7 +2538,7 @@ $("#overview", HTMLElement).addEventListener("click", () => {
 
 addEventListener("keydown", (event) => {
   const isTyping =
-    event.target instanceof Element && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
+    event.target instanceof Element && /^(?:INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
     if ($("#palDlg", HTMLDialogElement).open) $("#palDlg", HTMLDialogElement).close();
