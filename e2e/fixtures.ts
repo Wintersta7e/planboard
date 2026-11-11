@@ -1,12 +1,14 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { test as base, expect, type Page } from "@playwright/test";
+
+import type { GameplanFile, Row } from "../src/types.js";
 
 /** One test's own server: its address, the board file it serves, and that file's bytes. */
 export interface Board {
@@ -121,3 +123,21 @@ export const test = base.extend<{ board: Board }>({
 });
 
 export { expect };
+
+/** The served board, parsed. */
+export const readJson = async (board: Board): Promise<GameplanFile> =>
+  JSON.parse(await board.readBoard()) as GameplanFile;
+
+/**
+ * Gives the named sheets these rows, written the way the server writes a board (two-space JSON
+ * and a final newline). Call it before `page.goto`: the page reads the board when it loads.
+ */
+export const seedRows = async (board: Board, rows: Record<string, Row[]>): Promise<void> => {
+  const data = await readJson(board);
+  for (const sheet of data.sheets) sheet.rows = rows[sheet.id] ?? [];
+  await writeFile(board.file, `${JSON.stringify(data, null, 2)}\n`);
+};
+
+/** Waits until the page's debounced save has reached the server. */
+export const saved = (page: Page): Promise<void> =>
+  expect(page.locator("#saved")).toHaveText("saved");
