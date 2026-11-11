@@ -96,7 +96,8 @@ body {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -699,6 +700,11 @@ td.mid {
   box-shadow: inset 0 0 0 2px var(--brand);
 }
 
+textarea.flat {
+  display: block;
+  resize: none;
+}
+
 input[type="number"].flat {
   text-align: right;
 }
@@ -1162,7 +1168,8 @@ td.rowactions {
   padding: 0;
 }
 
-.dgrid .cell input {
+.dgrid .cell input,
+.dgrid .cell textarea {
   width: 100%;
   border: 0;
   background: transparent;
@@ -1170,13 +1177,16 @@ td.rowactions {
   font-family: var(--mono);
   font-size: 12px;
   outline: none;
+  resize: none;
 }
 
-.dgrid .cell input:focus {
+.dgrid .cell input:focus,
+.dgrid .cell textarea:focus {
   background: var(--bg2);
 }
 
-.dgrid .cell input:placeholder-shown {
+.dgrid .cell input:placeholder-shown,
+.dgrid .cell textarea:placeholder-shown {
   color: var(--faint);
 }
 

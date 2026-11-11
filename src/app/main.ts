@@ -641,11 +641,11 @@ function navCell(event: KeyboardEvent, direction: 1 | -1): void {
   const column = [...tr.children].indexOf(td);
   const rows = [...present(tr.parentElement).children];
   const next = rows[rows.indexOf(tr) + direction];
-  const field = next?.children[column]?.querySelector("input,select");
+  const field = next?.children[column]?.querySelector("input,select,textarea");
   if (!(field instanceof HTMLElement)) return;
   event.preventDefault();
   field.focus();
-  if (field instanceof HTMLInputElement) field.select();
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
 }
 
 function treeCell(s: Sheet, r: Row, meta: VisibleTreeRow<Row>, node: HTMLElement): HTMLElement {
@@ -781,11 +781,59 @@ function referenceCell(r: Row, c: Column): HTMLDivElement {
   return box;
 }
 
+// An <input> drops line breaks, so a value that has any is edited in a textarea, one row per line.
+function textField(value: string, cls?: string): HTMLInputElement | HTMLTextAreaElement {
+  if (!value.includes("\n")) {
+    const input = element("input", cls);
+    input.type = "text";
+    input.value = value;
+    return input;
+  }
+  const area = element("textarea", cls);
+  area.value = value;
+  const fit = (): void => {
+    area.rows = area.value.split("\n").length;
+  };
+  fit();
+  area.addEventListener("input", fit);
+  return area;
+}
+
+// The number a number input would read from this text, judged by such an input itself so the
+// cell shows and stores the same thing.
+const asNumber = (text: string): number | undefined => {
+  const probe = element("input");
+  probe.type = "number";
+  probe.value = text;
+  return text !== "" && probe.value === text ? probe.valueAsNumber : undefined;
+};
+
+// A number column's cell. A value that is no number, left by retyping the column, shows as the
+// text it is rather than as a blank number field.
+function numberField(value: Cell): HTMLInputElement {
+  const text = String(value ?? "");
+  const input = element("input", "flat");
+  input.type = text === "" || asNumber(text) !== undefined ? "number" : "text";
+  input.value = text;
+  return input;
+}
+
+// A caret on the field's first line (up) or last line (down) leaves it with that arrow key.
+const isAtEdgeLine = (
+  field: HTMLInputElement | HTMLTextAreaElement,
+  direction: 1 | -1,
+): boolean => {
+  if (field instanceof HTMLInputElement) return true;
+  const { selectionEnd, selectionStart, value } = field;
+  return direction < 0
+    ? !value.slice(0, selectionStart).includes("\n")
+    : !value.slice(selectionEnd).includes("\n");
+};
+
 function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefined): HTMLDivElement {
   const row = element("div", "cellrow");
-  const input = element("input", "flat");
-  input.type = c.type === "number" ? "number" : "text";
-  input.value = String(r[c.id] ?? "");
+  const input =
+    c.type === "number" ? numberField(r[c.id]) : textField(String(r[c.id] ?? ""), "flat");
   if (ci === 0) input.placeholder = "—";
   input.setAttribute("aria-label", c.name);
   // Snapshot on the first keystroke after focus, not on every one, so one typed edit is one
@@ -799,9 +847,13 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     before = input.value;
   });
   input.addEventListener("input", () => {
+    // A partial or invalid number ("1e", "-") keeps the stored value until it is a number.
+    if (input instanceof HTMLInputElement && input.validity.badInput) return;
     if (!hasSnapshot) snapshot();
     hasSnapshot = true;
-    r[c.id] = input.value;
+    // A number column stores a number; cleared it stores "", as a cleared text cell does, and
+    // text that is no number (typed into a cell shown as text) stays text.
+    r[c.id] = c.type === "number" ? (asNumber(input.value) ?? input.value) : input.value;
     save();
   });
   input.addEventListener("change", () => {
@@ -815,20 +867,24 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     // that redraw or move is still working on.
     queueMicrotask(render);
   });
-  input.addEventListener("keydown", (event) => {
+  // Listened to as an HTMLElement: on the input-or-textarea union, TS types the event as Event.
+  const field: HTMLElement = input;
+  field.addEventListener("keydown", (event) => {
     if (event.isComposing) return; // the key belongs to the input method
     switch (event.key) {
       case "Enter": {
+        // Shift+Enter breaks a line in a multi-line cell; Enter still adds a row everywhere.
+        if (event.shiftKey && input instanceof HTMLTextAreaElement) break;
         event.preventDefault();
         addRow();
         break;
       }
       case "ArrowDown": {
-        navCell(event, 1);
+        if (isAtEdgeLine(input, 1)) navCell(event, 1);
         break;
       }
       case "ArrowUp": {
-        navCell(event, -1);
+        if (isAtEdgeLine(input, -1)) navCell(event, -1);
         break;
       }
     }
@@ -1295,9 +1351,7 @@ function renderDay(c: Caps, main: HTMLElement): void {
       for (const [index, col] of c.slotCols.entries()) {
         const h = String(RAMP[index % RAMP.length]);
         const cellBox = element("div", "cell");
-        const input = element("input");
-        input.type = "text";
-        input.value = textOr(r[col.id], "");
+        const input = textField(textOr(r[col.id], ""));
         input.placeholder = "—";
         input.setAttribute("aria-label", `${textOr(r[pt.id], "row")} · ${col.name}`);
         input.style.borderLeft = `2px solid hsl(${h} 55% 50% / .35)`;
@@ -1921,7 +1975,10 @@ interface TypingAt {
 
 function typingAt(): TypingAt | undefined {
   const active = document.activeElement;
-  if (!(active instanceof HTMLInputElement) || active.type === "checkbox") return undefined;
+  const isTextField =
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLInputElement && active.type !== "checkbox");
+  if (!isTextField) return undefined;
   const td = active.closest("#main tbody td");
   if (!(td instanceof HTMLElement) || !(td.parentElement instanceof HTMLElement)) return undefined;
   const rowId = td.parentElement.dataset["rowId"];
@@ -1937,10 +1994,12 @@ function resumeTyping(at: TypingAt | undefined): void {
   const td = [...(drawnRow(at.rowId)?.children ?? [])].find(
     (node) => node instanceof HTMLElement && node.dataset["colId"] === at.colId,
   );
-  const input = td?.querySelector("input");
-  if (!input) return;
+  const input = td?.querySelector("input, textarea");
+  if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return;
   input.focus({ preventScroll: true });
-  if (at.start !== null && at.end !== null) input.setSelectionRange(at.start, at.end);
+  // A number field has no selection to restore, and setting one there throws.
+  const canSelect = input.selectionStart !== null;
+  if (canSelect && at.start !== null && at.end !== null) input.setSelectionRange(at.start, at.end);
 }
 
 function renderMain(c: Caps): void {
