@@ -270,28 +270,6 @@ header {
   padding: 2px;
 }
 
-#views button {
-  background: none;
-  border: 0;
-  border-radius: 5px;
-  padding: 6px 13px;
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-#views button:hover {
-  color: var(--text);
-}
-
-#views button.on {
-  background: var(--brand);
-  color: #fff;
-  font-weight: 600;
-}
-
 #theme {
   width: 34px;
   height: 34px;
@@ -377,50 +355,6 @@ header {
   overflow-x: auto;
 }
 
-#tabs button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: none;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  padding: 11px 14px;
-  cursor: pointer;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 13px;
-}
-
-#tabs button:hover {
-  color: var(--text);
-}
-
-#tabs button[aria-selected="true"] {
-  border-bottom-color: var(--brand);
-  color: var(--text);
-  font-weight: 600;
-}
-
-#tabs .n {
-  font-family: var(--mono);
-  font-size: 10px;
-  opacity: 0.7;
-  background: var(--raised);
-  border-radius: 4px;
-  padding: 1px 5px;
-}
-
-#tabs .add {
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 16px;
-  padding: 0 12px;
-}
-
-#tabs .add:hover {
-  color: var(--brand);
-}
-
 /* ---------- subheader ---------- */
 #sub {
   display: flex;
@@ -471,32 +405,6 @@ header {
 
 #filter.on {
   border-color: color-mix(in srgb, var(--brand) 55%, transparent);
-}
-
-#filter span {
-  color: var(--faint);
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-#filter input {
-  border: 0;
-  background: transparent;
-  padding: 7px 8px;
-  font-family: var(--mono);
-  font-size: 12px;
-  width: 158px;
-  outline: none;
-}
-
-#filter button {
-  border: 0;
-  background: none;
-  color: var(--brand);
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1;
-  padding: 4px 6px;
 }
 
 .legend {
@@ -599,13 +507,6 @@ main {
   padding: 10px 14px;
 }
 
-#bulk .count {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--brand);
-  font-weight: 600;
-}
-
 #bulk .sep {
   width: 1px;
   height: 18px;
@@ -623,15 +524,6 @@ main {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-}
-
-#bulk .states button {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  padding: 4px 10px;
-  border-radius: 99px;
-  cursor: pointer;
-  border: 1px solid transparent;
 }
 
 .danger {
@@ -758,22 +650,6 @@ tr.picked td.grip {
   font-weight: 600;
 }
 
-tr.picked td {
-  background: color-mix(in srgb, var(--brand) 9%, transparent);
-}
-
-tr.subrow td:not(.grip) {
-  background: color-mix(in srgb, var(--brand) 2.5%, var(--surface));
-}
-
-tr.subrow.picked td {
-  background: color-mix(in srgb, var(--brand) 9%, transparent);
-}
-
-tr.tree-context td {
-  color: var(--muted);
-}
-
 td {
   border-bottom: 1px solid var(--line);
   border-right: 1px solid var(--line);
@@ -782,6 +658,22 @@ td {
 
 td:last-child {
   border-right: 0;
+}
+
+tr.picked td {
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
+}
+
+tr.tree-context td {
+  color: var(--muted);
+}
+
+tr.subrow td:not(.grip) {
+  background: color-mix(in srgb, var(--brand) 2.5%, var(--surface));
+}
+
+tr.subrow.picked td {
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
 }
 
 td.pad {
@@ -828,13 +720,6 @@ input[type="checkbox"] {
   align-items: center;
   min-width: 0;
   width: 100%;
-}
-
-.treecell > .cellrow,
-.treecell > .picker,
-.treecell > .refcell {
-  flex: 1;
-  min-width: 0;
 }
 
 .treebranch {
@@ -887,15 +772,6 @@ input[type="checkbox"] {
   position: relative;
 }
 
-.picker > select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
 .pill {
   display: flex;
   align-items: center;
@@ -922,6 +798,14 @@ input[type="checkbox"] {
   align-items: center;
   gap: 5px;
   padding: 4px 6px;
+}
+
+/* After .picker and .refcell, which it outranks. */
+.treecell > .cellrow,
+.treecell > .picker,
+.treecell > .refcell {
+  flex: 1;
+  min-width: 0;
 }
 
 .refchip {
@@ -1052,10 +936,6 @@ td.rowactions {
   font-size: 12.5px;
 }
 
-.foot button:hover {
-  border-color: var(--brand-dim);
-}
-
 .foot .del {
   background: none;
   border-color: transparent;
@@ -1065,13 +945,6 @@ td.rowactions {
 .foot .del:hover {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
-}
-
-.foot .hint {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--faint);
 }
 
 /* ---------- board ---------- */
@@ -1443,11 +1316,6 @@ td.rowactions {
   cursor: pointer;
 }
 
-.appears button:hover {
-  border-color: var(--brand);
-  color: var(--text);
-}
-
 .appears button b {
   color: var(--brand);
   margin-right: 6px;
@@ -1590,10 +1458,6 @@ td.rowactions {
   color: var(--faint);
 }
 
-.pcard.gone .nm {
-  color: var(--faint);
-}
-
 .pdel {
   position: absolute;
   top: 7px;
@@ -1614,14 +1478,14 @@ td.rowactions {
   transition: opacity 0.12s;
 }
 
-.pslot:hover .pdel,
-.pdel:focus-visible {
-  opacity: 1;
-}
-
 .pdel:hover {
   background: var(--danger);
   color: #fff;
+}
+
+.pdel:focus-visible,
+.pslot:hover .pdel {
+  opacity: 1;
 }
 
 .tiles {
@@ -1701,6 +1565,11 @@ td.rowactions {
   font-size: 13px;
 }
 
+/* A missing project's name (project strip above), placed after .scard .nm, which it outranks. */
+.pcard.gone .nm {
+  color: var(--faint);
+}
+
 .scard .pct {
   font-family: var(--mono);
   font-size: 12px;
@@ -1764,23 +1633,6 @@ td.rowactions {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.list .items button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: var(--bg2);
-  border-radius: 8px;
-  padding: 9px 11px;
-  cursor: pointer;
-}
-
-.list .items button:hover {
-  background: var(--raised);
 }
 
 .list .items .what {
@@ -1848,6 +1700,17 @@ dialog select {
   font-family: var(--mono);
   font-size: 13px;
   outline: none;
+}
+
+/* The table's select cell (see .picker): it outranks dialog select and is outranked by
+   dialog select:focus, so it sits between them. */
+.picker > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 dialog input[type="text"]:focus,
@@ -1920,12 +1783,6 @@ dialog .actions .cancel {
   color: var(--muted);
 }
 
-.types button.on {
-  border-color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 16%, transparent);
-  color: var(--brand);
-}
-
 /* ---------- palette ---------- */
 #palDlg {
   width: 520px;
@@ -1943,11 +1800,6 @@ dialog .actions .cancel {
   border-bottom: 1px solid var(--line);
 }
 
-#palDlg .bar span {
-  color: var(--faint);
-  font-family: var(--mono);
-}
-
 #palDlg input {
   flex: 1;
   border: 0;
@@ -1963,25 +1815,6 @@ dialog .actions .cancel {
   padding: 6px;
 }
 
-#palList button {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: none;
-  border-radius: 8px;
-  padding: 9px 10px;
-  cursor: pointer;
-  font-size: 13px;
-}
-
-#palList button.on,
-#palList button:hover {
-  background: var(--raised);
-}
-
 #palList .icon {
   width: 22px;
   text-align: center;
@@ -1991,12 +1824,6 @@ dialog .actions .cancel {
 
 #palList .lbl {
   flex: 1;
-}
-
-#palList .hint {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: var(--faint);
 }
 
 #palList .none {
@@ -2030,16 +1857,6 @@ dialog .actions .cancel {
   color: var(--muted);
 }
 
-.pickbar button:hover:not(:disabled) {
-  border-color: var(--brand-dim);
-  color: var(--text);
-}
-
-.pickbar button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
 #pickPath {
   flex: 1;
   min-width: 0;
@@ -2064,22 +1881,6 @@ dialog .actions .cancel {
   margin-bottom: 8px;
 }
 
-#pickRoots button {
-  border: 1px solid var(--line);
-  background: var(--bg2);
-  color: var(--muted);
-  border-radius: 99px;
-  padding: 3px 11px;
-  cursor: pointer;
-  font-family: var(--mono);
-  font-size: 11px;
-}
-
-#pickRoots button:hover {
-  border-color: var(--brand);
-  color: var(--brand);
-}
-
 #pickList {
   height: 244px;
   overflow: auto;
@@ -2087,28 +1888,6 @@ dialog .actions .cancel {
   border-radius: 9px;
   background: var(--bg2);
   padding: 5px;
-}
-
-#pickList button,
-#copyList button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  text-align: left;
-  border: 0;
-  background: none;
-  border-radius: 7px;
-  padding: 7px 9px;
-  cursor: pointer;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 12px;
-}
-
-#pickList button:hover,
-#copyList button:hover {
-  background: var(--raised);
 }
 
 #pickList .ico {
@@ -2154,11 +1933,6 @@ dialog .actions .cancel {
   padding: 5px;
 }
 
-#copyList button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 #copyList .cols {
   flex: none;
   font-family: var(--mono);
@@ -2176,4 +1950,240 @@ dialog .actions .cancel {
 
 #pickNote.bad {
   color: var(--danger);
+}
+
+/* ---------- in rising specificity ----------
+   Rules whose selectors end in the same element run from lower to higher specificity, so a rule
+   that outranks one in a later section lives here: the tab strip's count and "+", the filter's
+   field, the bulk bar's count, the footer and palette hints, and every button rule from the
+   class-scoped states up to the id-scoped ones. */
+
+#tabs .n {
+  font-family: var(--mono);
+  font-size: 10px;
+  opacity: 0.7;
+  background: var(--raised);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+#tabs .add {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 16px;
+  padding: 0 12px;
+}
+
+#tabs .add:hover {
+  color: var(--brand);
+}
+
+#filter span {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+#filter input {
+  border: 0;
+  background: transparent;
+  padding: 7px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  width: 158px;
+  outline: none;
+}
+
+#bulk .count {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.foot button:hover {
+  border-color: var(--brand-dim);
+}
+
+.foot .hint {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.appears button:hover {
+  border-color: var(--brand);
+  color: var(--text);
+}
+
+.list .items button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: var(--bg2);
+  border-radius: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+}
+
+.types button.on {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 16%, transparent);
+  color: var(--brand);
+}
+
+#palDlg .bar span {
+  color: var(--faint);
+  font-family: var(--mono);
+}
+
+#palList .hint {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.pickbar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.list .items button:hover {
+  background: var(--raised);
+}
+
+.pickbar button:hover:not(:disabled) {
+  border-color: var(--brand-dim);
+  color: var(--text);
+}
+
+#views button {
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 6px 13px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#tabs button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 11px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+#filter button {
+  border: 0;
+  background: none;
+  color: var(--brand);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 6px;
+}
+
+#palList button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  border-radius: 8px;
+  padding: 9px 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+#pickRoots button {
+  border: 1px solid var(--line);
+  background: var(--bg2);
+  color: var(--muted);
+  border-radius: 99px;
+  padding: 3px 11px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+#pickList button,
+#copyList button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  border-radius: 7px;
+  padding: 7px 9px;
+  cursor: pointer;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+#views button:hover {
+  color: var(--text);
+}
+
+#views button.on {
+  background: var(--brand);
+  color: #fff;
+  font-weight: 600;
+}
+
+#tabs button:hover {
+  color: var(--text);
+}
+
+#tabs button[aria-selected="true"] {
+  border-bottom-color: var(--brand);
+  color: var(--text);
+  font-weight: 600;
+}
+
+#bulk .states button {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+#palList button.on,
+#palList button:hover {
+  background: var(--raised);
+}
+
+#pickRoots button:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+#pickList button:hover,
+#copyList button:hover {
+  background: var(--raised);
+}
+
+#copyList button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

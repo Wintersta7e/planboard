@@ -180,6 +180,7 @@ const KNIP = "node_modules/knip/bin/knip.js";
 const DEPCRUISE = "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs";
 const JSCPD = "node_modules/jscpd/run-jscpd.js";
 const CRUISED = ["src", "e2e", "test", "scripts", "bin"];
+const STYLELINT = "node_modules/stylelint/bin/stylelint.mjs";
 
 describe("hygiene gates", () => {
   // Both passes: the whole repo, where tests are entries, then only what ships.
@@ -258,5 +259,45 @@ describe("hygiene gates", () => {
     expect(report.statistics.total.sources).toBeGreaterThan(0);
     expect(report.statistics.total.percentage).toBeLessThanOrEqual(config.threshold);
     expect({ output, status }).toMatchObject({ status: 0 });
+  }, 120_000);
+
+  // The generated font file is not linted; the hand-written stylesheet is, with every
+  // suppression comment held to account.
+  it("lints the stylesheet with no finding", async () => {
+    expect.hasAssertions();
+
+    const config = (await import(path.join(ROOT, "stylelint.config.mjs"))) as {
+      default: Record<string, unknown>;
+    };
+
+    expect(config.default).toMatchObject({
+      extends: ["stylelint-config-standard"],
+      reportDescriptionlessDisables: true,
+      reportInvalidScopeDisables: true,
+      reportNeedlessDisables: true,
+    });
+
+    // With a finding, stylelint prints its report to stderr; the file holds it either way.
+    const report = path.join(await temporaryDirectory(), "stylelint.json");
+    const { output, status } = runTool(STYLELINT, [
+      "--formatter",
+      "json",
+      "--output-file",
+      report,
+      "src/app.css",
+    ]);
+    const results = JSON.parse(await readFile(report, "utf8")) as {
+      source: string;
+      warnings: unknown[];
+    }[];
+
+    expect(results.map((result) => path.relative(ROOT, result.source))).toStrictEqual([
+      path.join("src", "app.css"),
+    ]);
+    expect({
+      output,
+      status,
+      warnings: results.flatMap((result) => result.warnings),
+    }).toMatchObject({ status: 0, warnings: [] });
   }, 120_000);
 });
