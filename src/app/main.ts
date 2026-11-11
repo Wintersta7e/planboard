@@ -1202,6 +1202,8 @@ function renderBoard(c: Caps, main: HTMLElement): void {
     const add = element("button", "add", "+");
     add.title = "add card";
     add.addEventListener("click", () => {
+      // A blank card cannot match an active filter; clear it, as the table's "+ row" does.
+      state.q = "";
       mutate(() => {
         s.rows.push({ id: uid(), [sc.id]: value, [pt.id]: "" });
       });
