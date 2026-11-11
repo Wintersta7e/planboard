@@ -27,7 +27,7 @@
     "prettier:check": "npm run format:check",
     "start": "node bin/gameplan.js",
     "test": "node node_modules/vitest/vitest.mjs run --coverage",
-    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p e2e/tsconfig.json"
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p e2e/tsconfig.json && node node_modules/typescript/bin/tsc -p src/app/tsconfig.json"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

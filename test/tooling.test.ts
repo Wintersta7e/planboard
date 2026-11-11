@@ -67,4 +67,18 @@ describe("tooling configuration", () => {
     expect(manifest.scripts["typecheck"]).toContain("-p e2e/tsconfig.json");
     expect(manifest.scripts["e2e"]).toContain("-c e2e/playwright.config.ts");
   });
+
+  // The browser app has its own DOM-only project; the root program must not type it without DOM.
+  it("type-checks the browser app as its own project", () => {
+    const root = JSON.parse(readRepoFile("tsconfig.json")) as { exclude?: string[] };
+    expect(root.exclude).toEqual(["src/app/**"]);
+    // esbuild bundles the browser app; tsc emitting it as well left dead modules in dist/app/.
+    const build = JSON.parse(readRepoFile("tsconfig.build.json")) as { exclude?: string[] };
+    expect(build.exclude).toContain("src/app/**");
+
+    const manifest = JSON.parse(readRepoFile("package.json")) as {
+      scripts: Record<string, string>;
+    };
+    expect(manifest.scripts["typecheck"]).toContain("-p src/app/tsconfig.json");
+  });
 });

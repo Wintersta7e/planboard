@@ -4,12 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { writeJsonAtomic } from "./store.js";
-
-export interface ProjectEntry {
-  id: string;
-  name: string;
-  path: string;
-}
+import type { ProjectEntry } from "./types.js";
 
 export interface ProjectRegistry {
   version: 1;

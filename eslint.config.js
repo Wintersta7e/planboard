@@ -25,12 +25,6 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/app/main.js"],
-    languageOptions: {
-      globals: globals.browser,
-    },
-  },
-  {
     files: ["**/*.ts"],
     extends: [
       js.configs.recommended,
@@ -38,11 +32,24 @@ export default tseslint.config(
       ...tseslint.configs.stylisticTypeChecked,
     ],
     languageOptions: {
-      globals: globals.node,
       parserOptions: {
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+  },
+  {
+    files: ["**/*.ts"],
+    ignores: ["src/app/**"],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
+    // The browser app runs in a page, never in Node.
+    files: ["src/app/**/*.ts"],
+    languageOptions: {
+      globals: globals.browser,
     },
   },
 );

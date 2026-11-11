@@ -44,4 +44,14 @@ describe("type boundaries", () => {
     expect(output).toMatch(/fixture\.ts.*TS(2584|2304).*document/);
     expect(status).not.toBe(0);
   }, 60_000);
+
+  it("rejects Node modules in the browser app", () => {
+    const { output, status } = typecheckFixture(
+      "src/app/tsconfig.json",
+      'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n',
+    );
+    expect(output).not.toContain("TS5083");
+    expect(output).toMatch(/fixture\.ts.*TS(2307|2591).*node:fs/);
+    expect(status).not.toBe(0);
+  }, 60_000);
 });

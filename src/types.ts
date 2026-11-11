@@ -4,8 +4,9 @@ export interface Column {
   id: string;
   name: string;
   type: CellType;
-  options?: string[];
-  ref?: string;
+  // The column editor clears these by setting them to undefined; a save then omits the key.
+  options?: string[] | undefined;
+  ref?: string | undefined;
   w?: number;
 }
 
@@ -27,4 +28,53 @@ export interface GameplanFile {
   version: 1;
   project: string;
   sheets: Sheet[];
+}
+
+// The shapes below cross the HTTP seam: the server builds its replies from them and the browser
+// reads them, so neither side spells a shape out on its own.
+
+export interface ProjectEntry {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface ProjectSummary {
+  items: number;
+  missing: boolean;
+  sheets: number;
+}
+
+export interface ProjectOverview extends ProjectEntry, ProjectSummary {}
+
+export interface ProjectListResponse {
+  activeId: string;
+  projects: ProjectOverview[];
+}
+
+export interface ProjectCreateResponse extends ProjectEntry {
+  created: boolean;
+}
+
+export interface BrowseRoot {
+  name: string;
+  path: string;
+}
+
+export interface BrowseDir {
+  hasBoard: boolean;
+  name: string;
+  path: string;
+}
+
+export interface BrowseResponse {
+  dirs: BrowseDir[];
+  parent: string | null;
+  path: string;
+  roots: BrowseRoot[];
+  sep: string;
+}
+
+export interface ErrorResponse {
+  error: string;
 }

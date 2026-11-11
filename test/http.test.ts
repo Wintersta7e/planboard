@@ -7,7 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { browseRootsFor, createGameplanServer } from "../src/http.js";
 import { projectIdForPath, registerProject } from "../src/projects.js";
-import type { ProjectEntry } from "../src/projects.js";
+import type { ProjectEntry } from "../src/types.js";
 import { formatJson } from "../src/store.js";
 import { abortMidRequest, listenOnEphemeralPort, rawRequest, tempDir } from "./helpers.js";
 

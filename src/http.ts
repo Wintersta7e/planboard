@@ -13,8 +13,17 @@ import {
   resolveProjectRegistryPath,
   unregisterProject,
 } from "./projects.js";
-import type { ProjectEntry } from "./projects.js";
 import { formatJson, readBoardText, writeBoardTextAtomic } from "./store.js";
+import type {
+  BrowseDir,
+  BrowseResponse,
+  BrowseRoot,
+  ErrorResponse,
+  ProjectCreateResponse,
+  ProjectListResponse,
+  ProjectOverview,
+  ProjectSummary,
+} from "./types.js";
 
 export interface GameplanServerOptions {
   appHtml: string;
@@ -37,35 +46,8 @@ interface GameplanServerState {
   registryPath: string;
 }
 
-interface ProjectSummary {
-  items: number;
-  missing: boolean;
-  sheets: number;
-}
-
-interface ProjectOverview extends ProjectEntry, ProjectSummary {}
-
 interface NodeErrorWithCode extends Error {
   code?: string;
-}
-
-interface BrowseRoot {
-  name: string;
-  path: string;
-}
-
-interface BrowseDir {
-  hasBoard: boolean;
-  name: string;
-  path: string;
-}
-
-interface BrowseResponse {
-  dirs: BrowseDir[];
-  parent: string | null;
-  path: string;
-  roots: BrowseRoot[];
-  sep: string;
 }
 
 const errorMessage = (error: unknown): string => {
@@ -82,7 +64,12 @@ const send = (response: ServerResponse, code: number, type: string, body: string
 };
 
 const sendJsonError = (response: ServerResponse, code: number, message: string): void => {
-  send(response, code, "application/json", JSON.stringify({ error: message }));
+  send(
+    response,
+    code,
+    "application/json",
+    JSON.stringify({ error: message } satisfies ErrorResponse),
+  );
 };
 
 const readRequestBody = async (request: IncomingMessage): Promise<string> =>
@@ -455,7 +442,7 @@ const handleRequest = async (
         JSON.stringify({
           activeId: state.active.id,
           projects: await readProjectOverviews(state.registryPath),
-        }),
+        } satisfies ProjectListResponse),
       );
       return;
     }
@@ -473,7 +460,12 @@ const handleRequest = async (
         const name = path.basename(dir);
         const created = await createBoardIfMissing(filePath, name);
         const project = await registerProject(filePath, state.registryPath);
-        send(response, 200, "application/json", JSON.stringify({ ...project, created }));
+        send(
+          response,
+          200,
+          "application/json",
+          JSON.stringify({ ...project, created } satisfies ProjectCreateResponse),
+        );
       } catch (error) {
         sendJsonError(response, 400, errorMessage(error));
       }
@@ -551,7 +543,7 @@ const handleRequest = async (
         JSON.stringify({
           activeId: state.active.id,
           projects: await readProjectOverviews(state.registryPath),
-        }),
+        } satisfies ProjectListResponse),
       );
       return;
     }

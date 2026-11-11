@@ -8,6 +8,6 @@
     "rootDir": "src",
     "types": ["node"]
   },
-  "exclude": ["test/**/*.ts"],
+  "exclude": ["src/app/**", "test/**/*.ts"],
   "include": ["src/**/*.ts"]
 }
