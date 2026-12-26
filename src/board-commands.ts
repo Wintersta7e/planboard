@@ -3,13 +3,9 @@ import { boardProblem, repairRowIds } from "./app/intake.js";
 import { linkText, primaryText, settleRename } from "./app/links.js";
 import type { Cell } from "./app/links.js";
 import { collectRowFamilyIds, flattenTreeRows } from "./app/tree.js";
-import {
-  MissingBoardError,
-  parseJsonText,
-  readBoardText,
-  StaleBoardError,
-  writeBoardTextAtomic,
-} from "./store.js";
+import { saveBoard } from "./backups.js";
+import type { BoardOnDisk } from "./backups.js";
+import { MissingBoardError, parseJsonText, readBoardText, StaleBoardError } from "./store.js";
 import type { BoardRead } from "./store.js";
 import type { CellType, Column, PlanboardFile, Row, Sheet } from "./types.js";
 
@@ -336,20 +332,20 @@ const MAX_TRIES = 20;
 
 // A save by the open page in between is not written over: the command runs again on the newer board.
 const change = async (
-  filePath: string,
+  target: BoardOnDisk,
   command: Command,
   triesLeft = MAX_TRIES,
 ): Promise<string> => {
-  const { board, etag } = await readBoard(filePath);
+  const { board, etag } = await readBoard(target.filePath);
   const report = command(board);
   try {
-    await writeBoardTextAtomic(filePath, JSON.stringify(board), etag);
+    await saveBoard(target, JSON.stringify(board), etag);
     return report;
   } catch (error) {
     if (!(error instanceof StaleBoardError) || triesLeft <= 1) throw error;
   }
 
-  return change(filePath, command, triesLeft - 1);
+  return change(target, command, triesLeft - 1);
 };
 
 const BOARD_COMMANDS: ReadonlySet<string> = new Set(["add", "list", "set"]);
@@ -363,14 +359,15 @@ const show = async (filePath: string, words: readonly string[]): Promise<string>
 Runs one command on the board file and returns what to print. No server is needed, and one that is
 running shows the change like any other edit of the file.
 */
-const runBoardCommand = async (filePath: string, line: CommandLine): Promise<string> => {
+const runBoardCommand = async (target: BoardOnDisk, line: CommandLine): Promise<string> => {
   const { name, under, words } = line;
   if (under !== undefined && name !== "add") {
     throw refusal("--under goes with add");
   }
 
   const command = name === "add" ? add(words, under) : set(words);
-  const report = name === "list" ? await show(filePath, words) : await change(filePath, command);
+  const report =
+    name === "list" ? await show(target.filePath, words) : await change(target, command);
   return escapeControls(report);
 };
 

@@ -1,9 +1,10 @@
 // The default export is the live process object; a namespace import's properties are read-only,
 // and the entry sets process.exitCode.
 import process from "node:process";
-import { boardPathFor } from "./board-file.js";
 
+import type { BoardOnDisk } from "./backups.js";
 import { BOARD_COMMANDS, CommandError, runBoardCommand } from "./board-commands.js";
+import { boardPathFor } from "./board-file.js";
 import { DEFAULT_PORT, MAX_PORT, StartupError } from "./ports.js";
 import { registerProject } from "./projects.js";
 import { errorMessage, startPlanboard } from "./start.js";
@@ -21,7 +22,8 @@ const usage = `planboard -- a local planning board for your projects.
 Zero dependencies. Reads and writes ONE file: ./planboard.json in whatever
 directory you launch it from. That file is the whole database -- commit it with
 the project, diff it, edit it by hand if you like. A folder that has a board named
-gameplan.json, the name before, keeps using that one.
+gameplan.json, the name before, keeps using that one. Copies of older versions are
+kept in the folder backups beside the project list; the README says where that is.
 
 Table, board, day, relations and graph are all views over the same sheets. Each
 one appears when a sheet's shape can support it.
@@ -152,9 +154,9 @@ const COMMANDS: ReadonlySet<string> = new Set([TRACK, ...BOARD_COMMANDS]);
 
 // Puts a board on the list without starting anything. The list command reads it first, so what
 // is no board is refused with the reason.
-const track = async (filePath: string, registryPath: string | undefined): Promise<string> => {
-  await runBoardCommand(filePath, { name: "list", under: undefined, words: [] });
-  const { name, path } = await registerProject(filePath, registryPath);
+const track = async (board: BoardOnDisk): Promise<string> => {
+  await runBoardCommand(board, { name: "list", under: undefined, words: [] });
+  const { name, path } = await registerProject(board.filePath, board.registryPath);
   return `on the list: ${name}  ${path}\n`;
 };
 
@@ -165,10 +167,10 @@ const runOnBoard = async (options: RunPlanboardCliOptions): Promise<string | und
   if (name === undefined || !COMMANDS.has(name)) return undefined;
   if (rest.includes("--help") || rest.includes("-h")) return usage;
   const { fileName, under, words } = readBoardLine(rest);
-  const filePath = await boardPathFor(cwd, fileName);
-  if (name !== TRACK) return runBoardCommand(filePath, { name, under, words });
+  const board = { filePath: await boardPathFor(cwd, fileName), registryPath };
+  if (name !== TRACK) return runBoardCommand(board, { name, under, words });
   if (under !== undefined || words.length > 0) throw new UsageError("track takes only --file");
-  return track(filePath, registryPath);
+  return track(board);
 };
 
 const runPlanboardCli = async (options: RunPlanboardCliOptions): Promise<PlanboardCliResult> => {

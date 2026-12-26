@@ -89,13 +89,17 @@ A project opens on its first sheet. One with a sheet whose id is `tasks` and tha
 choices opens on that sheet's board instead, from the overview and by its address.
 
 The overview switches between projects and shows for each one how many rows are open and how many are
-in a state named "needs you". The list of known boards lives outside any project,
-in the only state `planboard` keeps on your machine:
+in a state named "needs you". The list of known boards lives outside any project:
 
 - `%APPDATA%\planboard\projects.json` on Windows
 - `$XDG_CONFIG_HOME/planboard/projects.json`, else `~/.config/planboard/projects.json`, elsewhere
 
 It is a bookmark list of paths, nothing more — deleting it loses no plan.
+
+Beside it, `backups/` holds one folder per board with copies of it, named by their time in UTC. When
+a save replaces a board whose last copy is an hour old, the board as it was is copied there first;
+the last 20 copies stay. To go back to one, copy it over the board file: an open page shows it within
+seconds. That list and these copies are all `planboard` keeps on your machine.
 
 Removing a project from the switcher forgets the bookmark and nothing else: its `planboard.json`
 stays exactly where it is, and you can add it back by picking that folder again, or, for a board with

@@ -65,6 +65,8 @@ interface OpenBoard {
 
 const openBoard = async (board: unknown = makeBoard()): Promise<OpenBoard> => {
   const filePath = path.join(await temporaryDirectory(), BOARD_FILE);
+  const registryPath = path.join(await temporaryDirectory(), "projects.json");
+  const target = { filePath, registryPath };
   await writeFile(filePath, JSON.stringify(board));
   const read = async (): Promise<string> => readFile(filePath, "utf8");
   return {
@@ -74,8 +76,8 @@ const openBoard = async (board: unknown = makeBoard()): Promise<OpenBoard> => {
       const saved = parseChecked(await read(), hasSheets, "a board with sheets");
       return saved.sheets[0]?.rows ?? [];
     },
-    run: async (name, ...words) => runBoardCommand(filePath, { name, words }),
-    runUnder: async (under, name, ...words) => runBoardCommand(filePath, { name, under, words }),
+    run: async (name, ...words) => runBoardCommand(target, { name, words }),
+    runUnder: async (under, name, ...words) => runBoardCommand(target, { name, under, words }),
   };
 };
 
@@ -353,7 +355,9 @@ describe("a command that cannot be carried out", () => {
     const bare = await openBoard({ sheets: [{ columns: [], id: "x", name: "Bare", rows: [] }] });
     const list = { name: "list", words: [] };
 
-    await expect(runBoardCommand(missing, list)).rejects.toThrow(`no board at ${missing}; name`);
+    const nowhere = { filePath: missing, registryPath: `${missing}.lists` };
+
+    await expect(runBoardCommand(nowhere, list)).rejects.toThrow(`no board at ${missing}; name`);
     await expect(readFile(missing)).rejects.toThrow("ENOENT");
     await expect(broken.run("list")).rejects.toThrow("board file is not valid: it has no sheets");
     await expect(bare.run("add", "Bare")).rejects.toThrow("Bare has no columns");

@@ -129,7 +129,7 @@ describe("a board save the filesystem keeps refusing", () => {
     const original = '{\n  "sheets": []\n}\n';
     await writeFile(filePath, original, "utf8");
     const appHtml = "<!doctype html><title>planboard</title>";
-    const registryPath = path.join(directory, "registry", "projects.json");
+    const registryPath = path.join(await temporaryDirectory(), "projects.json");
     const server = createPlanboardServer({ appHtml, filePath, registryPath });
     const { url } = await listenOnEphemeralPort(server);
     const error = Object.assign(new Error(`EPERM: system message, rename '${filePath}'`), {

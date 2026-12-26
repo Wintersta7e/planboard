@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import path from "node:path";
 
+import { saveBoard } from "./backups.js";
 import { boardFileIn, createBoardIfMissing } from "./board-file.js";
 import { readBrowseResponse, readProjectDirectory } from "./browse.js";
 import {
@@ -39,7 +40,6 @@ import {
   readBoardText,
   SaveFailedError,
   StaleBoardError,
-  writeBoardTextAtomic,
 } from "./store.js";
 import type { BoardRead } from "./store.js";
 import type { ErrorResponse, ProjectCreateResponse, ProjectListResponse } from "./types.js";
@@ -252,8 +252,9 @@ const writeData: BodyRouteHandler = async (context) => {
   }
 
   try {
-    const { filePath } = project;
-    const etag = await writeBoardTextAtomic(filePath, body, request.headers["if-match"]);
+    const { registryPath } = context.state;
+    const board = { filePath: project.filePath, registryPath };
+    const etag = await saveBoard(board, body, request.headers["if-match"]);
     send(response, {
       body: '{"ok":true}',
       headers: { ETag: etag },

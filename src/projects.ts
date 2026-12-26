@@ -319,6 +319,7 @@ export {
   openedPathTag,
   projectIdForPath,
   projectNameForDirectory,
+  projectNameForPath,
   readProjectRegistry,
   registerProject,
   resolveProjectRegistryPath,
@@ -327,7 +328,7 @@ export {
 /**
 @internal Exported for the unit tests; the shipped entry reaches them through this module.
 */
-export { projectNameForPath, writeProjectRegistry };
+export { writeProjectRegistry };
 /**
 @internal Exported for the unit tests; the shipped entry reaches them through this module.
 */
