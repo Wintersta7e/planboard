@@ -150,6 +150,10 @@ describe("server build and package", () => {
     cpSync(path.join(ROOT, "package.json"), path.join(packageDirectory, "package.json"));
     cpSync(path.join(ROOT, "README.md"), path.join(packageDirectory, "README.md"));
     cpSync(path.join(ROOT, "bin"), path.join(packageDirectory, "bin"), { recursive: true });
+    cpSync(path.join(ROOT, "LICENSE"), path.join(packageDirectory, "LICENSE"));
+    cpSync(path.join(ROOT, "licenses"), path.join(packageDirectory, "licenses"), {
+      recursive: true,
+    });
     mkdirSync(path.join(packageDirectory, "dist", "app"), { recursive: true });
     mkdirSync(path.join(packageDirectory, "dist", "sea"), { recursive: true });
     for (const stray of [
@@ -190,6 +194,7 @@ describe("server build and package", () => {
 
     expect(new Set(shipped)).toStrictEqual(
       new Set([
+        "LICENSE",
         "README.md",
         "bin/planboard.js",
         "dist/app.html",
@@ -216,6 +221,7 @@ describe("server build and package", () => {
         "dist/store.js",
         "dist/template.js",
         "dist/windows-ports.js",
+        "licenses/fonts-OFL.txt",
         "package.json",
       ]),
     );

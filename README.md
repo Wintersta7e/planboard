@@ -1,199 +1,199 @@
 # planboard
 
-`planboard` is a local planning board for your projects. It serves a vanilla-JS UI and reads/writes
-one JSON file in the directory where you launch it.
+[![CI](https://img.shields.io/github/actions/workflow/status/Wintersta7e/planboard/ci.yml?branch=main&label=CI)](https://github.com/Wintersta7e/planboard/actions/workflows/ci.yml)
+[![Licence](https://img.shields.io/github/license/Wintersta7e/planboard?label=licence)](LICENSE)
+[![Node](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2FWintersta7e%2Fplanboard%2Fmain%2Fpackage.json&query=%24.engines.node&label=node)](package.json)
+[![Last commit](https://img.shields.io/github/last-commit/Wintersta7e/planboard)](https://github.com/Wintersta7e/planboard/commits/main)
+
+planboard keeps the tasks and plans of a project in one JSON file inside the project's folder. You
+read and change that file in the browser, as a table or a kanban board, or with commands in the
+terminal.
+
+I work on several projects at once, partly together with coding agents. I needed one place per
+project to see what is open, what is being worked on and what waits for me, and the agents had to be
+able to update it too. A file in the project does that without an account or an online service, and
+it can be committed together with the code.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/board-dark.png">
+  <img alt="A board with the columns backlog, next, doing, needs you and done" src=".github/images/board-light.png">
+</picture>
+
+## Install
+
+You need Node.js 22 or newer. There is no npm package yet, so install it from the source:
+
+```bash
+git clone https://github.com/Wintersta7e/planboard.git
+cd planboard
+npm ci
+npm run build
+npm install --global .
+```
+
+The last line makes the `planboard` command available in every folder. The command runs from the cloned
+folder, so keep it.
+
+## Use
+
+Run it in the folder of a project:
 
 ```bash
 planboard
-planboard --port 8080
-planboard --file plan/story.json
-planboard --no-open
-planboard --projects          # the overview of all your projects, from anywhere
 ```
 
-The default data file is `./planboard.json`. Commit it with the project, diff it, or edit it by
-hand. The data file belongs to the user's project, not this repository. A folder whose board is named
-`gameplan.json`, from before the tool was renamed, keeps using that one; rename the file whenever you like.
+This opens the board in your browser. If the folder has no `planboard.json`, a new one is created. A
+new board starts with example sheets for planning a game; rename or delete the ones you do not need.
 
-An open page follows the file: a change another tab, an editor or a script writes to it shows up within
-a couple of seconds. An unsaved edit, an open dialog, a drag or the caret in a number cell holds that
-back until it is finished, and a save never overwrites a newer file. Taking in a newer file clears the
-undo history.
+| Command                            | What it does                                             |
+| ---------------------------------- | -------------------------------------------------------- |
+| `planboard`                        | Opens the board of this folder                           |
+| `planboard --projects`             | Opens the overview of all your projects, from any folder |
+| `planboard --file plan/story.json` | Uses another file                                        |
+| `planboard --port 8080`            | Uses another port                                        |
+| `planboard --no-open`              | Starts without opening the browser                       |
+| `planboard track`                  | Puts this folder's board on the project list, then exits |
 
-## Views
+You only need one running planboard. If you start it again in another folder, it opens a new tab in
+the one that already runs.
 
-A sheet is a table, a column is typed, a row is a bag of cell values. Every view is a projection
-over that, and each one appears only when the sheet's shape can support it:
+## Sheets and views
 
-| View          | Appears when                                                                     |
-| ------------- | -------------------------------------------------------------------------------- |
-| **table**     | always — inline edit, sort, filter, multi-select and bulk edit                   |
-| **board**     | always — kanban grouped by the sheet's `select` column; drag to restate or order |
-| **day**       | a weekday/weekend-like `select` plus 3+ text columns besides the name            |
-| **relations** | 3+ `select` columns (an aspect-rich sheet, e.g. characters)                      |
-| **graph**     | a `ref` column pointing at its own sheet (e.g. Features "Blocked by")            |
+A board has sheets, for example "Tasks" and "Parts". A sheet has columns and rows like a
+spreadsheet. A column holds text, a number, a checkbox, a choice from a list, or a link to a row in
+another sheet or the same one.
 
-Cell types are `text`, `select`, `number`, `check` and `ref`. A `ref` cell is a **loose link**: it
-stores the target row's primary text, not a foreign key. Links render as chips you can jump through,
-show a health dot when the row they point at is not done, and produce backlink badges on the target.
-A done row waits for nothing, and a sheet whose state column has no done option holds nothing up.
-Renaming a row in the page renames the links to it, unless another row still has the old name. A name
-changed directly in the file leaves a visibly dangling link.
+You can look at the same sheet in different ways:
 
-In table view, use the `+` action at the end of a row to add a nested sub-row. Sub-rows can nest to
-any depth, and the chevron beside a parent expands or hides its branch without removing any data.
+| View      | Shows                                             | Available when                                      |
+| --------- | ------------------------------------------------- | --------------------------------------------------- |
+| table     | All rows and columns, to edit, sort and filter    | always                                              |
+| board     | One column of cards per state; drag cards to move | always                                              |
+| graph     | Which row waits for which                         | the sheet has a link column that points at itself   |
+| day       | A schedule                                        | it has a weekday/weekend choice and 3+ text columns |
+| relations | Rows grouped by what they share                   | it has 3+ choice columns                            |
 
-`⌘K` opens a command palette, `⌘Z` undoes, and the overview reads across every sheet for overall
-completion plus live "blocked" and "needs attention" lists.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/graph-dark.png">
+  <img alt="The graph view: tasks joined by lines, with the ones that are still blocked in pink" src=".github/images/graph-light.png">
+</picture>
 
-## From the command line
+Click a card to see and edit all its fields. A card also shows which unfinished row it waits for, and
+is marked `new` or `changed` when something other than this page wrote it. In the table, `+` at the
+end of a row adds a sub-row.
 
-A script or a coding agent can read and change a board without the page, and without a running
-server. A page that has the board open shows the change.
+`Ctrl+K` (`⌘K`) searches and lists commands. `Ctrl+Z` (`⌘Z`) undoes.
+
+## Several projects
+
+The overview lists your projects with the number of open rows and the number of rows in a state
+called "needs you".
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/overview-dark.png">
+  <img alt="The overview: three projects, their progress, and lists of blocked rows and rows that need attention" src=".github/images/overview-light.png">
+</picture>
+
+A project gets on the list when you start planboard in its folder, run `planboard track` there, or
+add it with **new project** in the overview. Removing a project from the list does not delete its
+board file.
+
+## Commands for scripts and agents
+
+These commands read and change the board without the browser. planboard does not have to be running.
+If the board is open in a browser, the change shows up there within a few seconds.
 
 ```bash
-planboard list                                # the sheets
-planboard list Features                       # its columns, what each one takes, and its rows
-planboard list Features State=building        # != keeps the rest
-planboard add Features "Feature=Night market" State=idea "Blocked by=Day cycle"
-planboard add Features "Feature=Stall prices" --under "Night market"
-planboard set Features "Night market" State=live "Note="
+planboard list                                   # the sheets
+planboard list Tasks                             # columns and rows of a sheet
+planboard list Tasks State=doing Type!=bug       # only some rows
+planboard add Tasks "Task=Order the parts" State=next
+planboard add Tasks "Task=Compare prices" --under "Order the parts"
+planboard set Tasks "Order the parts" State=done "Note="
 ```
 
-Sheets, columns and options go by the names the page shows, in any case. A row goes by its id, which
-every command prints, or by its name while no other row has it. `Column=` empties a cell.
+A row is named by its id, which every command prints, or by its name if no other row has the same
+one. `"Note="` empties the cell. A command that cannot be carried out changes nothing, prints the
+reason and exits with 1.
 
-The commands keep the rules the page keeps: a select takes only its options, a link only a row that
-exists, and a renamed row takes its links along. A save that comes in between is never written over.
-What cannot be done changes nothing, says what would work, and exits with 1.
+## How it works
 
-`planboard track` puts the board of the current folder (or the one `--file` names) on the list of
-projects, also without a server.
-
-## Requirements
-
-- Node.js 22 or newer.
-- No runtime dependencies. The server uses built-in Node modules so it stays easy to start, copy, and
-  archive with a project.
-- The UI is one self-contained file. Its fonts are embedded, so it renders identically offline and
-  makes no outbound request.
-
-## Projects
-
-One server is enough for all of them. While one runs, `planboard` started again, from any folder,
-opens another tab of it and exits; the board goes on the list first. Each tab keeps the project it has
-open, over a reload too, and saves only into that one. With `--port`, only a server on that port
-is joined. Start `planboard --projects` from a shortcut to have one way in.
-
-A project opens on its first sheet. One with a sheet whose id is `tasks` and that has a column of
-choices opens on that sheet's board instead, from the overview and by its address.
-
-On a board, a click on a card opens all its fields beside it. A card says what it waits for while a row
-it links to is not done, and `new` or `changed` after something other than this page wrote it, until
-you point at it. A long done column shows its last five cards and a link to the rest.
-
-The overview switches between projects and shows for each one how many rows are open and how many are
-in a state named "needs you". The list of known boards lives outside any project:
-
-- `%APPDATA%\planboard\projects.json` on Windows
-- `$XDG_CONFIG_HOME/planboard/projects.json`, else `~/.config/planboard/projects.json`, elsewhere
-
-It is a bookmark list of paths, nothing more — deleting it loses no plan.
-
-Beside it, `backups/` holds one folder per board with copies of it, named by their time in UTC. When
-a save replaces a board whose last copy is an hour old, the board as it was is copied there first;
-the last 20 copies stay. To go back to one, copy it over the board file: an open page shows it within
-seconds. That list and these copies are all `planboard` keeps on your machine.
-
-Removing a project from the switcher forgets the bookmark and nothing else: its `planboard.json`
-stays exactly where it is, and you can add it back by picking that folder again, or, for a board with
-another file name, by starting with `--file`. Nothing in the UI deletes a board. The project you currently have open cannot be removed — switch away from it first.
-
-**New project** opens a folder picker. A browser is not allowed to tell a page where a folder
-actually lives (both `showDirectoryPicker()` and `webkitdirectory` withhold the real path), so the
-server lists folders and the picker walks them; folders that already hold a board are marked. You
-can still type a path into the box if you would rather. Choosing a folder creates `planboard.json`
-there, and opens an existing one rather than ever overwriting it.
-
-## WSL / Windows Mount Setup
-
-This repo lives on a Windows mount under WSL. Always install with:
-
-```bash
-npm install --no-bin-links
+```mermaid
+flowchart LR
+  subgraph browser [Browser]
+    tabA[Tab: project A]
+    tabB[Tab: project B]
+  end
+  subgraph computer [Your computer]
+    server[planboard server<br>127.0.0.1 only]
+    commands[planboard list, add, set]
+    fileA[(project A<br>planboard.json)]
+    fileB[(project B<br>planboard.json)]
+  end
+  tabA <--> server
+  tabB <--> server
+  server <--> fileA
+  server <--> fileB
+  commands <--> fileA
 ```
 
-Without `--no-bin-links`, npm may fail while creating symlinks on the mounted filesystem. The npm
-scripts call package entry files directly instead of relying on `node_modules/.bin`.
+The server only accepts connections from your own computer, and the page loads nothing from the
+internet. planboard has no runtime dependencies.
+
+An open page checks its file for changes. If someone else changed the file since the page read it, a
+save from the page is refused, so it cannot overwrite the newer version:
+
+```mermaid
+sequenceDiagram
+  participant P as Page
+  participant S as Server
+  participant F as planboard.json
+  participant A as Editor or agent
+  P->>S: read the board
+  S->>F: read
+  S-->>P: board, version 1
+  A->>F: change a row (version 2)
+  P->>S: save, based on version 1
+  S-->>P: refused, the file is newer
+  P->>S: read the board again
+  S-->>P: board, version 2
+```
+
+A link stores the name of the row it points at. If you rename a row in the page or with
+`planboard set`, the links to it are renamed too. If you rename it directly in the file, they are not,
+and the page shows them as broken.
+
+### Files
+
+| File                   | Where                                                                                              |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| The board              | `planboard.json` in the project's folder. An older board named `gameplan.json` still works         |
+| The list of projects   | Windows: `%APPDATA%\planboard\projects.json`<br>Other systems: `~/.config/planboard/projects.json` |
+| Copies of older boards | `backups/` next to the list of projects                                                            |
+
+A save first copies the old board to `backups/` if the last copy is at least an hour old. The last 20
+copies of each board are kept. To go back to one, copy it over the board file.
+
+On Linux and macOS, `$XDG_CONFIG_HOME` is used instead of `~/.config` if it is set.
 
 ## Development
 
-The browser source is separated by responsibility: `src/app.html` contains markup, `src/app.css`
-contains presentation, `src/app/main.ts` starts the UI, `src/app/page/` holds one module per part of
-the page, and the other modules in `src/app/` hold typed model logic, most of it shared with the server. The build bundles and inlines those assets into the single offline `dist/app.html`.
-
-From this repository:
-
 ```bash
-npm install --no-bin-links
-npm run check
+npm ci
+npx playwright install chromium   # once, for the browser tests
+npm run check                     # formatting, lint, types, unit tests, build, browser tests
+npm run dev                       # builds and starts it without opening the browser
+npm run mutation                  # mutation tests, takes several minutes
+npm run build:sea                 # one executable file, dist/planboard or dist/planboard.exe
 ```
 
-`npm run check` runs every gate in order and stops at the first one that fails. Each one also runs
-on its own:
+On a Windows drive under WSL, install with `npm ci --no-bin-links`; npm cannot create its links there.
+There, `npm run build:sea:win` builds the Windows executable; it needs Node installed on Windows too.
 
-```bash
-npm run format:check # Prettier
-npm run lint         # ESLint over the TypeScript and scripts
-npm run lint:css     # stylelint over src/app.css
-npm run typecheck    # the server, the browser app and the end-to-end suite
-npm run knip         # unused files, exports and dependencies
-npm run depcruise    # import boundaries and cycles
-npm run jscpd        # copy-pasted code
-npm test             # unit tests with coverage, in a shuffled order
-npm run build
-npm run e2e          # browser tests against the built dist/app.html, with coverage of the page
-```
+The server is in `src/`, the page in `src/app/`. The build puts the page into one file,
+`dist/app.html`, with its styles and fonts inside.
 
-Outside `check`:
+## Licence
 
-```bash
-npm run build:sea
-npm run build:sea:win
-npm run audit
-```
-
-Run the local server from this checkout:
-
-```bash
-npm run build
-node bin/planboard.js --no-open
-```
-
-For local global-link development:
-
-```bash
-npm link
-cd /path/to/your/game
-planboard --no-open
-```
-
-## SEA Build
-
-Build a portable single-file executable with:
-
-```bash
-npm run build:sea
-```
-
-The script uses Node 22's SEA support plus the dev-only `postject` injector. It writes
-`dist/planboard` on Linux/macOS and `dist/planboard.exe` when run under Windows Node. Running it from
-WSL produces a Linux executable; run the same command under Windows Node to produce the `.exe`.
-
-## CI
-
-CI installs with `npm ci` and runs four jobs: `verify` (`npm run check`, end-to-end tests
-included), `mutation` (`npm run mutation`), `security` (`npm audit`, OSV Scanner, Gitleaks) and
-`workflows` (actionlint, zizmor). `ci-ok` fails unless all four succeeded, so it is the one check a
-branch rule needs. Actions are pinned to commit SHAs and the scanners to checksummed releases;
-Dependabot proposes npm and action updates weekly, grouped, a week after each release.
+[MIT](LICENSE). The embedded fonts, Space Grotesk and JetBrains Mono, are under the
+[SIL Open Font License](licenses/fonts-OFL.txt).

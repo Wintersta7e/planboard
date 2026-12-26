@@ -2,6 +2,11 @@
   "name": "planboard",
   "version": "0.1.0",
   "description": "Local, writable planning board for your projects.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Wintersta7e/planboard.git"
+  },
   "type": "module",
   "bin": {
     "planboard": "./bin/planboard.js"
@@ -32,7 +37,8 @@
     "dist/store.js",
     "dist/template.js",
     "dist/windows-ports.js",
-    "README.md"
+    "README.md",
+    "licenses/"
   ],
   "engines": {
     "node": ">=22"
