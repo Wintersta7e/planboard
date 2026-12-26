@@ -99,7 +99,7 @@
     "stylelint-config-standard": "41.0.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.63.0",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   },
   "overrides": {
     "minimatch": "11.0.13"
