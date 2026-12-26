@@ -6,7 +6,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isRecordList = (value: unknown): value is Record<string, unknown>[] =>
   Array.isArray(value) && value.every((item) => isRecord(item));
 
-const sheetProblem = (sheet: Record<string, unknown>, index: number): string | undefined => {
+const sheetProblem = (
+  sheet: Readonly<Record<string, unknown>>,
+  index: number,
+): string | undefined => {
   const name =
     typeof sheet["name"] === "string" ? `sheet “${sheet["name"]}”` : `sheet ${String(index + 1)}`;
   if (typeof sheet["id"] !== "string") return `${name} has no id`;
@@ -23,7 +26,7 @@ Why this parsed file cannot be shown, or undefined when it can. The file is also
 and by scripts, and the server checks only that it holds sheets. A board drawn halfway leaves the
 page tied to the one before it, so it is judged before it is taken in.
 */
-export const boardProblem = (data: unknown): string | undefined => {
+const boardProblem = (data: unknown): string | undefined => {
   const sheets = isRecord(data) ? data["sheets"] : undefined;
   if (!isRecordList(sheets)) return "it has no list of sheets";
   if (sheets.length === 0) return "it has no sheets";
@@ -32,25 +35,32 @@ export const boardProblem = (data: unknown): string | undefined => {
     .find((problem) => problem !== undefined);
 };
 
+// The id for a row by its place in the sheet, or the next one free.
+const freeId = (taken: ReadonlySet<unknown>, first: number): string => {
+  let place = first;
+  while (taken.has(`row-${String(place)}`)) place += 1;
+  return `row-${String(place)}`;
+};
+
 /**
 Gives every row whose id is missing, or already used in its sheet, one of its own. Rows are found,
 drawn and deleted by id, so two sharing one would show as one and be deleted together. The first
 holder keeps the id: its sub-rows name it. The new id goes by the row's place, not by chance, so a
 page that reads the file again finds the row it had.
 */
-export const repairRowIds = (board: GameplanFile): void => {
+const repairRowIds = (board: GameplanFile): void => {
   for (const { rows } of board.sheets) {
     const taken = new Set<unknown>(rows.map((row) => row.id));
     const used = new Set<unknown>();
     for (const [index, row] of rows.entries()) {
       const id: unknown = row.id;
       if ((id ?? "") === "" || used.has(id)) {
-        let place = index + 1;
-        while (taken.has(`row-${String(place)}`)) place += 1;
-        row.id = `row-${String(place)}`;
+        row.id = freeId(taken, index + 1);
         taken.add(row.id);
       }
       used.add(row.id);
     }
   }
 };
+
+export { boardProblem, repairRowIds };

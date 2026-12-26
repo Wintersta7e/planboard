@@ -1,21 +1,21 @@
-export interface TreeRow {
-  id: string;
-  collapsed?: boolean;
-  parentId?: string;
+interface TreeRow {
+  readonly id: string;
+  readonly collapsed?: boolean;
+  readonly parentId?: string;
 }
 
-export interface VisibleTreeRow<T extends TreeRow> {
+interface VisibleTreeRow<T extends TreeRow> {
   childCount: number;
   depth: number;
   matched: boolean;
   row: T;
 }
 
-export interface FlattenTreeRowsOptions<T extends TreeRow> {
-  filtering: boolean;
-  matches: readonly T[];
-  rows: readonly T[];
-  sortRows: (rows: T[]) => T[];
+interface FlattenTreeRowsOptions<T extends TreeRow> {
+  readonly filtering: boolean;
+  readonly matches: readonly T[];
+  readonly rows: readonly T[];
+  readonly sortRows: (rows: readonly T[]) => readonly T[];
 }
 
 interface RowRelations<T extends TreeRow> {
@@ -41,9 +41,9 @@ const rowRelations = <T extends TreeRow>(rows: readonly T[]): RowRelations<T> =>
 /**
 Includes the roots themselves and tolerates malformed cycles.
 */
-export const collectRowFamilyIds = (
+const collectRowFamilyIds = (
   rows: readonly TreeRow[],
-  rootIds: Iterable<string>,
+  rootIds: Readonly<Iterable<string>>,
 ): Set<string> => {
   const { childrenOf } = rowRelations(rows);
   const family = new Set(rootIds);
@@ -63,7 +63,7 @@ export const collectRowFamilyIds = (
 // Adds every ancestor of each match, stopping at a cycle.
 const includeAncestors = <T extends TreeRow>(
   matches: readonly T[],
-  byId: Map<string, T>,
+  byId: ReadonlyMap<string, T>,
   included: Set<T>,
 ): void => {
   for (const match of matches) {
@@ -81,7 +81,7 @@ const includeAncestors = <T extends TreeRow>(
 Flattens parent/child rows for display without recursion. Filtering keeps matching rows plus
 their ancestors, while sorting remains local to siblings so a child never leaves its parent.
 */
-export const flattenTreeRows = <T extends TreeRow>({
+const flattenTreeRows = <T extends TreeRow>({
   filtering,
   matches,
   rows,
@@ -95,35 +95,38 @@ export const flattenTreeRows = <T extends TreeRow>({
 
   const result: VisibleTreeRow<T>[] = [];
   const seen = new Set<string>();
+  // Marks the entire hidden branch so the corrupt-cycle fallback cannot revive it as roots.
+  const hideBranch = (children: readonly T[]): void => {
+    const hidden = [...children];
+    for (let child = hidden.pop(); child !== undefined; child = hidden.pop()) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      hidden.push(...childrenOf(child.id));
+    }
+  };
+
   const visit = (root: T): void => {
     const pending = [{ depth: 0, row: root }];
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      const { depth, row } = next;
+      const { row } = next;
       if (seen.has(row.id) || !included.has(row)) continue;
       seen.add(row.id);
 
       const direct = childrenOf(row.id);
       result.push({
         childCount: direct.length,
-        depth,
+        depth: next.depth,
         matched: matchSet.has(row),
         row,
       });
 
       if (!filtering && row.collapsed === true) {
-        // Mark the entire hidden branch so the corrupt-cycle fallback cannot revive it as roots.
-        const hidden = [...direct];
-        for (let child = hidden.pop(); child !== undefined; child = hidden.pop()) {
-          if (seen.has(child.id)) continue;
-          seen.add(child.id);
-          hidden.push(...childrenOf(child.id));
+        hideBranch(direct);
+      } else {
+        const ordered = sortRows(direct.filter((child) => included.has(child)));
+        for (const child of ordered.toReversed()) {
+          pending.push({ depth: next.depth + 1, row: child });
         }
-        continue;
-      }
-
-      const ordered = sortRows(direct.filter((child) => included.has(child)));
-      for (const child of ordered.toReversed()) {
-        pending.push({ depth: depth + 1, row: child });
       }
     }
   };
@@ -141,3 +144,10 @@ export const flattenTreeRows = <T extends TreeRow>({
 
   return result;
 };
+
+export { collectRowFamilyIds, flattenTreeRows };
+export type { VisibleTreeRow };
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export type { TreeRow };

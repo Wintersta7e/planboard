@@ -12,6 +12,7 @@ import type {
 } from "../types.js";
 import { uid } from "./ids.js";
 import { boardProblem, repairRowIds } from "./intake.js";
+import { makeColumn, makeSheet, starterColumns } from "./parts.js";
 import { collectRowFamilyIds, flattenTreeRows } from "./tree.js";
 import type { VisibleTreeRow } from "./tree.js";
 
@@ -23,79 +24,84 @@ type CapKey = "day" | "relations" | "graph";
 type Registry = Omit<ProjectListResponse, "activeId"> & { activeId: string | undefined };
 // Row ids come from the file, so one can be an inherited name such as `constructor` or
 // `__proto__`; a Set or Map holds any string as itself, where a plain object key would not.
-type Selection = Set<string>;
+type Selection = ReadonlySet<string>;
+type TreeRow = Readonly<VisibleTreeRow<Row>>;
 
 interface SortState {
-  col: string;
-  dir: 1 | -1;
+  readonly col: string;
+  readonly dir: 1 | -1;
 }
 
 interface ColDraft {
-  editing: Column | undefined;
-  name: string;
-  type: CellType;
-  opts: string;
-  ref: string;
-}
-
-interface RenderState {
-  projectId: string | undefined;
-  sheetId: string | undefined;
-  view: ViewId;
-  dash: boolean;
+  readonly editing: Column | undefined;
+  readonly name: string;
+  readonly type: CellType;
+  readonly opts: string;
+  readonly ref: string;
 }
 
 interface Swatch {
-  bg: string;
-  fg: string;
-  bd: string;
+  readonly bg: string;
+  readonly fg: string;
+  readonly bd: string;
 }
 
 interface Caps {
-  s: Sheet;
-  pt: Column | undefined;
-  sc: Column | undefined;
-  selCols: Column[];
-  dayCol: Column | undefined;
-  slotCols: Column[];
-  selfRef: Column | undefined;
-  day: boolean;
-  relations: boolean;
-  graph: boolean;
+  readonly sheet: Sheet;
+  readonly pt: Column | undefined;
+  readonly sc: Column | undefined;
+  readonly selCols: readonly Column[];
+  readonly dayCol: Column | undefined;
+  readonly slotCols: readonly Column[];
+  readonly selfRef: Column | undefined;
+  readonly day: boolean;
+  readonly relations: boolean;
+  readonly graph: boolean;
 }
 
 interface Backlinks {
-  count: number;
-  sheetId: string | undefined;
-  title: string;
+  readonly count: number;
+  readonly sheetId: string | undefined;
+  readonly title: string;
 }
 
 interface ListEntry {
-  sheet: Sheet;
-  name: Cell;
-  tail: string;
-  state: Cell;
+  readonly sheet: Sheet;
+  readonly name: Cell;
+  readonly tail: string;
+  readonly state: Cell;
 }
 
 interface PaletteItem {
-  icon: string;
-  label: string;
-  hint: string;
-  run: () => void;
+  readonly icon: string;
+  readonly label: string;
+  readonly hint: string;
+  readonly run: () => void;
 }
 
 // A row being renamed in a cell that still has the caret, and the name its links carry.
 interface Rename {
-  sheet: Sheet;
-  col: Column;
-  row: Row;
-  from: Cell;
+  readonly sheet: Sheet;
+  readonly col: Column;
+  readonly row: Row;
+  readonly from: Cell;
+}
+
+// One cell of the table. The first column has a placeholder; the naming one carries the tree, the
+// backlinks and the renames.
+interface CellAt {
+  readonly sheet: Sheet;
+  readonly row: Row;
+  readonly column: Column;
+  readonly isFirst: boolean;
+  readonly isNaming: boolean;
 }
 
 /* ================= JSON boundary =================
    Every value parsed from JSON gets its type here and nowhere else. The server builds each reply
    from a shape in src/types.ts, and an undo snapshot is a board this page serialized itself, so
-   the shape is trusted rather than re-checked. Only the board file, which anything can write, is
+   the shape is trusted rather than re-checked: that it is an object at all is what is asked here.
+   Only the board file, which anything can write, is
    checked first -- see readBoard. A failed request answers ErrorResponse instead, and
    a reply that is not JSON at all reads as {} where the caller asks for that: `error` is read only
    once `res.ok` has said the request failed. */
@@ -110,85 +116,113 @@ interface JsonShapes {
   removed: Answer<ProjectListResponse>;
 }
 
-const fromJson = <K extends keyof JsonShapes>(_shape: K, json: unknown): JsonShapes[K] =>
-  json as JsonShapes[K];
+const isReply = <K extends keyof JsonShapes>(_shape: K, json: unknown): json is JsonShapes[K] =>
+  typeof json === "object" && json !== null;
+const fromJson = <K extends keyof JsonShapes>(shape: K, json: unknown): JsonShapes[K] => {
+  if (isReply(shape, json)) return json;
+  throw new TypeError("expected a JSON object");
+};
 
 // ================= state =================
 // Everything the page changes as it runs lives on this one object, so a function updates a field
 // instead of rebinding a module variable.
 interface AppState {
-  DB: GameplanFile | undefined; // the whole gameplan.json
-  loadError: string | undefined; // why the server would not serve the board; DB is then unset
-  REG: Registry; // project registry
+  // The whole gameplan.json
+  board: GameplanFile | undefined;
+  // Why the server would not serve the board; DB is then unset
+  loadError: string | undefined;
+  // Project registry
+  registry: Registry;
   sheetId: string | undefined;
   view: ViewId;
-  q: string;
+  query: string;
   sort: SortState | undefined;
-  sel: Selection | undefined;
-  selAnchor: string | undefined; // the row a shift-click selects from
+  selection: Selection | undefined;
+  // The row a shift-click selects from
+  selAnchor: string | undefined;
   dash: boolean;
   dragId: string | undefined;
   colDraft: ColDraft | undefined;
   promptDone: ((value: string) => void) | undefined;
-  tabClickAt: number; // when a tab was last clicked -- see renderTabs
+  // When a tab was last clicked -- see renderTabs
+  tabClickAt: number;
   palIndex: number;
-  mainRenderState: RenderState | undefined;
-  DARK: boolean; // read back from the stylesheet -- see readTheme
+  // Which project, sheet and view the main area shows -- see renderMain
+  surface: string | undefined;
+  // Read back from the stylesheet -- see readTheme
+  isDark: boolean;
   saveTimer: number | undefined;
-  dirty: boolean; // an edit has not reached the server yet
-  edits: number; // how many edits were made -- see put
-  hasFailed: boolean; // the last save did not reach the file, so it is due again -- see refresh
-  rename: Rename | undefined; // a rename whose links do not follow yet -- see hasCarriedRename
-  etag: string | undefined; // the revision of the board file this page last read or wrote
-  boardOf: string; // the project that board file belongs to -- see refresh
-  projectId: string | undefined; // its entry in REG; another tab can have the server on another
-  loads: number; // the latest board asked for -- see loadData
-  switching: Promise<void>; // the latest project switch; the next one waits for it
-  refreshing: boolean; // a look for a newer board is on its way
-  isPressed: boolean; // a mouse button or finger is down -- see renderSoon
-  isRedrawDue: boolean; // a redraw waits for its release
-  stale: boolean; // the board file changed elsewhere, so this page no longer saves
-  saving: Promise<void>; // the latest save; the next one waits for it -- see flush
-  pickPath: string; // the folder the picker shows -- see browseTo
-  pickParent: string; // the folder above it, "" at a root
-  pickRequest: number; // the latest listing asked for -- see browseTo
+  // An edit has not reached the server yet
+  dirty: boolean;
+  // How many edits were made -- see put
+  edits: number;
+  // The last save did not reach the file, so it is due again -- see refresh
+  hasFailed: boolean;
+  // A rename whose links do not follow yet -- see hasCarriedRename
+  rename: Rename | undefined;
+  // The revision of the board file this page last read or wrote
+  etag: string | undefined;
+  // The project that board file belongs to -- see refresh
+  boardOf: string;
+  // Its entry in REG; another tab can have the server on another
+  projectId: string | undefined;
+  // The latest board asked for -- see loadData
+  loads: number;
+  // The latest project switch; the next one waits for it
+  switching: Promise<void>;
+  // A look for a newer board is on its way
+  refreshing: boolean;
+  // A mouse button or finger is down -- see renderSoon
+  isPressed: boolean;
+  // A redraw waits for its release
+  isRedrawDue: boolean;
+  // The board file changed elsewhere, so this page no longer saves
+  stale: boolean;
+  // The latest save; the next one waits for it -- see flush
+  saving: Promise<void>;
+  // The folder the picker shows -- see browseTo
+  pickPath: string;
+  // The folder above it, "" at a root
+  pickParent: string;
+  // The latest listing asked for -- see browseTo
+  pickRequest: number;
 }
 const state: AppState = {
-  DB: undefined,
-  loadError: undefined,
-  REG: { activeId: undefined, projects: [] },
-  sheetId: undefined,
-  view: "table",
-  q: "",
-  sort: undefined,
-  sel: undefined,
-  selAnchor: undefined,
-  dash: false,
-  dragId: undefined,
-  colDraft: undefined,
-  promptDone: undefined,
-  tabClickAt: 0,
-  palIndex: 0,
-  mainRenderState: undefined,
-  DARK: true,
-  saveTimer: undefined,
-  dirty: false,
-  edits: 0,
-  hasFailed: false,
-  rename: undefined,
-  etag: undefined,
+  board: undefined,
   boardOf: "",
-  projectId: undefined,
-  loads: 0,
-  switching: Promise.resolve(),
-  refreshing: false,
+  colDraft: undefined,
+  dash: false,
+  dirty: false,
+  dragId: undefined,
+  edits: 0,
+  etag: undefined,
+  hasFailed: false,
+  isDark: true,
   isPressed: false,
   isRedrawDue: false,
-  stale: false,
-  saving: Promise.resolve(),
-  pickPath: "",
+  loadError: undefined,
+  loads: 0,
+  palIndex: 0,
   pickParent: "",
+  pickPath: "",
   pickRequest: 0,
+  projectId: undefined,
+  promptDone: undefined,
+  query: "",
+  refreshing: false,
+  registry: { activeId: undefined, projects: [] },
+  rename: undefined,
+  saveTimer: undefined,
+  saving: Promise.resolve(),
+  selAnchor: undefined,
+  selection: undefined,
+  sheetId: undefined,
+  sort: undefined,
+  stale: false,
+  surface: undefined,
+  switching: Promise.resolve(),
+  tabClickAt: 0,
+  view: "table",
 };
 const undoStack: string[] = [];
 
@@ -199,201 +233,249 @@ const present = <T>(value: T | null | undefined): T => {
   return value;
 };
 // The board is loaded before anything renders; every reader goes through here.
-const loadedBoard = (): GameplanFile => present(state.DB);
-const isSelected = (rowId: string): boolean => state.sel?.has(rowId) === true;
+const loadedBoard = (): GameplanFile => present(state.board);
+const isSelected = (rowId: string): boolean => state.selection?.has(rowId) === true;
 // An empty selection is stored as none, so every reader asks one question.
 const storeSel = (next: Selection): void => {
-  state.sel = next.size > 0 ? next : undefined;
+  state.selection = next.size > 0 ? next : undefined;
 };
 
-const $ = <T extends Element>(selector: string, type: new () => T): T => {
+const required = <T extends Element>(selector: string, type: new () => T): T => {
   const node = document.querySelector(selector);
   if (!(node instanceof type)) throw new TypeError(`no ${selector} element`);
   return node;
 };
 const element = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
-  cls?: string,
+  cls = "",
   txt?: Cell,
 ): HTMLElementTagNameMap[K] => {
-  const n = document.createElement(tag);
-  if (cls) n.className = cls;
-  if (txt != undefined) n.textContent = String(txt);
-  return n;
+  const node = document.createElement(tag);
+  if (cls !== "") node.setAttribute("class", cls);
+  if (txt !== undefined && txt !== null) node.textContent = String(txt);
+  return node;
 };
-const clear = <T extends Node>(n: T): T => {
-  while (n.firstChild) n.firstChild.remove();
-  return n;
+// What a screen reader calls a control that has no text of its own.
+const setLabel = (node: Element, label: string): void => {
+  node.setAttribute("aria-label", label);
+};
+interface ButtonParts {
+  readonly cls?: string;
+  readonly text?: string;
+  readonly title?: string;
+  readonly run: (event: MouseEvent) => void;
+}
+const actionButton = ({ cls, run, text, title }: ButtonParts): HTMLButtonElement => {
+  const button = element("button", cls, text);
+  if (title !== undefined) button.title = title;
+  button.addEventListener("click", run);
+  return button;
+};
+
+const clear = <T extends Node>(node: T): T => {
+  while (node.firstChild) node.firstChild.remove();
+  return node;
 };
 // `||` on purpose: an unset cell, "", 0 and false all take the fallback, where `??` would let ""
 // and 0 through.
 const or = <T extends Cell, F extends Cell>(value: T, fallback: F): NonNullable<T> | F =>
-  (value ?? fallback) || fallback;
+  isSet(value) ? (value ?? fallback) : fallback;
+// Whether a cell holds anything: the same unset, "", 0 and false count as nothing.
+const isSet: (value: Cell) => boolean = Boolean;
 const textOr = (value: Cell, fallback: string): string => String(or(value, fallback));
 // Read back from the stylesheet rather than re-deriving it, so the two cannot drift.
 // Cached per render: swatch() is called once per cell.
 const readTheme = (): void => {
-  state.DARK = getComputedStyle(document.documentElement).getPropertyValue("--dark").trim() === "1";
+  state.isDark =
+    getComputedStyle(document.documentElement).getPropertyValue("--dark").trim() === "1";
 };
 
 /* ================= colour =================
    A select's value derives its own colour from its text, so the same word is the same
    colour in every sheet and the author never picks one. */
-const HUES: Record<string, number> = {
-  done: 150,
-  live: 150,
-  fixed: 150,
-  playable: 150,
-  wired: 150,
-  building: 40,
-  fixing: 40,
-  doing: 40,
-  partial: 40,
-  wip: 40,
-  "spec'd": 40,
+const FAINT = "var(--faint)";
+const TEXT = "var(--text)";
+const BLOCKED = "var(--block)";
+const HUES: Readonly<Record<string, number>> = {
+  blocked: 355,
   broken: 355,
+  building: 40,
   crash: 355,
   dead: 355,
-  blocked: 355,
-  open: 355,
+  doing: 40,
+  done: 150,
+  fixed: 150,
+  fixing: 40,
   idea: 265,
-  planned: 265,
-  todo: 265,
-  none: 0,
-  wrong: 20,
-  ugly: 45,
+  live: 150,
   nit: 220,
+  none: 0,
+  open: 355,
+  partial: 40,
+  planned: 265,
+  playable: 150,
+  "spec'd": 40,
+  todo: 265,
+  ugly: 45,
   weekday: 210,
   weekend: 300,
+  wip: 40,
+  wired: 150,
+  wrong: 20,
 };
+// How a word without a hue of its own gets one, and how strong a colour made from one is.
+const HUE_STEP = 31;
+const FULL_CIRCLE = 360;
+const SATURATION = 64;
+const DARK_TEXT = { boost: 22, max: 85 };
+
 const DONE = new Set(["done", "live", "fixed", "playable", "wired"]);
 const BAD = new Set(["open", "broken", "crash", "dead", "blocked"]);
 
-const hueOf = (v: Cell): number => {
-  const k = textOr(v, "").toLowerCase();
+const hueOf = (value: Cell): number => {
+  const word = textOr(value, "").toLowerCase();
   // Own keys only: `in` also matches inherited names such as "constructor". Every own key
   // holds a number; the fallback only satisfies the index type.
-  if (Object.hasOwn(HUES, k)) return HUES[k] ?? 0;
-  let h = 0;
+  if (Object.hasOwn(HUES, word)) return HUES[word] ?? 0;
+  let hue = 0;
   // Each character adds its first UTF-16 unit, so a character outside the BMP adds its high
   // surrogate: that is the colour such a value has always had.
-  for (const ch of k) h = (h * 31 + present(ch.slice(0, 1).codePointAt(0))) % 360;
-  return h;
+  for (const ch of word)
+    hue = (hue * HUE_STEP + present(ch.slice(0, 1).codePointAt(0))) % FULL_CIRCLE;
+  return hue;
 };
-const isDone = (v: Cell): boolean => DONE.has(textOr(v, "").toLowerCase());
-const swatch = (v: Cell): Swatch => {
-  if (!v) return { bg: "transparent", fg: "var(--faint)", bd: "transparent" };
-  const h = String(hueOf(v));
-  const sat = HUES[String(v).toLowerCase()] === 0 ? 0 : 64;
+const isDone = (value: Cell): boolean => DONE.has(textOr(value, "").toLowerCase());
+const swatch = (value: Cell): Swatch => {
+  if (!isSet(value)) return { bd: "transparent", bg: "transparent", fg: FAINT };
+  const hue = String(hueOf(value));
+  const sat = HUES[String(value).toLowerCase()] === 0 ? 0 : SATURATION;
   return {
-    bg: `hsl(${h} ${String(sat)}% 50% / .16)`,
-    fg: state.DARK
-      ? `hsl(${h} ${String(Math.min(85, sat + 22))}% 74%)`
-      : `hsl(${h} ${String(sat)}% 40%)`,
-    bd: `hsl(${h} ${String(sat)}% 50% / .38)`,
+    bd: `hsl(${hue} ${String(sat)}% 50% / .38)`,
+    bg: `hsl(${hue} ${String(sat)}% 50% / .16)`,
+    fg: state.isDark
+      ? `hsl(${hue} ${String(Math.min(DARK_TEXT.max, sat + DARK_TEXT.boost))}% 74%)`
+      : `hsl(${hue} ${String(sat)}% 40%)`,
   };
 };
-const paint = (node: HTMLElement, v: Cell): Swatch => {
-  const s = swatch(v);
-  node.style.background = s.bg;
-  node.style.color = s.fg;
-  node.style.borderColor = s.bd;
-  return s;
+const paint = (node: HTMLElement, value: Cell): Swatch => {
+  const colours = swatch(value);
+  node.style.background = colours.bg;
+  node.style.color = colours.fg;
+  node.style.borderColor = colours.bd;
+  return colours;
 };
 
 // ================= model helpers =================
-const sheet = (): Sheet =>
-  present(loadedBoard().sheets.find((s) => s.id === state.sheetId) ?? loadedBoard().sheets[0]);
-const stateCol = (s: Sheet): Column | undefined => {
-  const selects = s.columns.filter((c) => c.type === "select");
+const currentSheet = (): Sheet =>
+  present(
+    loadedBoard().sheets.find((sheet) => sheet.id === state.sheetId) ?? loadedBoard().sheets[0],
+  );
+const stateCol = (sheet: Sheet): Column | undefined => {
+  const selects = sheet.columns.filter((column) => column.type === "select");
   return (
-    selects.find((c) => /state/i.test(c.name)) ??
-    selects.find((c) => /severity|day|art/i.test(c.name)) ??
+    selects.find((column) => /state/iv.test(column.name)) ??
+    selects.find((column) => /art|day|severity/iv.test(column.name)) ??
     selects[0]
   );
 };
 // A sheet whose columns were all deleted has none.
-const primaryText = (s: Sheet): Column | undefined =>
-  s.columns.find((c) => c.type === "text" || c.type === "ref") ?? s.columns[0];
+const primaryText = (sheet: Sheet): Column | undefined =>
+  sheet.columns.find((column) => column.type === "text" || column.type === "ref") ??
+  sheet.columns[0];
 // A link stores its target's name as text, but a sheet named by a number column holds numbers,
 // so a link and the name it points at are always compared as text.
 const linkText = (value: Cell): string => String(value ?? "");
 const referenceValues = (targetId: string | undefined): string[] => {
-  const t = loadedBoard().sheets.find((s) => s.id === targetId);
-  if (!t) return [];
-  const p = primaryText(t);
+  const sheet = loadedBoard().sheets.find((source) => source.id === targetId);
+  if (!sheet) return [];
+  const primary = primaryText(sheet);
   // A sheet whose every column was deleted leaves nothing to link to.
-  const names = p ? t.rows.map((r) => linkText(r[p.id])) : [];
+  const names = primary ? sheet.rows.map((row) => linkText(row[primary.id])) : [];
   return [...new Set(names.filter((name) => name !== ""))];
 };
 // A select's options are text, but its cells can hold numbers: from a script, or from before the
 // column became a select.
 const isValue = (value: Cell, option: string): boolean => linkText(value) === option;
-// q holds what the user typed, case and all -- it is shown back in the filter box, and
+// Q holds what the user typed, case and all -- it is shown back in the filter box, and
 // jumping through a link seeds it with the target's real name. Matching lowercases here.
-const needle = (): string => state.q.trim().toLowerCase();
-const visible = (s: Sheet): Row[] => {
-  const n = needle();
-  return n
-    ? s.rows.filter((r) =>
+const needle = (): string => state.query.trim().toLowerCase();
+const visible = (sheet: Sheet): Row[] => {
+  const wanted = needle();
+  return wanted
+    ? sheet.rows.filter((row) =>
         // A check cell shows a box, not the word true or false it holds.
-        s.columns.some(
-          (c) =>
-            c.type !== "check" &&
-            String(r[c.id] ?? "")
+        sheet.columns.some(
+          (column) =>
+            column.type !== "check" &&
+            String(row[column.id] ?? "")
               .toLowerCase()
-              .includes(n),
+              .includes(wanted),
         ),
       )
-    : s.rows;
+    : sheet.rows;
 };
 
 // Every row, in any sheet, whose ref column points at this value in this sheet.
-const backlinksFor = (s: Sheet, value: Cell): Backlinks => {
-  if (linkText(value) === "") return { count: 0, sheetId: undefined, title: "" };
-  let count = 0;
-  let first: string | undefined;
-  const names: string[] = [];
-  for (const other of loadedBoard().sheets) {
-    for (const c of other.columns) {
-      if (c.type !== "ref" || c.ref !== s.id) continue;
-      const n = other.rows.filter((r) => linkText(r[c.id]) === linkText(value)).length;
-      if (!n) continue;
-      count += n;
-      first = or(first, other.id);
-      names.push(`${other.name} (${String(n)})`);
-    }
-  }
-  return { count, sheetId: first, title: `referenced by · ${names.join(", ")}` };
+const backlinksFor = (sheet: Sheet, value: Cell): Backlinks => {
+  const name = linkText(value);
+  if (name === "") return { count: 0, sheetId: undefined, title: "" };
+  const linking = loadedBoard()
+    .sheets.flatMap((other) =>
+      other.columns
+        .filter((column) => column.type === "ref" && column.ref === sheet.id)
+        .map((column) => ({
+          count: other.rows.filter((row) => linkText(row[column.id]) === name).length,
+          other,
+        })),
+    )
+    .filter(({ count }) => count > 0);
+  const names = linking.map(({ count, other }) => `${other.name} (${String(count)})`);
+  return {
+    count: linking.reduce((total, { count }) => total + count, 0),
+    sheetId: linking.at(0)?.other.id,
+    title: `referenced by · ${names.join(", ")}`,
+  };
 };
+
+// Moves the links to one sheet over to the new name, and answers with the sheets whose own rows are
+// named by such a link and so have a new name now too.
+const renameLinksTo = (target: Sheet, from: Cell, to: Cell): Sheet[] =>
+  loadedBoard().sheets.filter((other) => {
+    const moved = other.columns
+      .filter((column) => column.type === "ref" && column.ref === target.id)
+      .filter((column) => {
+        const linked = other.rows.filter((row) => linkText(row[column.id]) === linkText(from));
+        for (const row of linked) row[column.id] = linkText(to);
+        return linked.length > 0;
+      });
+    return moved.some((column) => column === primaryText(other));
+  });
 
 // Rename in place: every ref cell pointing at `target` that held the old text now holds the
 // new one. Links match by text, so without this a rename would silently strand its referrers.
 // A sheet can be named by such a link itself; its rows are then renamed too, and so on.
-const renameReferences = (target: Sheet, from: Cell, to: Cell, seen = new Set<Sheet>()): void => {
-  if (seen.has(target)) return;
-  seen.add(target);
-  for (const other of loadedBoard().sheets) {
-    const linking = other.columns.filter((c) => c.type === "ref" && c.ref === target.id);
-    for (const c of linking) {
-      const linked = other.rows.filter((row) => linkText(row[c.id]) === linkText(from));
-      for (const row of linked) row[c.id] = linkText(to);
-      if (linked.length > 0 && c === primaryText(other)) renameReferences(other, from, to, seen);
-    }
+const renameReferences = (target: Sheet, from: Cell, to: Cell): void => {
+  const seen = new Set<Sheet>();
+  let renamed = [target];
+  while (renamed.length > 0) {
+    for (const sheet of renamed) seen.add(sheet);
+    renamed = renamed
+      .flatMap((sheet) => renameLinksTo(sheet, from, to))
+      .filter((sheet) => !seen.has(sheet));
   }
 };
 
-const isNamedElsewhere = ({ sheet: s, col, row }: Rename, name: Cell): boolean =>
-  s.rows.some((x) => x !== row && linkText(x[col.id]) === linkText(name));
+const isNamedElsewhere = ({ sheet, col, row }: Rename, name: Cell): boolean =>
+  sheet.rows.some((other) => other !== row && linkText(other[col.id]) === linkText(name));
 
 // Carries a finished rename to the links of the row. While another row still has the old name its
 // links may mean that row, so they are left; the answer is how many.
 const settleRename = (rename: Rename): number => {
-  const { sheet: s, col, row, from } = rename;
+  const { sheet, col, row, from } = rename;
   const to = row[col.id];
   if ([linkText(from), ""].includes(linkText(to)) || linkText(from) === "") return 0;
-  if (isNamedElsewhere(rename, from)) return backlinksFor(s, from).count;
-  renameReferences(s, from, to);
+  if (isNamedElsewhere(rename, from)) return backlinksFor(sheet, from).count;
+  renameReferences(sheet, from, to);
   return 0;
 };
 
@@ -412,7 +494,7 @@ const hasCarriedRename = (): boolean => {
   const isTaken = backlinksFor(rename.sheet, to).count > 0 || isNamedElsewhere(rename, to);
   if (isTaken || linkText(to) === "") return false;
   settleRename(rename);
-  rename.from = to;
+  state.rename = { ...rename, from: to };
   return true;
 };
 
@@ -432,28 +514,30 @@ function finishRename(): void {
 }
 
 // Which views this sheet's shape can support.
+const MIN_SLOTS = 3;
+const MIN_SELECTS = 3;
 const caps = (): Caps => {
-  const s = sheet();
-  const pt = primaryText(s);
-  const selCols = s.columns.filter((c) => c.type === "select");
-  const dayCol = s.columns.find(
-    (c) =>
-      c.type === "select" &&
-      (/(?:^|\s)day(?:$|\s)/i.test(c.name) ||
-        (c.options ?? []).some((o) => /week(?:day|end)/i.test(o))),
+  const sheet = currentSheet();
+  const pt = primaryText(sheet);
+  const selCols = sheet.columns.filter((column) => column.type === "select");
+  const dayCol = sheet.columns.find(
+    (column) =>
+      column.type === "select" &&
+      (/(?:^|\s)day(?:$|\s)/iv.test(column.name) ||
+        (column.options ?? []).some((option) => /week(?:day|end)/iv.test(option))),
   );
-  const slotCols = s.columns.filter((c) => c.type === "text" && c !== pt);
+  const slotCols = sheet.columns.filter((column) => column.type === "text" && column !== pt);
   return {
-    s,
-    pt,
-    sc: stateCol(s),
-    selCols,
+    day: Boolean(dayCol) && slotCols.length >= MIN_SLOTS,
     dayCol,
+    graph: sheet.columns.some((column) => column.type === "ref" && column.ref === sheet.id),
+    pt,
+    relations: selCols.length >= MIN_SELECTS,
+    sc: stateCol(sheet),
+    selCols,
+    selfRef: sheet.columns.find((column) => column.type === "ref" && column.ref === sheet.id),
+    sheet,
     slotCols,
-    selfRef: s.columns.find((c) => c.type === "ref" && c.ref === s.id),
-    day: !!dayCol && slotCols.length >= 3,
-    relations: selCols.length >= 3,
-    graph: s.columns.some((c) => c.type === "ref" && c.ref === s.id),
   };
 };
 
@@ -463,31 +547,36 @@ const openSheet = (id: string | undefined): void => {
   state.sheetId = id;
   state.dash = false;
   state.sort = undefined;
-  state.sel = undefined;
+  state.selection = undefined;
   state.selAnchor = undefined;
-  state.q = "";
+  state.query = "";
 };
 
 const jumpTo = (targetId: string | undefined, value: Cell): void => {
-  if (loadedBoard().sheets.every((s) => s.id !== targetId)) return;
+  if (loadedBoard().sheets.every((sheet) => sheet.id !== targetId)) return;
   openSheet(targetId);
   state.view = "table";
   // Aimed at one row, so the filter is seeded with its name.
-  state.q = linkText(value);
+  state.query = linkText(value);
   render();
 };
 
 // ================= persistence =================
+const SAVE_DELAY_MS = 550;
+const SAVE_FAILED = "SAVE FAILED";
+const NOT_FOUND = 404;
+const PRECONDITION_FAILED = 412;
+const JSON_HEADERS = { "Content-Type": "application/json" };
 
 const setSaved = (text: string, cls = ""): void => {
-  const n = $("#saved", HTMLElement);
-  n.textContent = text;
-  n.className = cls;
+  const mark = required("#saved", HTMLElement);
+  mark.textContent = text;
+  mark.setAttribute("class", cls);
 };
 
 // A one-line notice beside the save state. It stands until the next edit.
 const setStatus = (text: string): void => {
-  $("#status", HTMLElement).textContent = text;
+  required("#status", HTMLElement).textContent = text;
 };
 
 function save(): void {
@@ -502,7 +591,7 @@ function save(): void {
 
 function saveSoon(): void {
   clearTimeout(state.saveTimer);
-  state.saveTimer = setTimeout(flush, 550);
+  state.saveTimer = setTimeout(flush, SAVE_DELAY_MS);
 }
 
 // Saves run one after another, so each one sends the revision the one before it answered with.
@@ -518,39 +607,50 @@ async function putAfter(previous: Promise<void>): Promise<void> {
   await put();
 }
 
+async function sendBoard(): Promise<Response> {
+  const headers = new Headers(JSON_HEADERS);
+  // The server writes only while its file still holds the revision this page last saw.
+  if (state.etag !== undefined) headers.set("If-Match", state.etag);
+  return fetch("/api/data", { body: JSON.stringify(state.board), headers, method: "PUT" });
+}
+
+function noteSaveFailed(reason = SAVE_FAILED): void {
+  state.hasFailed = true;
+  setSaved(reason, "failed");
+}
+
+// `edits` is how many edits the board that was sent held.
+async function noteSaveReply(response: Response, edits: number): Promise<void> {
+  if (response.status === PRECONDITION_FAILED) {
+    state.stale = true;
+    setSaved("changed elsewhere — reload", "failed");
+    return;
+  }
+  if (response.status === NOT_FOUND) {
+    const body = fromJson("failed", await replyJson(response));
+    noteSaveFailed(or(body.error, SAVE_FAILED));
+    return;
+  }
+  if (!response.ok) {
+    noteSaveFailed();
+    return;
+  }
+  state.etag = response.headers.get("ETag") ?? undefined;
+  state.hasFailed = false;
+  // The newer edit's own save is already due
+  if (edits !== state.edits) return;
+  state.dirty = false;
+  setSaved("saved");
+}
+
 async function put(): Promise<void> {
   if (!state.dirty || state.stale || !hasCarriedRename()) return;
   // An edit made once the body is taken is not in it, so it keeps the page dirty.
-  const edits = state.edits;
-  const headers = new Headers({ "Content-Type": "application/json" });
-  // The server writes only while its file still holds the revision this page last saw.
-  if (state.etag !== undefined) headers.set("If-Match", state.etag);
+  const { edits } = state;
   try {
-    const response = await fetch("/api/data", {
-      method: "PUT",
-      headers,
-      body: JSON.stringify(state.DB),
-    });
-    if (response.status === 412) {
-      state.stale = true;
-      setSaved("changed elsewhere — reload", "failed");
-      return;
-    }
-    if (response.status === 404) {
-      const body = fromJson("failed", await replyJson(response));
-      state.hasFailed = true;
-      setSaved(or(body.error, "SAVE FAILED"), "failed");
-      return;
-    }
-    if (!response.ok) throw new Error(String(response.status));
-    state.etag = response.headers.get("ETag") ?? undefined;
-    state.hasFailed = false;
-    if (edits !== state.edits) return; // the newer edit's own save is already due
-    state.dirty = false;
-    setSaved("saved");
+    await noteSaveReply(await sendBoard(), edits);
   } catch {
-    state.hasFailed = true;
-    setSaved("SAVE FAILED", "failed");
+    noteSaveFailed();
   }
 }
 
@@ -560,22 +660,24 @@ addEventListener("beforeunload", (event) => {
 
 // Makes this the board in memory. The open sheet stays open if the board still has it.
 function holdBoard(board: GameplanFile): void {
-  state.rename = undefined; // its row was one of the board before
-  if (board.sheets.every((s) => s.id !== state.sheetId)) {
+  // Its row was one of the board before
+  state.rename = undefined;
+  if (board.sheets.every((sheet) => sheet.id !== state.sheetId)) {
     const { dash } = state;
     openSheet(present(board.sheets[0]).id);
     state.dash = dash;
   }
-  state.DB = board;
+  state.board = board;
 }
 
 // Undo is a ring of whole-document snapshots. Cheap at this scale and it cannot get out
 // of step with the model the way a per-field journal can.
+const UNDO_DEPTH = 50;
 function snapshot(): void {
-  const json = JSON.stringify(state.DB);
+  const json = JSON.stringify(state.board);
   if (undoStack.at(-1) === json) return;
   undoStack.push(json);
-  if (undoStack.length > 50) undoStack.shift();
+  if (undoStack.length > UNDO_DEPTH) undoStack.splice(0, undoStack.length - UNDO_DEPTH);
 }
 function mutate(change: () => void): void {
   const step = undoStack.at(-1);
@@ -583,86 +685,79 @@ function mutate(change: () => void): void {
   const isNewStep = undoStack.at(-1) !== step;
   change();
   // Nothing changed, such as a dialog saved as it was opened: no save, and no undo step for it.
-  if (undoStack.at(-1) === JSON.stringify(state.DB)) {
+  if (undoStack.at(-1) === JSON.stringify(state.board)) {
     if (isNewStep) undoStack.pop();
   } else save();
   render();
 }
 function undo(): void {
   const previous = undoStack.pop();
-  if (!previous) return;
+  if (previous === undefined) return;
   holdBoard(fromJson("board", JSON.parse(previous)));
-  state.sel = undefined;
+  state.selection = undefined;
   save();
   render();
 }
 
 // ================= header / tabs / subheader =================
-const VIEWS: (
-  | { id: ViewId; label: string; always: true }
-  | { id: ViewId; label: string; always?: never; cap: CapKey }
-)[] = [
-  { id: "table", label: "☰ table", always: true },
-  { id: "board", label: "▦ board", always: true },
-  { id: "day", label: "◷ day", cap: "day" },
-  { id: "cast", label: "⬡ relations", cap: "relations" },
-  { id: "graph", label: "⋔ graph", cap: "graph" },
+type View =
+  | { readonly id: ViewId; readonly label: string; readonly always: true }
+  | { readonly id: ViewId; readonly label: string; readonly always?: never; readonly cap: CapKey };
+const VIEWS: readonly View[] = [
+  { always: true, id: "table", label: "☰ table" },
+  { always: true, id: "board", label: "▦ board" },
+  { cap: "day", id: "day", label: "◷ day" },
+  { cap: "relations", id: "cast", label: "⬡ relations" },
+  { cap: "graph", id: "graph", label: "⋔ graph" },
 ];
+const isOffered = (view: View, shape: Caps): boolean => view.always === true || shape[view.cap];
 
-function renderHeader(c: Caps): void {
-  $("#proj", HTMLElement).textContent = loadedBoard().project || "";
-  $("#overview", HTMLElement).classList.toggle("on", state.dash);
-  const box = clear($("#views", HTMLElement));
+function renderHeader(shape: Caps): void {
+  required("#proj", HTMLElement).textContent = loadedBoard().project || "";
+  required("#overview", HTMLElement).classList.toggle("on", state.dash);
+  const box = clear(required("#views", HTMLElement));
   box.style.display = state.dash ? "none" : "";
   if (state.dash) return;
-  for (const v of VIEWS) {
-    if (!v.always && !c[v.cap]) continue;
-    const b = element("button", state.view === v.id ? "on" : "", v.label);
-    b.addEventListener("click", () => {
-      state.view = v.id;
-      render();
+  for (const view of VIEWS) {
+    if (!isOffered(view, shape)) continue;
+    const button = actionButton({
+      cls: state.view === view.id ? "on" : "",
+      run: () => {
+        state.view = view.id;
+        render();
+      },
+      text: view.label,
     });
-    box.append(b);
+    box.append(button);
   }
 }
 
-function renderTabs(): void {
-  const nav = $("#tabs", HTMLElement);
-  const scrolled = nav.scrollLeft;
-  clear(nav);
-  nav.style.display = state.dash ? "none" : "";
-  if (state.dash) {
-    delete nav.dataset["shown"];
-    return;
-  }
-  for (const s of loadedBoard().sheets) {
-    const b = element("button");
-    b.role = "tab";
-    b.setAttribute("aria-selected", String(s.id === state.sheetId));
-    b.append(element("span", undefined, s.name));
-    b.append(element("span", "n", String(s.rows.length)));
-    b.addEventListener("click", () => {
+const DOUBLE_CLICK_MS = 400;
+
+function sheetTab(sheet: Sheet): HTMLButtonElement {
+  const tab = actionButton({
+    run: () => {
       // A dblclick handler here would never fire: the first click re-renders, so the second
       // one lands on a freshly built button and the browser sees two clicks on two nodes,
       // never a double-click. Pair the clicks ourselves instead.
-      if (s.id === state.sheetId && Date.now() - state.tabClickAt < 400) {
-        renameSheet(s);
+      if (sheet.id === state.sheetId && Date.now() - state.tabClickAt < DOUBLE_CLICK_MS) {
+        renameSheet(sheet);
         return;
       }
       state.tabClickAt = Date.now();
-      openSheet(s.id);
+      openSheet(sheet.id);
       render();
-    });
-    b.title = "double-click to rename";
-    nav.append(b);
-  }
-  const add = element("button", "add", "+");
-  add.title = "new sheet";
-  add.addEventListener("click", addSheet);
-  nav.append(add);
+    },
+    title: "double-click to rename",
+  });
+  tab.role = "tab";
+  tab.setAttribute("aria-selected", String(sheet.id === state.sheetId));
+  tab.append(element("span", "", sheet.name), element("span", "n", String(sheet.rows.length)));
+  return tab;
+}
 
-  // The strip stays where it was scrolled to, except that a sheet just opened is brought into it.
-  nav.scrollLeft = scrolled;
+// The strip stays where it was scrolled to, except that a sheet just opened is brought into it.
+function showOpenTab(nav: HTMLElement): void {
   const open = nav.querySelector('[aria-selected="true"]');
   if (!open || nav.dataset["shown"] === state.sheetId) return;
   nav.dataset["shown"] = state.sheetId;
@@ -671,138 +766,159 @@ function renderTabs(): void {
   nav.scrollLeft += Math.min(0, tab.left - strip.left) + Math.max(0, tab.right - strip.right);
 }
 
-function renderSub(c: Caps): void {
-  const box = clear($("#sub", HTMLElement));
-  box.style.display = state.dash ? "none" : "";
-  if (state.dash) return;
-  const s = c.s;
-  const sc = c.sc;
+function renderTabs(): void {
+  const nav = required("#tabs", HTMLElement);
+  const scrolled = nav.scrollLeft;
+  clear(nav);
+  nav.style.display = state.dash ? "none" : "";
+  if (state.dash) {
+    delete nav.dataset["shown"];
+    return;
+  }
+  nav.append(
+    ...loadedBoard().sheets.map((sheet) => sheetTab(sheet)),
+    actionButton({ cls: "add", run: addSheet, text: "+", title: "new sheet" }),
+  );
+  nav.scrollLeft = scrolled;
+  showOpenTab(nav);
+}
 
+function sheetTitle(sheet: Sheet): HTMLDivElement {
   const title = element("div");
   title.style.cssText = "display:flex;align-items:baseline;gap:9px";
-  title.append(element("h1", undefined, s.name));
+  const { length } = sheet.rows;
   title.append(
-    element("span", "rowcount", `${String(s.rows.length)} row${s.rows.length === 1 ? "" : "s"}`),
+    element("h1", "", sheet.name),
+    element("span", "rowcount", `${String(length)} row${length === 1 ? "" : "s"}`),
   );
-  box.append(title);
+  return title;
+}
 
-  // progress + legend, both off the state column
-  if (sc) {
-    const options = sc.options ?? [];
-    const doneN = s.rows.filter((r) => isDone(r[sc.id])).length;
-    if (s.rows.length > 0 && options.some((o) => isDone(o))) {
-      const pct = Math.round((doneN / s.rows.length) * 100);
-      const wrap = element("div");
-      wrap.style.cssText = "display:flex;align-items:center;gap:11px";
-      const track = element("div", "track");
-      const fill = element("i");
-      fill.style.width = `${String(pct)}%`;
-      track.append(fill);
-      wrap.append(track);
-      wrap.append(
-        element("span", "rowcount", `${String(pct)}% · ${String(doneN)}/${String(s.rows.length)}`),
-      );
-      box.append(wrap);
-    }
-  }
+const PERCENT = 100;
+const percentOf = (part: number, whole: number): number => Math.round((part / whole) * PERCENT);
 
-  box.append(element("div", "grow"));
+function progressBar(sheet: Sheet, sc: Column): HTMLDivElement {
+  const done = sheet.rows.filter((row) => isDone(row[sc.id])).length;
+  const pct = String(percentOf(done, sheet.rows.length));
+  const wrap = element("div");
+  wrap.style.cssText = "display:flex;align-items:center;gap:11px";
+  const track = element("div", "track");
+  const fill = element("i");
+  fill.style.width = `${pct}%`;
+  track.append(fill);
+  wrap.append(
+    track,
+    element("span", "rowcount", `${pct}% · ${String(done)}/${String(sheet.rows.length)}`),
+  );
+  return wrap;
+}
 
-  const f = element("div");
-  f.id = "filter";
-  f.dataset["field"] = "filter";
-  f.className = needle() ? "on" : "";
-  f.append(element("span", undefined, "⌕"));
-  const fi = element("input");
-  fi.type = "text";
-  fi.value = state.q;
-  fi.placeholder = `filter ${s.name}…`;
-  fi.setAttribute("aria-label", `Filter ${s.name}`);
-  f.append(fi);
-
-  const x = element("button", undefined, "✕");
-  x.title = "clear filter";
-  x.style.visibility = needle() ? "" : "hidden";
-  x.addEventListener("click", () => {
-    state.q = "";
-    render();
+function filterField(sheet: Sheet): HTMLDivElement {
+  const box = element("div", needle() ? "on" : "");
+  box.id = "filter";
+  box.dataset["field"] = "filter";
+  const input = element("input");
+  input.type = "text";
+  input.value = state.query;
+  input.placeholder = `filter ${sheet.name}…`;
+  setLabel(input, `Filter ${sheet.name}`);
+  const reset = actionButton({
+    run: () => {
+      state.query = "";
+      render();
+    },
+    text: "✕",
+    title: "clear filter",
   });
-  f.append(x);
-
+  reset.style.visibility = needle() ? "" : "hidden";
   // Re-render only the body, so the caret stays in the filter box while typing.
-  fi.addEventListener("input", () => {
-    state.q = fi.value;
-    f.classList.toggle("on", !!needle());
-    x.style.visibility = needle() ? "" : "hidden";
+  input.addEventListener("input", () => {
+    state.query = input.value;
+    box.classList.toggle("on", Boolean(needle()));
+    reset.style.visibility = needle() ? "" : "hidden";
     renderMain(caps());
   });
-  box.append(f);
+  box.append(element("span", "", "⌕"), input, reset);
+  return box;
+}
 
-  if (!sc) return;
-  const lg = element("div", "legend");
-  const stateOptions = sc.options ?? [];
-  for (const o of stateOptions) {
-    const n = s.rows.filter((r) => isValue(r[sc.id], o)).length;
-    const chip = element("span", "chip");
-    chip.append(document.createTextNode(o));
-    chip.append(element("span", "n", String(n)));
-    paint(chip, o);
-    lg.append(chip);
+function stateLegend(sheet: Sheet, sc: Column): HTMLDivElement {
+  const legend = element("div", "legend");
+  const options = sc.options ?? [];
+  for (const option of options) {
+    const count = sheet.rows.filter((row) => isValue(row[sc.id], option)).length;
+    const chip = element("span", "chip", option);
+    chip.append(element("span", "n", String(count)));
+    paint(chip, option);
+    legend.append(chip);
   }
-  box.append(lg);
+  return legend;
+}
+
+function renderSub(shape: Caps): void {
+  const box = clear(required("#sub", HTMLElement));
+  box.style.display = state.dash ? "none" : "";
+  if (state.dash) return;
+  const { sc, sheet } = shape;
+  box.append(sheetTitle(sheet));
+  // Progress + legend, both off the state column
+  const isCompletable = (sc?.options ?? []).some((option) => isDone(option));
+  if (sc && isCompletable && sheet.rows.length > 0) box.append(progressBar(sheet, sc));
+  box.append(element("div", "grow"), filterField(sheet));
+  if (sc) box.append(stateLegend(sheet, sc));
 }
 
 // ================= table =================
-const TYPEMARK: Record<CellType, string> = {
-  text: "Aa",
-  number: "#",
-  select: "◈",
+const TYPEMARK: Readonly<Record<CellType, string>> = {
   check: "☑",
+  number: "#",
   ref: "↗",
+  select: "◈",
+  text: "Aa",
 };
 
 const rowFamilyIds = (sheet: Sheet, rootIds: Iterable<string>): Set<string> =>
   collectRowFamilyIds(sheet.rows, rootIds);
 
-function sortRows(s: Sheet, rows: Row[]): Row[] {
+function sortRows(sheet: Sheet, rows: readonly Row[]): Row[] {
   const order = state.sort;
-  if (!order) return rows;
-  const col = s.columns.find((c) => c.id === order.col);
-  if (!col) return rows;
+  if (!order) return [...rows];
+  const col = sheet.columns.find((column) => column.id === order.col);
+  if (!col) return [...rows];
   const options = col.options ?? [];
-  const numberKey = (r: Row): number => {
-    const v = r[col.id];
-    if (col.type === "check") return isTicked(v) ? 1 : 0;
+  const numberKey = (row: Row): number => {
+    const value = row[col.id];
+    if (col.type === "check") return isTicked(value) ? 1 : 0;
     if (col.type === "select") {
-      const index = options.findIndex((o) => isValue(v, o));
-      return index === -1 ? 999 : index;
+      const index = options.findIndex((option) => isValue(value, option));
+      // A value the options no longer list goes last.
+      return index === -1 ? options.length : index;
     }
-    return Number(v) || 0;
+    return Number(value) || 0;
   };
-  const textKey = (r: Row): string => String(r[col.id] ?? "").toLowerCase();
-  const compare = (isBefore: boolean, isAfter: boolean): number => {
-    if (isBefore) return -order.dir;
-    if (isAfter) return order.dir;
+  const textKey = (row: Row): string => String(row[col.id] ?? "").toLowerCase();
+  const compare = <T extends number | string>(left: T, right: T): number => {
+    if (left < right) return -order.dir;
+    if (left > right) return order.dir;
     return 0;
   };
   const isNumeric = col.type === "check" || col.type === "select" || col.type === "number";
-  const byNumber = (a: Row, b: Row): number =>
-    compare(numberKey(a) < numberKey(b), numberKey(a) > numberKey(b));
-  const byText = (a: Row, b: Row): number =>
-    compare(textKey(a) < textKey(b), textKey(a) > textKey(b));
+  const byNumber = (left: Row, right: Row): number => compare(numberKey(left), numberKey(right));
+  const byText = (left: Row, right: Row): number => compare(textKey(left), textKey(right));
+
   return rows.toSorted(isNumeric ? byNumber : byText);
 }
 
 // Filtering exposes a matching child even when its parent is collapsed, and carries its
 // ancestors along as context. Sorting is applied among siblings instead of flattening the
 // tree, so a child never drifts away from its parent.
-function tableRows(s: Sheet): VisibleTreeRow<Row>[] {
-  const isFiltering = !!needle();
+function tableRows(sheet: Sheet): VisibleTreeRow<Row>[] {
+  const isFiltering = Boolean(needle());
   return flattenTreeRows({
     filtering: isFiltering,
-    matches: visible(s),
-    rows: s.rows,
-    sortRows: (rows) => sortRows(s, rows),
+    matches: visible(sheet),
+    rows: sheet.rows,
+    sortRows: (rows) => sortRows(sheet, rows),
   });
 }
 
@@ -823,156 +939,187 @@ function navCell(event: KeyboardEvent, direction: 1 | -1): void {
   if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
 }
 
-function treeCell(s: Sheet, r: Row, meta: VisibleTreeRow<Row>, node: HTMLElement): HTMLElement {
-  const wrap = element("div", "treecell");
-  const branch = element("span", `treebranch${meta.depth ? " child" : ""}`);
-  branch.style.width = `${String(18 + meta.depth * 16)}px`;
-  if (meta.childCount) {
-    const action = r.collapsed ? "Expand" : "Collapse";
-    const count = `${String(meta.childCount)} sub-row${meta.childCount === 1 ? "" : "s"}`;
-    const toggle = element("button", "treetoggle", r.collapsed ? "▸" : "▾");
-    toggle.type = "button";
-    toggle.title = `${action} ${count}`;
-    toggle.setAttribute("aria-label", `${action} ${count}`);
-    toggle.setAttribute("aria-expanded", String(!r.collapsed));
-    toggle.addEventListener("click", (event) => {
+// How far a row's name stands in: the room for the toggle, and a step for each level above it.
+const TREE_GUTTER = 18;
+const TREE_STEP = 16;
+
+const isCollapsed = (row: Row): boolean => Boolean(row.collapsed);
+
+function treeToggle(sheet: Sheet, row: Row, childCount: number): HTMLButtonElement {
+  const action = isCollapsed(row) ? "Expand" : "Collapse";
+  const title = `${action} ${String(childCount)} sub-row${childCount === 1 ? "" : "s"}`;
+  const toggle = actionButton({
+    cls: "treetoggle",
+    run: (event) => {
       event.stopPropagation();
-      toggleRow(s, r);
-    });
-    branch.append(toggle);
-  } else {
-    branch.append(element("span", "treespacer"));
-  }
-  wrap.append(branch);
-  wrap.append(node);
+      toggleRow(sheet, row);
+    },
+    text: isCollapsed(row) ? "▸" : "▾",
+    title,
+  });
+  toggle.type = "button";
+  setLabel(toggle, title);
+  toggle.setAttribute("aria-expanded", String(!isCollapsed(row)));
+  return toggle;
+}
+
+function treeCell(sheet: Sheet, tree: TreeRow, node: HTMLElement): HTMLElement {
+  const branch = element("span", `treebranch${tree.depth > 0 ? " child" : ""}`);
+  branch.style.width = `${String(TREE_GUTTER + tree.depth * TREE_STEP)}px`;
+  branch.append(
+    tree.childCount > 0
+      ? treeToggle(sheet, tree.row, tree.childCount)
+      : element("span", "treespacer"),
+  );
+  const wrap = element("div", "treecell");
+  wrap.append(branch, node);
   return wrap;
 }
 
 // Words a text column can hold for "not done" before it is retyped to check.
 const UNTICKED = new Set(["", "0", "false", "no"]);
-const isTicked = (v: Cell): boolean => !UNTICKED.has(linkText(v).trim().toLowerCase());
+const isTicked = (value: Cell): boolean => !UNTICKED.has(linkText(value).trim().toLowerCase());
 
-function checkInput(r: Row, c: Column): HTMLInputElement {
+function checkInput(row: Row, column: Column): HTMLInputElement {
   const input = element("input");
   input.type = "checkbox";
-  input.checked = isTicked(r[c.id]);
+  input.checked = isTicked(row[column.id]);
   input.addEventListener("change", () => {
     mutate(() => {
-      r[c.id] = input.checked;
+      row[column.id] = input.checked;
     });
   });
   return input;
 }
 
-function selectPicker(r: Row, c: Column): HTMLDivElement {
-  const wrap = element("div", "picker");
-  const pill = element("span", "pill");
-  pill.append(document.createTextNode(textOr(r[c.id], "—")));
+function selectPicker(row: Row, column: Column): HTMLDivElement {
+  const pill = element("span", "pill", textOr(row[column.id], "—"));
   pill.append(element("span", "caret", "▾"));
-  paint(pill, r[c.id]);
-  const sel2 = element("select");
-  sel2.append(new Option("—", ""));
-  const choices = c.options ?? [];
-  for (const o of choices) sel2.append(new Option(o, o));
-  sel2.value = String(r[c.id] ?? "");
-  sel2.setAttribute("aria-label", c.name);
-  sel2.addEventListener("change", () => {
+  paint(pill, row[column.id]);
+  const choices = column.options ?? [];
+  const select = element("select");
+  select.append(new Option("—", ""), ...choices.map((option) => new Option(option, option)));
+  select.value = String(row[column.id] ?? "");
+  setLabel(select, column.name);
+  select.addEventListener("change", () => {
     mutate(() => {
-      r[c.id] = sel2.value;
+      row[column.id] = select.value;
     });
   });
-  wrap.append(pill);
-  wrap.append(sel2);
+  const wrap = element("div", "picker");
+  wrap.append(pill, select);
   return wrap;
 }
 
 // Health dot: the row a link points at exists but is not done, so the linking row is blocked.
-function blockerState(target: Sheet | undefined, v: Cell): Cell {
-  if (!target || !v) return undefined;
+function blockerState(target: Sheet | undefined, value: Cell): Cell {
+  if (!target || !isSet(value)) return undefined;
   const tp = primaryText(target);
   const tsc = stateCol(target);
-  const trow = target.rows.find((x) => linkText(x[present(tp).id]) === linkText(v));
+  const trow = target.rows.find((other) => linkText(other[present(tp).id]) === linkText(value));
   const st = trow && tsc ? trow[tsc.id] : undefined;
-  return st && !isDone(st) ? st : undefined;
+  return isSet(st) && !isDone(st) ? st : undefined;
 }
 
-function referenceTitle(
-  v: Cell,
-  c: Column,
-  target: Sheet | undefined,
-  isDangling: boolean,
-  warnState: Cell,
-): string {
-  if (isDangling) return `“${String(v)}” not found in ${String(target?.name ?? c.ref)}`;
-  if (warnState) return `blocked · ${String(warnState)}`;
+// What a link cell shows: the name it holds, the sheet that name is looked up in, and whether it
+// leads nowhere or to a row that is not done.
+interface Link {
+  readonly column: Column;
+  readonly value: string | number | boolean;
+  readonly target: Sheet | undefined;
+  readonly names: readonly string[];
+  readonly isDangling: boolean;
+  readonly warnState: Cell;
+}
+
+function linkIn(row: Row, column: Column): Link {
+  const value = or(row[column.id], "");
+  const names = referenceValues(column.ref);
+  const target = loadedBoard().sheets.find((other) => other.id === column.ref);
+  const isDangling = isSet(value) && !names.includes(linkText(value));
+  const warnState = isDangling ? undefined : blockerState(target, value);
+  return { column, isDangling, names, target, value, warnState };
+}
+
+function linkTitle({ column, isDangling, target, value, warnState }: Link): string {
+  if (isDangling) return `“${String(value)}” not found in ${String(target?.name ?? column.ref)}`;
+  if (isSet(warnState)) return `blocked · ${String(warnState)}`;
   if (target) return `open in ${target.name}`;
   return "";
 }
 
-function referenceCell(s: Sheet, r: Row, c: Column): HTMLDivElement {
-  const v = or(r[c.id], "");
-  const values = referenceValues(c.ref);
-  const target = loadedBoard().sheets.find((x) => x.id === c.ref);
-  const isDangling = !!v && !values.includes(linkText(v));
-
-  const warnState = isDangling ? undefined : blockerState(target, v);
-
-  const box = element("div", "refcell");
-  const wrap = element("div", "picker");
-  wrap.style.cssText = "flex:1;min-width:0";
-  let chipState = "";
-  if (isDangling) chipState = " dangling";
-  else if (!v) chipState = " unset";
-  const chip = element("span", `refchip${chipState}`);
-  if (warnState) {
+function linkChip(link: Link): HTMLSpanElement {
+  const { isDangling, value, warnState } = link;
+  const emptyClass = isSet(value) ? "" : " unset";
+  const chip = element("span", `refchip${isDangling ? " dangling" : emptyClass}`);
+  if (isSet(warnState)) {
     const dot = element("i", "dot");
     dot.style.background = swatch(warnState).fg;
     dot.title = `blocker is “${String(warnState)}” — not done yet`;
     chip.append(dot);
   }
-  chip.append(document.createTextNode(textOr(v, "link…")));
-  chip.title = referenceTitle(v, c, target, isDangling, warnState);
+  chip.append(textOr(value, "link…"));
+  chip.title = linkTitle(link);
+  return chip;
+}
 
+function linkPicker({ column, isNaming, row, sheet }: CellAt, link: Link): HTMLSelectElement {
+  const { isDangling, names, value } = link;
   // Every ref cell listing every target row made each render quadratic in the rows, so the
   // picker holds only its own value until it is focused, which opening it by mouse or key does.
   const picker = element("select");
-  const fill = (options: string[]): void => {
-    picker.replaceChildren(new Option("—", ""), ...options.map((o) => new Option(o, o)));
-    picker.value = String(v);
+  const fill = (options: readonly string[]): void => {
+    picker.replaceChildren(
+      new Option("—", ""),
+      ...options.map((option) => new Option(option, option)),
+    );
+    picker.value = String(value);
   };
-  fill(isDangling || !v ? [] : [linkText(v)]);
+  fill(isDangling || !isSet(value) ? [] : [linkText(value)]);
   picker.addEventListener("focus", () => {
-    fill(values);
+    fill(names);
   });
-  picker.setAttribute("aria-label", c.name);
+  setLabel(picker, column.name);
   picker.addEventListener("change", () => {
-    const from = r[c.id];
+    const from = row[column.id];
     let left = 0;
     mutate(() => {
-      r[c.id] = picker.value;
+      row[column.id] = picker.value;
       // The link a sheet is named by: picking another one renames the row.
-      if (c === primaryText(s)) left = settleRename({ sheet: s, col: c, row: r, from });
+      if (isNaming) left = settleRename({ col: column, from, row, sheet });
     });
     noteLinksLeft(left, from);
   });
-  wrap.append(chip);
-  wrap.append(picker);
-  box.append(wrap);
+  return picker;
+}
 
-  if (v) {
-    const jump = element("button", `jump${isDangling ? " dangling" : ""}`, "↗");
-    jump.title = chip.title;
-    jump.addEventListener("click", (event) => {
-      event.stopPropagation();
-      jumpTo(c.ref, v);
-    });
-    box.append(jump);
-  }
+function referenceCell(at: CellAt): HTMLDivElement {
+  const { column, row } = at;
+  const link = linkIn(row, column);
+  const wrap = element("div", "picker");
+  wrap.style.cssText = "flex:1;min-width:0";
+  wrap.append(linkChip(link), linkPicker(at, link));
+  const box = element("div", "refcell");
+  box.append(wrap);
+  if (!isSet(link.value)) return box;
+  box.append(
+    actionButton({
+      cls: `jump${link.isDangling ? " dangling" : ""}`,
+      run: (event) => {
+        event.stopPropagation();
+        jumpTo(column.ref, link.value);
+      },
+      text: "↗",
+      title: linkTitle(link),
+    }),
+  );
   return box;
 }
 
+type TextField = HTMLInputElement | HTMLTextAreaElement;
+
 // An <input> drops line breaks, so a value that has any is edited in a textarea, one row per line.
-function textField(value: string, cls?: string): HTMLInputElement | HTMLTextAreaElement {
+function textField(value: string, cls = ""): TextField {
   if (!value.includes("\n")) {
     const input = element("input", cls);
     input.type = "text";
@@ -1009,10 +1156,7 @@ function numberField(value: Cell): HTMLInputElement {
 }
 
 // A caret on the field's first line (up) or last line (down) leaves it with that arrow key.
-const isAtEdgeLine = (
-  field: HTMLInputElement | HTMLTextAreaElement,
-  direction: 1 | -1,
-): boolean => {
+const isAtEdgeLine = (field: TextField, direction: 1 | -1): boolean => {
   if (field instanceof HTMLInputElement) return true;
   const { selectionEnd, selectionStart, value } = field;
   return direction < 0
@@ -1020,21 +1164,17 @@ const isAtEdgeLine = (
     : !value.slice(selectionEnd).includes("\n");
 };
 
-function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefined): HTMLDivElement {
-  const row = element("div", "cellrow");
-  const input =
-    c.type === "number" ? numberField(r[c.id]) : textField(String(r[c.id] ?? ""), "flat");
-  if (ci === 0) input.placeholder = "—";
-  input.setAttribute("aria-label", c.name);
+// Saves what is typed into a cell as it is typed.
+function storeTyping(input: TextField, { column, isNaming, row, sheet }: CellAt): void {
   // Snapshot on the first keystroke after focus, not on every one, so one typed edit is one
   // undo step. Not on focus itself: a field focused and left, as a new row's is, would add a
   // step that undoes nothing. The model updates live but we do NOT re-render — that would eat
   // the caret.
-  let before: Cell = r[c.id];
+  let before: Cell = row[column.id];
   let hasSnapshot = false;
   input.addEventListener("focus", () => {
     hasSnapshot = false;
-    before = r[c.id];
+    before = row[column.id];
   });
   input.addEventListener("input", () => {
     // A partial or invalid number ("1e", "-") keeps the stored value until it is a number.
@@ -1043,10 +1183,11 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     hasSnapshot = true;
     // A number column stores a number; cleared it stores "", as a cleared text cell does, and
     // text that is no number (typed into a cell shown as text) stays text.
-    r[c.id] = c.type === "number" ? (asNumber(input.value) ?? input.value) : input.value;
+    row[column.id] =
+      column.type === "number" ? (asNumber(input.value) ?? input.value) : input.value;
     // A link stores the target's primary text, so the rename has to be carried to every link to
     // the row. Same undo step as the rename itself: the snapshot predates the first keystroke.
-    if (c === pt) state.rename ??= { sheet: s, col: c, row: r, from: before };
+    if (isNaming) state.rename ??= { col: column, from: before, row, sheet };
     save();
   });
   input.addEventListener("change", () => {
@@ -1059,113 +1200,130 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
   input.addEventListener("blur", () => {
     if (document.activeElement !== input) finishRename();
   });
+}
+
+// Enter adds a row, and the arrows move between rows.
+function moveByKey(input: TextField, event: KeyboardEvent): void {
+  // The key belongs to the input method
+  if (event.isComposing) return;
+  switch (event.key) {
+    case "Enter": {
+      // Shift+Enter breaks a line in a multi-line cell; Enter still adds a row everywhere.
+      if (event.shiftKey && input instanceof HTMLTextAreaElement) break;
+      event.preventDefault();
+      // Commits the name first, so that undoing the new row leaves its links whole
+      input.blur();
+      addRow();
+      break;
+    }
+    case "ArrowDown": {
+      if (isAtEdgeLine(input, 1)) navCell(event, 1);
+      break;
+    }
+    case "ArrowUp": {
+      if (isAtEdgeLine(input, -1)) navCell(event, -1);
+      break;
+    }
+    // No default
+  }
+}
+
+function textCell(at: CellAt): HTMLDivElement {
+  const { column, isFirst, isNaming, row, sheet } = at;
+  const input =
+    column.type === "number"
+      ? numberField(row[column.id])
+      : textField(String(row[column.id] ?? ""), "flat");
+  if (isFirst) input.placeholder = "—";
+  setLabel(input, column.name);
+  storeTyping(input, at);
   // Listened to as an HTMLElement: on the input-or-textarea union, TS types the event as Event.
   const field: HTMLElement = input;
   field.addEventListener("keydown", (event) => {
-    if (event.isComposing) return; // the key belongs to the input method
-    switch (event.key) {
-      case "Enter": {
-        // Shift+Enter breaks a line in a multi-line cell; Enter still adds a row everywhere.
-        if (event.shiftKey && input instanceof HTMLTextAreaElement) break;
-        event.preventDefault();
-        input.blur(); // commits the name first, so that undoing the new row leaves its links whole
-        addRow();
-        break;
-      }
-      case "ArrowDown": {
-        if (isAtEdgeLine(input, 1)) navCell(event, 1);
-        break;
-      }
-      case "ArrowUp": {
-        if (isAtEdgeLine(input, -1)) navCell(event, -1);
-        break;
-      }
-    }
+    moveByKey(input, event);
   });
-  row.append(input);
-
-  if (c === pt) {
-    const bl = backlinksFor(s, r[c.id]);
-    if (bl.count) {
-      const b = element("button", "backlink", `↰ ${String(bl.count)}`);
-      b.title = bl.title;
-      b.addEventListener("click", () => {
-        jumpTo(bl.sheetId, r[c.id]);
-      });
-      row.append(b);
-    }
-  }
-  return row;
+  const box = element("div", "cellrow");
+  box.append(input);
+  const links = isNaming ? backlinksFor(sheet, row[column.id]) : undefined;
+  if (links === undefined || links.count === 0) return box;
+  box.append(
+    actionButton({
+      cls: "backlink",
+      run: () => {
+        jumpTo(links.sheetId, row[column.id]);
+      },
+      text: `↰ ${String(links.count)}`,
+      title: links.title,
+    }),
+  );
+  return box;
 }
 
-function cellNode(
-  s: Sheet,
-  r: Row,
-  c: Column,
-  ci: number,
-  pt: Column | undefined,
-  tree: VisibleTreeRow<Row>,
-): HTMLTableCellElement {
-  const td = element("td");
-  td.dataset["colId"] = c.id;
-  td.dataset["field"] = fieldKey(r, c);
-  let node: HTMLElement;
-  switch (c.type) {
-    case "check": {
-      td.className = "mid";
-      node = checkInput(r, c);
-      break;
-    }
-    case "select": {
-      td.className = "pad";
-      node = selectPicker(r, c);
-      break;
-    }
-    case "ref": {
-      node = referenceCell(s, r, c);
-      break;
-    }
-    default: {
-      // text / number
-      node = textCell(s, r, c, ci, pt);
-    }
-  }
-  td.append(c === pt ? treeCell(s, r, tree, node) : node);
+interface CellKind {
+  readonly cls?: string;
+  readonly draw: (at: CellAt) => HTMLElement;
+}
+const CELL_KINDS: Readonly<Record<CellType, CellKind>> = {
+  check: { cls: "mid", draw: ({ column, row }) => checkInput(row, column) },
+  number: { draw: textCell },
+  ref: { draw: referenceCell },
+  select: { cls: "pad", draw: ({ column, row }) => selectPicker(row, column) },
+  text: { draw: textCell },
+};
+
+function cellNode(at: CellAt, tree: TreeRow): HTMLTableCellElement {
+  const { column, isNaming, row, sheet } = at;
+  const { cls, draw } = CELL_KINDS[column.type];
+  const td = element("td", cls);
+  td.dataset["colId"] = column.id;
+  td.dataset["field"] = fieldKey(row, column);
+  const node = draw(at);
+  td.append(isNaming ? treeCell(sheet, tree, node) : node);
   return td;
 }
 
-function tableHead(s: Sheet): HTMLTableSectionElement {
-  const thead = element("thead");
+// Asc -> desc -> off
+function sortBy(col: Column): void {
+  if (state.sort?.col !== col.id) state.sort = { col: col.id, dir: 1 };
+  else if (state.sort.dir > 0) state.sort = { col: col.id, dir: -1 };
+  else state.sort = undefined;
+  render();
+}
+
+function headCell(col: Column): HTMLTableCellElement {
+  const order = state.sort?.col === col.id ? state.sort : undefined;
+  const th = element("th", order ? "sorted" : "");
+  if (isSet(col.w)) th.style.minWidth = `${String(col.w)}px`;
+  th.title = "click to sort";
+  const label = element("span", "h", col.name);
+  label.append(element("span", "mark", TYPEMARK[col.type] || ""));
+  if (order) label.append(element("span", "dir", order.dir > 0 ? "▲" : "▼"));
+  label.append(
+    actionButton({
+      cls: "pencil",
+      run: (event) => {
+        event.stopPropagation();
+        openCol(col);
+      },
+      text: "✎",
+      title: "edit column",
+    }),
+  );
+  th.append(label);
+  th.addEventListener("click", () => {
+    sortBy(col);
+  });
+  return th;
+}
+
+function tableHead(sheet: Sheet): HTMLTableSectionElement {
   const hr = element("tr");
-  hr.append(element("th", "grip"));
-  for (const col of s.columns) {
-    const th = element("th", state.sort?.col === col.id ? "sorted" : "");
-    if (col.w) th.style.minWidth = `${String(col.w)}px`;
-    th.title = "click to sort";
-    const h = element("span", "h");
-    h.append(document.createTextNode(col.name));
-    h.append(element("span", "mark", TYPEMARK[col.type] || ""));
-    if (state.sort?.col === col.id) {
-      h.append(element("span", "dir", state.sort.dir > 0 ? "▲" : "▼"));
-    }
-    const pencil = element("button", "pencil", "✎");
-    pencil.title = "edit column";
-    pencil.addEventListener("click", (event) => {
-      event.stopPropagation();
-      openCol(col);
-    });
-    h.append(pencil);
-    th.append(h);
-    // asc -> desc -> off
-    th.addEventListener("click", () => {
-      if (state.sort?.col !== col.id) state.sort = { col: col.id, dir: 1 };
-      else if (state.sort.dir > 0) state.sort = { col: col.id, dir: -1 };
-      else state.sort = undefined;
-      render();
-    });
-    hr.append(th);
-  }
-  hr.append(element("th", "grip"));
+  hr.append(
+    element("th", "grip"),
+    ...sheet.columns.map((col) => headCell(col)),
+    element("th", "grip"),
+  );
+  const thead = element("thead");
   thead.append(hr);
   return thead;
 }
@@ -1173,131 +1331,135 @@ function tableHead(s: Sheet): HTMLTableSectionElement {
 // Head first, even with nothing under it. The columns are the whole point of a sheet that has no
 // rows yet -- a fresh one, or a duplicate taken as a template -- and hiding them behind the
 // placeholder reads as "the columns are gone".
-function emptyTable(s: Sheet, panel: HTMLDivElement): void {
+function emptyTable(sheet: Sheet, panel: HTMLElement): void {
   const head = element("table");
-  head.append(tableHead(s));
-  panel.append(head);
+  head.append(tableHead(sheet));
   const empty = element("div", "empty");
-  empty.append(element("i", undefined, "∅"));
   empty.append(
-    element("p", undefined, needle() ? "nothing matches that filter" : "this sheet is empty"),
+    element("i", "", "∅"),
+    element("p", "", needle() ? "nothing matches that filter" : "this sheet is empty"),
   );
-  if (!needle()) {
-    const b = element("button", "primary", "+ add first row");
-    b.addEventListener("click", addRow);
-    empty.append(b);
-  }
-  panel.append(empty);
+  if (!needle())
+    empty.append(actionButton({ cls: "primary", run: addRow, text: "+ add first row" }));
+  panel.append(head, empty);
 }
 
-function tableRow(
-  c: Caps,
-  tree: VisibleTreeRow<Row>,
-  ids: string[],
-  rowNumbers: Map<Row, number>,
-): HTMLTableRowElement {
-  const s = c.s;
-  const r = tree.row;
-  const isPicked = isSelected(r.id);
+// The table a row is drawn into: its shape, the order its rows are shown in, and the number each
+// row has in the sheet itself.
+interface TableAt {
+  readonly shape: Caps;
+  readonly ids: readonly string[];
+  readonly rowNumbers: ReadonlyMap<Row, number>;
+}
+
+function rowActions(sheet: Sheet, row: Row): HTMLTableCellElement {
+  const add = actionButton({
+    cls: "rowadd",
+    run: () => {
+      addSubRow(sheet, row);
+    },
+    text: "+",
+    title: "add sub-row",
+  });
+  setLabel(add, "Add sub-row");
+  const del = actionButton({
+    cls: "rowdel",
+    run: () => {
+      deleteRows(sheet, [row.id]);
+    },
+    text: "✕",
+    title: "delete row",
+  });
+  setLabel(del, "Delete row");
+  const td = element("td", "mid rowactions");
+  td.dataset["field"] = fieldKey(row);
+  td.append(add, del);
+  return td;
+}
+
+function tableRow({ ids, rowNumbers, shape }: TableAt, tree: TreeRow): HTMLTableRowElement {
+  const { pt, sheet } = shape;
+  const { row } = tree;
+  const isPicked = isSelected(row.id);
   const classes = [
     isPicked ? "picked" : "",
-    tree.depth ? "subrow" : "",
+    tree.depth > 0 ? "subrow" : "",
     needle() && !tree.matched ? "tree-context" : "",
   ].filter(Boolean);
   const tr = element("tr", classes.join(" "));
-  tr.dataset["rowId"] = r.id;
-  const n = rowNumbers.get(r);
-  const grip = element("td", "grip", isPicked ? "✓" : String(n));
+  tr.dataset["rowId"] = row.id;
+  const grip = element("td", "grip", isPicked ? "✓" : String(rowNumbers.get(row)));
   grip.title = "select row · shift-click for range";
   grip.addEventListener("click", (event) => {
-    toggleSel(r.id, ids, event.shiftKey);
+    toggleSel(row.id, ids, event.shiftKey);
   });
-  tr.append(grip);
-  for (const [ci, col] of s.columns.entries()) tr.append(cellNode(s, r, col, ci, c.pt, tree));
-  const dtd = element("td", "mid rowactions");
-  dtd.dataset["field"] = fieldKey(r);
-  const add = element("button", "rowadd", "+");
-  add.title = "add sub-row";
-  add.setAttribute("aria-label", "Add sub-row");
-  add.addEventListener("click", () => {
-    addSubRow(s, r);
-  });
-  dtd.append(add);
-  const del = element("button", "rowdel", "✕");
-  del.title = "delete row";
-  del.setAttribute("aria-label", "Delete row");
-  del.addEventListener("click", () => {
-    deleteRows(s, [r.id]);
-  });
-  dtd.append(del);
-  tr.append(dtd);
+  const cells = sheet.columns.map((column, index) =>
+    cellNode({ column, isFirst: index === 0, isNaming: column === pt, row, sheet }, tree),
+  );
+  tr.append(grip, ...cells, rowActions(sheet, row));
   return tr;
 }
 
-function renderTable(c: Caps, main: HTMLElement): void {
-  const s = c.s;
-  const rows = tableRows(s);
-  // A selected row the filter hides would still take bulk actions it is not shown under.
-  if (state.sel) {
-    const kept: Selection = new Set();
-    for (const { row } of rows) if (state.sel.has(row.id)) kept.add(row.id);
-    if (kept.size < state.sel.size) {
-      storeSel(kept);
-      state.selAnchor = undefined;
-    }
-  }
-
-  if (state.sel) main.append(bulkBar(c));
-
-  const panel = element("div", "panel");
-
-  if (rows.length === 0) {
-    emptyTable(s, panel);
-    main.append(panel);
-    main.append(tableFoot(s));
-    return;
-  }
-
-  const table = element("table");
-  table.append(tableHead(s));
-
-  const tbody = element("tbody");
-  const ids = rows.map(({ row }) => row.id);
-  const rowNumbers = new Map(s.rows.map((row, index) => [row, index + 1]));
-  for (const tree of rows) tbody.append(tableRow(c, tree, ids, rowNumbers));
-  table.append(tbody);
-  panel.append(table);
-  main.append(panel);
-  main.append(tableFoot(s));
+// A selected row the filter hides would still take bulk actions it is not shown under.
+function dropHiddenFromSelection(shownIds: readonly string[]): void {
+  const { selection } = state;
+  if (!selection) return;
+  const kept = new Set(shownIds.filter((id) => selection.has(id)));
+  if (kept.size === selection.size) return;
+  storeSel(kept);
+  state.selAnchor = undefined;
 }
 
-function tableFoot(s: Sheet): HTMLDivElement {
+function renderTable(shape: Caps, main: HTMLElement): void {
+  const { sheet } = shape;
+  const rows = tableRows(sheet);
+  const ids = rows.map(({ row }) => row.id);
+  dropHiddenFromSelection(ids);
+  if (state.selection) main.append(bulkBar(shape, state.selection));
+
+  const panel = element("div", "panel");
+  if (rows.length === 0) emptyTable(sheet, panel);
+  else {
+    const rowNumbers = new Map(sheet.rows.map((row, index) => [row, index + 1]));
+    const tbody = element("tbody");
+    for (const tree of rows) tbody.append(tableRow({ ids, rowNumbers, shape }, tree));
+    const table = element("table");
+    table.append(tableHead(sheet), tbody);
+    panel.append(table);
+  }
+  main.append(panel, tableFoot(sheet));
+}
+
+function tableFoot(sheet: Sheet): HTMLDivElement {
   const foot = element("div", "foot");
-  const add = element("button", undefined, "+ row");
-  add.addEventListener("click", addRow);
-  const col = element("button", undefined, "+ column");
-  col.addEventListener("click", () => {
-    openCol();
-  });
-  const ren = element("button", undefined, "rename sheet");
-  ren.addEventListener("click", () => {
-    renameSheet(s);
-  });
-  const dup = element("button", undefined, "duplicate sheet");
-  dup.title = "a new sheet with these columns and no rows";
-  dup.addEventListener("click", () => {
-    dupSheet(s);
-  });
-  const del = element("button", "del", "delete sheet");
-  del.addEventListener("click", () => {
-    delSheet(s);
-  });
-  foot.append(add);
-  foot.append(col);
-  foot.append(ren);
-  foot.append(dup);
-  foot.append(del);
   foot.append(
+    actionButton({ run: addRow, text: "+ row" }),
+    actionButton({
+      run: () => {
+        openCol();
+      },
+      text: "+ column",
+    }),
+    actionButton({
+      run: () => {
+        renameSheet(sheet);
+      },
+      text: "rename sheet",
+    }),
+    actionButton({
+      run: () => {
+        dupSheet(sheet);
+      },
+      text: "duplicate sheet",
+      title: "a new sheet with these columns and no rows",
+    }),
+    actionButton({
+      cls: "del",
+      run: () => {
+        delSheet(sheet);
+      },
+      text: "delete sheet",
+    }),
     element(
       "span",
       "hint",
@@ -1307,8 +1469,8 @@ function tableFoot(s: Sheet): HTMLDivElement {
   return foot;
 }
 
-function toggleSel(rowId: string, ids: string[], isShiftClick: boolean): void {
-  const next = new Set(state.sel);
+function toggleSel(rowId: string, ids: readonly string[], isShiftClick: boolean): void {
+  const next = new Set(state.selection);
   // By id, because sorting moves the row. One that is no longer drawn starts no range.
   const anchor = ids.findIndex((id) => id === state.selAnchor);
   if (isShiftClick && anchor !== -1) {
@@ -1324,89 +1486,102 @@ function toggleSel(rowId: string, ids: string[], isShiftClick: boolean): void {
   render();
 }
 
-function bulkBar(c: Caps): HTMLDivElement {
-  const s = c.s;
-  const sc = c.sc;
-  const n = present(state.sel).size;
+function stateButtons(sheet: Sheet, sc: Column): HTMLDivElement {
+  const states = element("div", "states");
+  const options = sc.options ?? [];
+  for (const option of options) {
+    const button = actionButton({
+      run: () => {
+        mutate(() => {
+          for (const row of sheet.rows) if (isSelected(row.id)) row[sc.id] = option;
+        });
+      },
+      text: option,
+    });
+    paint(button, option);
+    states.append(button);
+  }
+  return states;
+}
+
+function bulkBar({ sc, sheet }: Caps, selection: Selection): HTMLDivElement {
   const bar = element("div");
   bar.id = "bulk";
-  bar.append(element("span", "count", `${String(n)} selected`));
-  bar.append(element("span", "sep"));
-
-  if (sc) {
-    bar.append(element("span", "caps", "set state"));
-    const states = element("div", "states");
-    const stateOptions = sc.options ?? [];
-    for (const o of stateOptions) {
-      const b = element("button", undefined, o);
-      paint(b, o);
-      b.addEventListener("click", () => {
-        mutate(() => {
-          for (const r of s.rows) if (isSelected(r.id)) r[sc.id] = o;
-        });
-      });
-      states.append(b);
-    }
-    bar.append(states);
-  }
-
-  bar.append(element("span", "grow"));
-  const cp = element("button", "quiet", "copy to…");
-  cp.title = "copy these rows into another sheet";
-  cp.addEventListener("click", () => {
-    openCopy(s);
-  });
-  bar.append(cp);
-  const del = element("button", "danger", "delete");
-  del.addEventListener("click", () => {
-    deleteRows(s, [...present(state.sel)]);
-  });
-  const cl = element("button", "quiet", "clear");
-  cl.addEventListener("click", () => {
-    state.sel = undefined;
-    state.selAnchor = undefined;
-    render();
-  });
-  bar.append(del);
-  bar.append(cl);
+  bar.append(
+    element("span", "count", `${String(selection.size)} selected`),
+    element("span", "sep"),
+  );
+  if (sc) bar.append(element("span", "caps", "set state"), stateButtons(sheet, sc));
+  bar.append(
+    element("span", "grow"),
+    actionButton({
+      cls: "quiet",
+      run: () => {
+        openCopy(sheet);
+      },
+      text: "copy to…",
+      title: "copy these rows into another sheet",
+    }),
+    actionButton({
+      cls: "danger",
+      run: () => {
+        deleteRows(sheet, [...present(state.selection)]);
+      },
+      text: "delete",
+    }),
+    actionButton({
+      cls: "quiet",
+      run: () => {
+        state.selection = undefined;
+        state.selAnchor = undefined;
+        render();
+      },
+      text: "clear",
+    }),
+  );
   return bar;
 }
 
 // ================= board =================
-function cardMeta(r: Row, metaCols: Column[]): HTMLDivElement {
-  const meta = element("div", "meta");
-  for (const mc of metaCols) {
-    const metaValue = r[mc.id];
-    if (mc.type === "check") {
-      const isOn = isTicked(metaValue);
-      const t = element("span", "tag", `${isOn ? "✓ " : "○ "}${mc.name}`);
-      t.style.color = isOn ? "var(--text)" : "var(--faint)";
-      meta.append(t);
-      continue;
-    }
-    if (!metaValue) continue;
-    const t = element("span", "tag", metaValue);
-    paint(t, metaValue);
-    meta.append(t);
+function metaTag(row: Row, column: Column): HTMLSpanElement | undefined {
+  const value = row[column.id];
+  if (column.type === "check") {
+    const isOn = isTicked(value);
+    const tag = element("span", "tag", `${isOn ? "✓ " : "○ "}${column.name}`);
+    tag.style.color = isOn ? TEXT : FAINT;
+    return tag;
   }
-  return meta;
+  if (!isSet(value)) return undefined;
+  const tag = element("span", "tag", value);
+  paint(tag, value);
+  return tag;
 }
 
-function boardCard(r: Row, pt: Column, colour: string, metaCols: Column[]): HTMLDivElement {
+// What every column of a board shares.
+interface BoardAt {
+  readonly sheet: Sheet;
+  readonly pt: Column;
+  readonly sc: Column;
+  readonly metaCols: readonly Column[];
+}
+
+function boardCard(row: Row, { metaCols, pt }: BoardAt, colour: string): HTMLDivElement {
   const card = element("div", "card");
   card.draggable = true;
   card.style.borderLeftColor = colour;
-  card.append(element("div", "title", textOr(r[pt.id], "untitled")));
-  if (metaCols.length > 0) {
-    const meta = cardMeta(r, metaCols);
-    if (meta.childNodes.length > 0) card.append(meta);
+  card.append(element("div", "title", textOr(row[pt.id], "untitled")));
+  const tags = metaCols.map((column) => metaTag(row, column)).filter((tag) => tag !== undefined);
+  if (tags.length > 0) {
+    const meta = element("div", "meta");
+    meta.append(...tags);
+    card.append(meta);
   }
   card.addEventListener("dragstart", (event) => {
-    state.dragId = r.id;
+    state.dragId = row.id;
     card.classList.add("dragging");
     const transfer = present(event.dataTransfer);
     transfer.effectAllowed = "move";
-    transfer.setData("text/plain", r.id);
+    transfer.setData("text/plain", row.id);
   });
   card.addEventListener("dragend", () => {
     state.dragId = undefined;
@@ -1415,243 +1590,291 @@ function boardCard(r: Row, pt: Column, colour: string, metaCols: Column[]): HTML
   return card;
 }
 
-function renderBoard(c: Caps, main: HTMLElement): void {
-  const s = c.s;
-  const sc = c.sc;
-  if (!sc) {
-    const b = element("div", "blank");
-    b.append(document.createTextNode("this sheet has no "));
-    b.append(element("b", undefined, "select"));
-    b.append(document.createTextNode(" column to group by."));
-    b.append(element("small", undefined, "add one (e.g. “State”) to unlock the board."));
-    main.append(b);
-    return;
-  }
-  // A state column means the sheet has columns, so it has a primary one.
-  const pt = present(c.pt);
+// One column of the board: the state its cards have, what it is called, and the cards.
+interface Lane {
+  readonly value: string;
+  readonly label: string;
+  readonly cards: readonly Row[];
+}
 
-  const board = element("div");
-  board.id = "board";
-  const rows = visible(s);
-  const metaCols = s.columns
-    .filter((x) => x !== sc && x !== pt && (x.type === "select" || x.type === "check"))
-    .slice(0, 3);
-
-  const column = (value: string, label: string, cards: Row[]): HTMLDivElement => {
-    const sw = swatch(value);
-    const col = element("div", "bcol");
-
-    const head = element("div", "bhead");
-    const dot = element("span", "dot");
-    dot.style.background = sw.fg;
-    dot.style.boxShadow = `0 0 0 3px ${sw.bg}`;
-    head.append(dot);
-    head.append(element("span", "label", label));
-    head.append(element("span", "n", String(cards.length)));
-    const add = element("button", "add", "+");
-    add.title = "add card";
-    add.addEventListener("click", () => {
-      // A blank card cannot match an active filter; clear it, as the table's "+ row" does.
-      state.q = "";
-      mutate(() => {
-        // The state last: a sheet without a text column is named by the state column itself.
-        s.rows.push({ id: uid(), [pt.id]: "", [sc.id]: value });
-      });
-    });
-    head.append(add);
-    col.append(head);
-
-    const list = element("div", "bcards");
-    for (const r of cards) list.append(boardCard(r, pt, sw.fg, metaCols));
-    if (cards.length === 0) list.append(element("div", "drop", "drop here"));
-    col.append(list);
-
-    col.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      present(event.dataTransfer).dropEffect = "move";
-      col.classList.add("over");
-    });
-    col.addEventListener("dragleave", () => {
-      col.classList.remove("over");
-    });
-    col.addEventListener("drop", (event) => {
-      event.preventDefault();
-      col.classList.remove("over");
-      // An empty id falls through to the drag payload too; the payload is read only then.
-      const id = (state.dragId ?? "") || present(event.dataTransfer).getData("text/plain");
-      const row = s.rows.find((x) => x.id === id);
-      state.dragId = undefined;
-      // A card already here stays as it is: in the trailing column that keeps a stray state.
-      if (row && !cards.includes(row)) {
+function laneHead({ pt, sc, sheet }: BoardAt, { cards, label, value }: Lane): HTMLDivElement {
+  const colours = swatch(value);
+  const dot = element("span", "dot");
+  dot.style.background = colours.fg;
+  dot.style.boxShadow = `0 0 0 3px ${colours.bg}`;
+  const head = element("div", "bhead");
+  head.append(
+    dot,
+    element("span", "label", label),
+    element("span", "n", String(cards.length)),
+    actionButton({
+      cls: "add",
+      run: () => {
+        // A blank card cannot match an active filter; clear it, as the table's "+ row" does.
+        state.query = "";
         mutate(() => {
-          row[sc.id] = value;
+          // The state last: a sheet without a text column is named by the state column itself.
+          sheet.rows.push({ id: uid(), [pt.id]: "", [sc.id]: value });
         });
-      }
-    });
-    return col;
-  };
+      },
+      text: "+",
+      title: "add card",
+    }),
+  );
+  return head;
+}
 
-  const stateOptions = [...new Set(sc.options)]; // a file can list one twice
-  if (stateOptions.length === 0 && s.rows.length === 0) {
-    const b = element("div", "blank");
-    b.append(element("b", undefined, sc.name));
-    b.append(document.createTextNode(" has no options yet, so the board has no columns."));
-    b.append(element("small", undefined, "edit the column in the table view to add some."));
-    main.append(b);
-    return;
-  }
-  const isIn = (r: Row, o: string): boolean => isValue(r[sc.id], o);
-  for (const o of stateOptions) {
-    const cards = rows.filter((r) => isIn(r, o));
-    board.append(column(o, o, cards));
-  }
+function takeDrops(col: HTMLElement, { sc, sheet }: BoardAt, { cards, value }: Lane): void {
+  col.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    present(event.dataTransfer).dropEffect = "move";
+    col.classList.add("over");
+  });
+  col.addEventListener("dragleave", () => {
+    col.classList.remove("over");
+  });
+  col.addEventListener("drop", (event) => {
+    event.preventDefault();
+    col.classList.remove("over");
+    // An empty id falls through to the drag payload too; the payload is read only then.
+    const id = (state.dragId ?? "") || present(event.dataTransfer).getData("text/plain");
+    const row = sheet.rows.find((other) => other.id === id);
+    state.dragId = undefined;
+    // A card already here stays as it is: in the trailing column that keeps a stray state.
+    if (row && !cards.includes(row)) {
+      mutate(() => {
+        row[sc.id] = value;
+      });
+    }
+  });
+}
+
+function boardLane(at: BoardAt, lane: Lane): HTMLDivElement {
+  const { fg } = swatch(lane.value);
+  const list = element("div", "bcards");
+  list.append(...lane.cards.map((row) => boardCard(row, at, fg)));
+  if (lane.cards.length === 0) list.append(element("div", "drop", "drop here"));
+  const col = element("div", "bcol");
+  col.append(laneHead(at, lane), list);
+  takeDrops(col, at, lane);
+  return col;
+}
+
+// A view's reason for showing nothing, one word of it in bold, and what to do about it.
+function blankView(parts: readonly (Node | string)[], hint?: string): HTMLDivElement {
+  const blank = element("div", "blank");
+  blank.append(...parts);
+  if (hint !== undefined) blank.append(element("small", "", hint));
+  return blank;
+}
+
+function boardLanes(rows: readonly Row[], sc: Column): Lane[] {
+  // A file can list one twice
+  const options = [...new Set(sc.options)];
+  const isIn = (row: Row, option: string): boolean => isValue(row[sc.id], option);
+  const lanes = options.map((option) => ({
+    cards: rows.filter((row) => isIn(row, option)),
+    label: option,
+    value: option,
+  }));
   // Every row no option column holds -- no state, or one the options no longer list -- so that
   // no card silently drops off the board. A card dropped here loses its state.
-  const others = rows.filter((r) => stateOptions.every((o) => !isIn(r, o)));
-  if (others.length > 0) board.append(column("", "—", others));
+  const others = rows.filter((row) => options.every((option) => !isIn(row, option)));
+  return others.length > 0 ? [...lanes, { cards: others, label: "—", value: "" }] : lanes;
+}
+
+const MAX_META = 3;
+
+function renderBoard({ pt, sc, sheet }: Caps, main: HTMLElement): void {
+  // A state column means the sheet has columns, so it has a primary one too.
+  if (!sc || !pt) {
+    main.append(
+      blankView(
+        ["this sheet has no ", element("b", "", "select"), " column to group by."],
+        "add one (e.g. “State”) to unlock the board.",
+      ),
+    );
+    return;
+  }
+  if ((sc.options ?? []).length === 0 && sheet.rows.length === 0) {
+    main.append(
+      blankView(
+        [element("b", "", sc.name), " has no options yet, so the board has no columns."],
+        "edit the column in the table view to add some.",
+      ),
+    );
+    return;
+  }
+  const metaCols = sheet.columns
+    .filter((column) => column !== sc && column !== pt)
+    .filter((column) => column.type === "select" || column.type === "check")
+    .slice(0, MAX_META);
+  const at = { metaCols, pt, sc, sheet };
+  const board = element("div");
+  board.id = "board";
+  board.append(...boardLanes(visible(sheet), sc).map((lane) => boardLane(at, lane)));
   main.append(board);
 }
 
 // ================= day / timeline =================
-const RAMP = [205, 150, 42, 285, 250];
+const RAMP = ["205", "150", "42", "285", "250"];
+const slotHue = (index: number): string => present(RAMP[index % RAMP.length]);
 
-function renderDay(c: Caps, main: HTMLElement): void {
-  const s = c.s;
+// What every section of the day view shares.
+interface DayAt {
+  readonly pt: Column;
+  readonly slotCols: readonly Column[];
+  readonly grid: string;
+}
+
+function slotHeads({ grid, slotCols }: DayAt): HTMLDivElement {
+  const hdr = element("div", "dgrid");
+  hdr.style.cssText = grid;
+  hdr.append(element("div", "who", "who"));
+  for (const [index, col] of slotCols.entries()) {
+    const heading = element("div", "slot", col.name);
+    heading.style.color = `hsl(${slotHue(index)} 55% ${state.isDark ? "68%" : "30%"})`;
+    heading.style.background = `hsl(${slotHue(index)} 55% 50% / .08)`;
+    hdr.append(heading);
+  }
+  return hdr;
+}
+
+function slotCell(row: Row, col: Column, rowName: string): HTMLDivElement {
+  const input = textField(textOr(row[col.id], ""));
+  input.placeholder = "—";
+  setLabel(input, `${rowName} · ${col.name}`);
+  // As in the table: one undo step per typed edit, taken at its first keystroke.
+  let hasSnapshot = false;
+  input.addEventListener("focus", () => {
+    hasSnapshot = false;
+  });
+  input.addEventListener("input", () => {
+    if (!hasSnapshot) snapshot();
+    hasSnapshot = true;
+    row[col.id] = input.value;
+    save();
+  });
+  const box = element("div", "cell");
+  box.dataset["field"] = fieldKey(row, col);
+  box.append(input);
+  return box;
+}
+
+function dayLine({ grid, pt, slotCols }: DayAt, row: Row): HTMLDivElement {
+  const line = element("div", "dgrid");
+  line.style.cssText = grid;
+  line.append(element("div", "name", textOr(row[pt.id], "—")));
+  for (const [index, col] of slotCols.entries()) {
+    const box = slotCell(row, col, textOr(row[pt.id], "row"));
+    const input = box.querySelector<HTMLElement>("input, textarea");
+    if (input) input.style.borderLeft = `2px solid hsl(${slotHue(index)} 55% 50% / .35)`;
+    line.append(box);
+  }
+  return line;
+}
+
+// `day` is "" for the rows on no listed day.
+function daySection(at: DayAt, day: string, rows: readonly Row[]): HTMLDivElement {
+  const pill = element("span", "chip", day || "unscheduled");
+  paint(pill, day);
+  const head = element("div", "dhead");
+  head.append(
+    pill,
+    element("span", "count", `${String(rows.length)} ${day ? "scheduled" : "without a day"}`),
+  );
+  const panel = element("div", "panel");
+  panel.append(element("div", "dband"), slotHeads(at), ...rows.map((row) => dayLine(at, row)));
+  const section = element("div", "dsec");
+  section.append(head, panel);
+  return section;
+}
+
+function renderDay(shape: Caps, main: HTMLElement): void {
+  const { sheet, slotCols } = shape;
   // The day view is offered only for a sheet with a day column, so both of these exist.
-  const dayCol = present(c.dayCol);
-  const pt = present(c.pt);
+  const dayCol = present(shape.dayCol);
+  const pt = present(shape.pt);
+  const grid = `display:grid;grid-template-columns:170px repeat(${String(slotCols.length)},minmax(122px,1fr))`;
+  const at = { grid, pt, slotCols };
   const box = element("div");
   box.id = "day";
-  const grid = `display:grid;grid-template-columns:170px repeat(${String(c.slotCols.length)},minmax(122px,1fr))`;
-
-  // `day` is "" for the rows on no listed day.
-  const section = (day: string, rows: Row[]): void => {
-    const sec = element("div", "dsec");
-    const head = element("div", "dhead");
-    const pill = element("span", "chip");
-    pill.textContent = day || "unscheduled";
-    paint(pill, day);
-    head.append(pill);
-    head.append(
-      element("span", "count", `${String(rows.length)} ${day ? "scheduled" : "without a day"}`),
-    );
-    sec.append(head);
-
-    const panel = element("div", "panel");
-    panel.append(element("div", "dband"));
-
-    const hdr = element("div", "dgrid");
-    hdr.style.cssText = grid;
-    hdr.append(element("div", "who", "who"));
-    for (const [index, col] of c.slotCols.entries()) {
-      const h = String(RAMP[index % RAMP.length]);
-      const d = element("div", "slot", col.name);
-      d.style.color = `hsl(${h} 55% ${state.DARK ? "68%" : "30%"})`;
-      d.style.background = `hsl(${h} 55% 50% / .08)`;
-      hdr.append(d);
-    }
-    panel.append(hdr);
-
-    for (const r of rows) {
-      const line = element("div", "dgrid");
-      line.style.cssText = grid;
-      line.append(element("div", "name", textOr(r[pt.id], "—")));
-      for (const [index, col] of c.slotCols.entries()) {
-        const h = String(RAMP[index % RAMP.length]);
-        const cellBox = element("div", "cell");
-        cellBox.dataset["field"] = fieldKey(r, col);
-        const input = textField(textOr(r[col.id], ""));
-        input.placeholder = "—";
-        input.setAttribute("aria-label", `${textOr(r[pt.id], "row")} · ${col.name}`);
-        input.style.borderLeft = `2px solid hsl(${h} 55% 50% / .35)`;
-        // As in the table: one undo step per typed edit, taken at its first keystroke.
-        let hasSnapshot = false;
-        input.addEventListener("focus", () => {
-          hasSnapshot = false;
-        });
-        input.addEventListener("input", () => {
-          if (!hasSnapshot) snapshot();
-          hasSnapshot = true;
-          r[col.id] = input.value;
-          save();
-        });
-        cellBox.append(input);
-        line.append(cellBox);
-      }
-      panel.append(line);
-    }
-    sec.append(panel);
-    box.append(sec);
-  };
 
   const days = dayCol.options ?? [];
-  const shown = visible(s);
-  const isOn = (r: Row, day: string): boolean => isValue(r[dayCol.id], day);
+  const shown = visible(sheet);
+  const isOn = (row: Row, day: string): boolean => isValue(row[dayCol.id], day);
   for (const day of days) {
-    const onDay = shown.filter((r) => isOn(r, day));
-    if (onDay.length > 0) section(day, onDay);
+    const onDay = shown.filter((row) => isOn(row, day));
+    if (onDay.length > 0) box.append(daySection(at, day, onDay));
   }
   // No day, or one the options no longer list: still shown, so that no row silently drops out.
-  const unscheduled = shown.filter((r) => days.every((day) => !isOn(r, day)));
-  if (unscheduled.length > 0) section("", unscheduled);
+  const unscheduled = shown.filter((row) => days.every((day) => !isOn(row, day)));
+  if (unscheduled.length > 0) box.append(daySection(at, "", unscheduled));
   main.append(box);
 }
 
 // ================= relations =================
 // done = 1, in-progress = ½, everything else 0 — averaged over the non-state selects.
-const score = (v: Cell): number => {
-  const k = textOr(v, "").toLowerCase();
-  if (isDone(k)) return 1;
-  if (["partial", "building", "wip", "fixing", "doing"].includes(k)) return 0.5;
-  return 0;
+const HALF_DONE = 0.5;
+const IN_PROGRESS = new Set(["partial", "building", "wip", "fixing", "doing"]);
+const score = (value: Cell): number => {
+  const word = textOr(value, "").toLowerCase();
+  if (isDone(word)) return 1;
+  return IN_PROGRESS.has(word) ? HALF_DONE : 0;
 };
 
-function castHead(name: string, stateV: Cell, pct: number): HTMLDivElement {
-  const ssw = swatch(stateV);
-  const head = element("div", "chead");
+// A ring filled to a percentage, with the figure in its hole.
+function progressRing(pct: number, ringStyle: string, holeStyle: string): HTMLDivElement {
   const ring = element("div", "ring");
-  ring.style.cssText = `width:48px;height:48px;background:conic-gradient(${
-    stateV ? ssw.fg : "var(--brand)"
-  } ${String(pct)}%, var(--line) 0)`;
-  const hole = element("i", undefined, `${String(pct)}%`);
-  hole.style.cssText = "width:37px;height:37px;font-size:10px;color:var(--text)";
+  ring.style.cssText = ringStyle;
+  const hole = element("i", "", `${String(pct)}%`);
+  hole.style.cssText = holeStyle;
   ring.append(hole);
-  head.append(ring);
+  return ring;
+}
 
+function castHead(name: string, stateV: Cell, pct: number): HTMLDivElement {
+  const colour = isSet(stateV) ? swatch(stateV).fg : "var(--brand)";
   const who = element("div");
   who.style.cssText = "flex:1;min-width:0";
   who.append(element("div", "name", name));
-  if (stateV) {
-    const p = element("span", "statepill", stateV);
-    paint(p, stateV);
-    who.append(p);
+  if (isSet(stateV)) {
+    const pill = element("span", "statepill", stateV);
+    paint(pill, stateV);
+    who.append(pill);
   }
-  head.append(who);
+  const head = element("div", "chead");
+  head.append(
+    progressRing(
+      pct,
+      `width:48px;height:48px;background:conic-gradient(${colour} ${String(pct)}%, var(--line) 0)`,
+      "width:37px;height:37px;font-size:10px;color:var(--text)",
+    ),
+    who,
+  );
   return head;
 }
 
-function aspectLine(r: Row, col: Column): HTMLDivElement {
-  const v = or(r[col.id], "none");
-  const sw = swatch(v === "none" ? "" : v);
-  const line = element("div", "aspect");
-  line.append(element("span", "lbl", col.name));
-  const bar = element("div", "bar");
+function aspectLine(row: Row, col: Column): HTMLDivElement {
+  const value = or(row[col.id], "none");
+  const isNone = value === "none";
   const fill = element("i");
-  fill.style.width = `${String(Math.round(score(v) * 100))}%`;
-  fill.style.background = v === "none" ? "var(--line2)" : sw.fg;
+  fill.style.width = `${String(percentOf(score(value), 1))}%`;
+  fill.style.background = isNone ? "var(--line2)" : swatch(value).fg;
+  const bar = element("div", "bar");
   bar.append(fill);
-  line.append(bar);
-  const tag = element("span", "val", v);
-  paint(tag, v === "none" ? "" : v);
-  line.append(tag);
+  const tag = element("span", "val", value);
+  paint(tag, isNone ? "" : value);
+  const line = element("div", "aspect");
+  line.append(element("span", "lbl", col.name), bar, tag);
   return line;
 }
 
 // Every row in any sheet whose ref column points at this one, in sheet, column and row order.
-const referrers = (s: Sheet, name: string): { sheet: Sheet; row: Row }[] =>
+const referrers = (sheet: Sheet, name: string): { sheet: Sheet; row: Row }[] =>
   loadedBoard().sheets.flatMap((other) =>
     other.columns
-      .filter((col) => col.type === "ref" && col.ref === s.id)
+      .filter((col) => col.type === "ref" && col.ref === sheet.id)
       .flatMap((col) =>
         other.rows
           .filter((rr) => linkText(rr[col.id]) === name)
@@ -1659,67 +1882,64 @@ const referrers = (s: Sheet, name: string): { sheet: Sheet; row: Row }[] =>
       ),
   );
 
-// "appears in" -- one link per sheet and description.
-function appearsIn(s: Sheet, name: string): { sheet: Sheet; desc: string }[] {
-  const links: { sheet: Sheet; desc: string }[] = [];
-  const seen = new Set<string>();
-  for (const { sheet, row } of referrers(s, name)) {
-    const dc = sheet.columns.find((x) => x.type === "text");
-    const desc = dc ? textOr(row[dc.id], "").trim() : "";
-    const key = `${sheet.id}|${desc}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    links.push({ desc, sheet });
-  }
-  return links;
+interface Appearance {
+  readonly sheet: Sheet;
+  readonly desc: string;
 }
 
-function appearsBox(links: { sheet: Sheet; desc: string }[], name: string): HTMLDivElement {
-  const box = element("div", "appears");
-  box.append(element("div", "caps", "appears in"));
-  const row = element("div", "row");
-  for (const lk of links) {
-    const b = element("button");
-    b.title = `open in ${lk.sheet.name}`;
-    b.append(element("b", undefined, lk.sheet.name));
-    b.append(document.createTextNode(lk.desc || "—"));
-    b.addEventListener("click", () => {
-      jumpTo(lk.sheet.id, name);
-    });
-    row.append(b);
+// "appears in" -- one link per sheet and description.
+function appearsIn(source: Sheet, name: string): Appearance[] {
+  const links = new Map<string, Appearance>();
+  for (const { sheet, row } of referrers(source, name)) {
+    const dc = sheet.columns.find((candidate) => candidate.type === "text");
+    const desc = dc ? textOr(row[dc.id], "").trim() : "";
+    const key = `${sheet.id}|${desc}`;
+    if (!links.has(key)) links.set(key, { desc, sheet });
   }
-  box.append(row);
+  return Array.from(links, ([, link]) => link);
+}
+
+function appearsBox(links: readonly Appearance[], name: string): HTMLDivElement {
+  const row = element("div", "row");
+  for (const { desc, sheet } of links) {
+    const button = actionButton({
+      run: () => {
+        jumpTo(sheet.id, name);
+      },
+      title: `open in ${sheet.name}`,
+    });
+    button.append(element("b", "", sheet.name), desc || "—");
+    row.append(button);
+  }
+  const box = element("div", "appears");
+  box.append(element("div", "caps", "appears in"), row);
   return box;
 }
 
-function renderRelations(c: Caps, main: HTMLElement): void {
-  const s = c.s;
-  const sc = c.sc;
-  // Relations need three select columns, so the sheet has a primary column.
-  const pt = present(c.pt);
-  const aspectCols = c.selCols.filter((x) => x !== sc);
-  const noteCol = s.columns.find((x) => x.type === "text" && /note|desc/i.test(x.name));
+// How far along a row is over these columns, as a percentage.
+const aspectShare = (row: Row, aspectCols: readonly Column[]): number => {
+  const sum = aspectCols.reduce((total, column) => total + score(row[column.id]), 0);
+  return aspectCols.length > 0 ? percentOf(sum, aspectCols.length) : 0;
+};
 
+function renderRelations({ pt, sc, selCols, sheet }: Caps, main: HTMLElement): void {
+  // Relations need three select columns, so the sheet has a primary column.
+  const nameCol = present(pt);
+  const aspectCols = selCols.filter((candidate) => candidate !== sc);
+  const noteCol = sheet.columns.find(
+    (candidate) => candidate.type === "text" && /desc|note/iv.test(candidate.name),
+  );
   const grid = element("div");
   grid.id = "cast";
-
-  for (const r of visible(s)) {
-    const name = textOr(r[pt.id], "—");
-    const stateV = sc ? or(r[sc.id], "") : "";
-    const sum = aspectCols.reduce((a, x) => a + score(r[x.id]), 0);
-    const pct = aspectCols.length > 0 ? Math.round((sum / aspectCols.length) * 100) : 0;
-
+  for (const row of visible(sheet)) {
+    const name = textOr(row[nameCol.id], "—");
+    const aspects = element("div", "aspects");
+    aspects.append(...aspectCols.map((col) => aspectLine(row, col)));
     const card = element("div", "ccard");
-    card.append(castHead(name, stateV, pct));
-
-    const asp = element("div", "aspects");
-    for (const col of aspectCols) asp.append(aspectLine(r, col));
-    card.append(asp);
-
-    const links = appearsIn(s, name);
+    card.append(castHead(name, sc && row[sc.id], aspectShare(row, aspectCols)), aspects);
+    const links = appearsIn(sheet, name);
     if (links.length > 0) card.append(appearsBox(links, name));
-
-    const note = noteCol ? textOr(r[noteCol.id], "") : "";
+    const note = noteCol ? textOr(row[noteCol.id], "") : "";
     if (note) card.append(element("div", "desc", note));
     grid.append(card);
   }
@@ -1735,171 +1955,166 @@ const PX = 12;
 const PY = 12;
 
 interface Point {
-  x: number;
-  y: number;
+  readonly x: number;
+  readonly y: number;
 }
 
 interface Edge {
-  from: Point;
-  to: Point;
-  blocked: boolean;
+  readonly from: Point;
+  readonly to: Point;
+  readonly blocker: Row;
 }
 
 interface GraphLayout {
-  pos: Map<string, Point>;
-  W: number;
-  H: number;
+  readonly pos: ReadonlyMap<string, Point>;
+  readonly width: number;
+  readonly height: number;
 }
 
-function graphLayout(rows: Row[], blockerOf: (r: Row) => Row | undefined): GraphLayout {
-  // depth = longest chain of blockers behind this row; a cycle stops at 0 rather than
-  // recursing forever.
+type FindBlocker = (row: Row) => Row | undefined;
+
+// Depth = longest chain of blockers behind a row; a cycle stops at 0 rather than recursing
+// forever.
+function graphDepths(rows: readonly Row[], blockerOf: FindBlocker): ReadonlyMap<string, number> {
   const depth = new Map<string, number>();
-  const walk = (r: Row, seen: Set<string>): number => {
-    const known = depth.get(r.id);
+  const walk = (row: Row, seen: Set<string>): number => {
+    const known = depth.get(row.id);
     if (known !== undefined) return known;
-    if (seen.has(r.id)) return 0;
-    seen.add(r.id);
-    const blocker = blockerOf(r);
-    const d = blocker && blocker !== r ? walk(blocker, seen) + 1 : 0;
-    depth.set(r.id, d);
-    return d;
+    if (seen.has(row.id)) return 0;
+    seen.add(row.id);
+    const blocker = blockerOf(row);
+    const level = blocker && blocker !== row ? walk(blocker, seen) + 1 : 0;
+    depth.set(row.id, level);
+    return level;
   };
-  for (const r of rows) walk(r, new Set());
+  for (const row of rows) walk(row, new Set());
+  return depth;
+}
 
-  const layers: Record<number, Row[]> = {};
-  for (const r of rows) {
-    const d = depth.get(r.id) ?? 0;
-    const layer = layers[d] ?? [];
-    layers[d] = layer;
-    layer.push(r);
-  }
-
+function graphLayout(rows: readonly Row[], blockerOf: FindBlocker): GraphLayout {
+  const depth = graphDepths(rows, blockerOf);
   const pos = new Map<string, Point>();
-  const depths = Object.keys(layers)
-    .map(Number)
-    .toSorted((a, b) => a - b);
-  for (const d of depths) {
-    const layer = present(layers[d]);
-    for (const [index, r] of layer.entries()) {
-      pos.set(r.id, { x: PX + d * GX, y: PY + index * GY });
-    }
+  // How many rows each level holds so far; the next one goes below them.
+  const filled = new Map<number, number>();
+  for (const row of rows) {
+    const level = depth.get(row.id) ?? 0;
+    const index = filled.get(level) ?? 0;
+    filled.set(level, index + 1);
+    pos.set(row.id, { x: PX + level * GX, y: PY + index * GY });
   }
-  const maxL = Math.max(0, ...Object.keys(layers).map(Number));
-  const maxR = Math.max(1, ...Object.values(layers).map((a) => a.length));
-  const W = PX * 2 + maxL * GX + NW;
-  const H = PY * 2 + (maxR - 1) * GY + NH;
-
-  return { pos, W, H };
+  const maxLevel = Math.max(0, ...filled.keys());
+  const maxRows = Math.max(1, ...filled.values());
+  return {
+    height: PY * 2 + (maxRows - 1) * GY + NH,
+    pos,
+    width: PX * 2 + maxLevel * GX + NW,
+  };
 }
 
-function graphEdges(
-  rows: Row[],
-  blockerOf: (r: Row) => Row | undefined,
-  sc: Column | undefined,
-  pos: Map<string, Point>,
-): Edge[] {
+const graphEdges = (
+  rows: readonly Row[],
+  blockerOf: FindBlocker,
+  pos: GraphLayout["pos"],
+): Edge[] => {
   const edges: Edge[] = [];
-  for (const r of rows) {
-    const blocker = blockerOf(r);
-    if (!blocker || blocker === r) continue;
-    const from = pos.get(blocker.id);
-    const to = pos.get(r.id);
-    if (!from || !to) continue;
-    // Without a state column no blocker can be done, so the edge counts as blocked.
-    edges.push({ from, to, blocked: !(sc && isDone(blocker[sc.id])) });
+  for (const row of rows) {
+    const blocker = blockerOf(row);
+    const from = blocker && pos.get(blocker.id);
+    const to = pos.get(row.id);
+    if (from && to && blocker !== row) edges.push({ blocker, from, to });
   }
-
   return edges;
-}
+};
 
-function graphNode(c: Caps, r: Row, p: Point): HTMLButtonElement {
-  const s = c.s;
-  const sc = c.sc;
-  const pt = present(c.pt);
-  const st = sc ? r[sc.id] : "";
-  const sw = swatch(st);
-  const name = textOr(r[pt.id], "—");
-  const node = element("button", "node");
-  node.style.left = `${String(p.x)}px`;
-  node.style.top = `${String(p.y)}px`;
-  node.style.borderLeftColor = sw.fg;
-  node.append(element("span", "nm", name));
-  if (st) {
+function graphNode({ pt, sc, sheet }: Caps, row: Row, point: Point): HTMLButtonElement {
+  const nameCol = present(pt);
+  const st = sc && row[sc.id];
+  const node = actionButton({
+    cls: "node",
+    run: () => {
+      jumpTo(sheet.id, row[nameCol.id]);
+    },
+  });
+  node.style.left = `${String(point.x)}px`;
+  node.style.top = `${String(point.y)}px`;
+  node.style.borderLeftColor = swatch(st).fg;
+  node.append(element("span", "nm", textOr(row[nameCol.id], "—")));
+  if (isSet(st)) {
     const pill = element("span", "st", st);
     paint(pill, st);
     node.append(pill);
   }
-  node.addEventListener("click", () => {
-    jumpTo(s.id, r[pt.id]);
-  });
   return node;
 }
 
-function renderGraph(c: Caps, main: HTMLElement): void {
-  const s = c.s;
-  const sc = c.sc;
-  // The graph is offered only for a sheet that links to itself, so both of these exist.
-  const selfReference = present(c.selfRef);
-  const pt = present(c.pt);
-  const rows = visible(s);
+const SVG = "http://www.w3.org/2000/svg";
+
+function edgePath({ from, to }: Edge, isBlocked: boolean): SVGPathElement {
+  const x1 = String(from.x + NW);
+  const y1 = String(from.y + NH / 2);
+  const x2 = String(to.x);
+  const y2 = String(to.y + NH / 2);
+  const mx = String((from.x + NW + to.x) / 2);
+  const line = document.createElementNS(SVG, "path");
+  line.setAttribute("d", `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", isBlocked ? BLOCKED : "var(--line2)");
+  line.setAttribute("stroke-width", "2");
+  return line;
+}
+
+// The graph is offered only for a sheet that links to itself, so both of these columns exist.
+function blockerLookup({ pt, selfRef }: Caps, rows: readonly Row[]): FindBlocker {
+  const nameCol = present(pt);
+  const linkCol = present(selfRef);
   const byName = new Map<string, Row>();
-  for (const r of rows) {
-    const n = textOr(r[pt.id], "");
-    if (n) byName.set(n, r);
+  for (const row of rows) {
+    const title = textOr(row[nameCol.id], "");
+    if (title) byName.set(title, row);
   }
-  const blockerOf = (r: Row): Row | undefined => {
-    const bv = r[selfReference.id];
-    return bv ? byName.get(String(bv)) : undefined;
+  return (row) => {
+    const link = row[linkCol.id];
+    return isSet(link) ? byName.get(String(link)) : undefined;
   };
+}
 
-  const { pos, W, H } = graphLayout(rows, blockerOf);
-  const edges = graphEdges(rows, blockerOf, sc, pos);
-
-  const panel = element("div", "panel");
-  if (edges.length === 0) {
-    const b = element("div", "blank");
-    if (needle()) b.append("no dependencies between the rows that match the filter.");
-    else {
-      b.append(document.createTextNode("no dependencies yet — set a "));
-      b.append(element("b", undefined, selfReference.name));
-      b.append(document.createTextNode(" link on a row to see the chain."));
-    }
-    panel.append(b);
-    main.append(panel);
-    return;
-  }
-
+function drawGraph(
+  shape: Caps,
+  { height, pos, width }: GraphLayout,
+  edges: readonly Edge[],
+): HTMLElement {
+  const { sc, sheet } = shape;
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("width", String(width));
+  svg.setAttribute("height", String(height));
+  // Without a state column no blocker can be done, so the edge counts as blocked.
+  svg.append(...edges.map((edge) => edgePath(edge, !(sc && isDone(edge.blocker[sc.id])))));
   const wrap = element("div");
   wrap.id = "graphwrap";
-  wrap.style.width = `${String(W)}px`;
-  wrap.style.height = `${String(H)}px`;
+  wrap.style.width = `${String(width)}px`;
+  wrap.style.height = `${String(height)}px`;
+  const nodes = visible(sheet).map((row) => graphNode(shape, row, present(pos.get(row.id))));
+  wrap.append(svg, ...nodes);
+  return wrap;
+}
 
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("width", String(W));
-  svg.setAttribute("height", String(H));
-  for (const edge of edges) {
-    const x1 = String(edge.from.x + NW);
-    const y1 = String(edge.from.y + NH / 2);
-    const x2 = String(edge.to.x);
-    const y2 = String(edge.to.y + NH / 2);
-    const mx = String((edge.from.x + NW + edge.to.x) / 2);
-    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    p.setAttribute("d", `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
-    p.setAttribute("fill", "none");
-    p.setAttribute("stroke", edge.blocked ? "var(--block)" : "var(--line2)");
-    p.setAttribute("stroke-width", "2");
-    svg.append(p);
-  }
-  wrap.append(svg);
+function renderGraph(shape: Caps, main: HTMLElement): void {
+  const rows = visible(shape.sheet);
+  const blockerOf = blockerLookup(shape, rows);
+  const layout = graphLayout(rows, blockerOf);
+  const edges = graphEdges(rows, blockerOf, layout.pos);
 
-  for (const r of rows) {
-    const at = present(pos.get(r.id));
-    wrap.append(graphNode(c, r, at));
-  }
-
-  panel.append(wrap);
+  const panel = element("div", "panel");
   main.append(panel);
+  if (edges.length === 0) {
+    const linkName = element("b", "", present(shape.selfRef).name);
+    const reason = needle()
+      ? ["no dependencies between the rows that match the filter."]
+      : ["no dependencies yet — set a ", linkName, " link on a row to see the chain."];
+    panel.append(blankView(reason));
+    return;
+  }
+  panel.append(drawGraph(shape, layout, edges));
   main.append(
     element(
       "div",
@@ -1910,282 +2125,282 @@ function renderGraph(c: Caps, main: HTMLElement): void {
 }
 
 // ================= overview =================
-type ProjectEntry = Registry["projects"][number];
-
 // A file that will not parse is there to be mended; one that is gone has to be found again.
-const projectMeta = (p: ProjectEntry): string => {
-  if (p.missing) return "file missing";
-  if (p.invalid) return "invalid";
-  return `${String(p.items)} items · ${String(p.sheets)} sheets`;
+const projectMeta = (project: Readonly<ProjectOverview>): string => {
+  if (project.missing) return "file missing";
+  if (project.invalid) return "invalid";
+  return `${String(project.items)} items · ${String(project.sheets)} sheets`;
 };
 
-function projectSlot(p: ProjectEntry): HTMLDivElement {
-  const isActive = p.id === state.projectId;
-  const slot = element("div", "pslot");
-  const hasNoBoard = p.missing || p.invalid;
-  const b = element("button", `pcard${isActive ? " on" : ""}${hasNoBoard ? " gone" : ""}`);
+function projectCard(project: Readonly<ProjectOverview>, isActive: boolean): HTMLButtonElement {
+  const hasNoBoard = project.missing || project.invalid;
+  const button = element("button", `pcard${isActive ? " on" : ""}${hasNoBoard ? " gone" : ""}`);
+  button.title = project.path;
   const nm = element("div", "nm");
   if (isActive) nm.append(element("i"));
-  nm.append(document.createTextNode(p.name));
-  b.append(nm);
-  b.append(element("div", "meta", projectMeta(p)));
-  b.title = p.path;
+  nm.append(project.name);
+  button.append(nm, element("div", "meta", projectMeta(project)));
   // Another tab can have moved the server on: the project shown here then has to be opened again.
-  if (!isActive || p.id !== state.REG.activeId) {
-    b.addEventListener("click", () => {
-      void switchProject(p.id);
+  if (!isActive || project.id !== state.registry.activeId) {
+    button.addEventListener("click", () => {
+      void switchProject(project.id);
     });
   }
-  slot.append(b);
+  return button;
+}
 
+function projectSlot(project: Readonly<ProjectOverview>): HTMLDivElement {
+  const isActive = project.id === state.projectId;
+  const slot = element("div", "pslot");
+  slot.append(projectCard(project, isActive));
   // The open project has nowhere to switch back to if it removes itself, so it keeps no ✕.
-  if (!isActive) {
-    const x = element("button", "pdel", "✕");
-    x.title = `remove ${p.name} from this list`;
-    x.setAttribute("aria-label", `Remove ${p.name} from the list`);
-    x.addEventListener("click", (event) => {
+  if (isActive) return slot;
+  const cross = actionButton({
+    cls: "pdel",
+    run: (event) => {
       event.stopPropagation();
-      void removeProject(p);
-    });
-    slot.append(x);
-  }
+      void removeProject(project);
+    },
+    text: "✕",
+    title: `remove ${project.name} from this list`,
+  });
+  setLabel(cross, `Remove ${project.name} from the list`);
+  slot.append(cross);
   return slot;
 }
 
 function projectsSection(): HTMLDivElement {
-  const psec = element("div");
-  const phead = element("div");
-  phead.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:10px";
-  const pcaps = element("span", "seccaps", "projects");
-  pcaps.style.marginBottom = "0";
-  phead.append(pcaps);
-  const np = element("button", "primary", "+ new project");
-  np.style.cssText = "padding:6px 12px;font-size:12px;border-radius:8px";
-  np.addEventListener("click", newProject);
-  phead.append(np);
-  psec.append(phead);
-
-  const prow = element("div", "prow");
-  for (const p of state.REG.projects) prow.append(projectSlot(p));
-  psec.append(prow);
-  return psec;
+  const caption = element("span", "seccaps", "projects");
+  caption.style.marginBottom = "0";
+  const add = actionButton({ cls: "primary", run: openPicker, text: "+ new project" });
+  add.style.cssText = "padding:6px 12px;font-size:12px;border-radius:8px";
+  const head = element("div");
+  head.style.cssText = "display:flex;align-items:center;gap:10px;margin-bottom:10px";
+  head.append(caption, add);
+  const slots = element("div", "prow");
+  slots.append(...state.registry.projects.map((project) => projectSlot(project)));
+  const section = element("div");
+  section.append(head, slots);
+  return section;
 }
 
 interface SheetProgress {
-  s: Sheet;
-  sc: Column | undefined;
-  opts: string[];
-  total: number;
-  pct: number | undefined;
+  readonly sheet: Sheet;
+  readonly sc: Column | undefined;
+  readonly options: readonly string[];
+  readonly done: number;
+  // Whether its state column has a done option, so that its rows count towards completion
+  readonly isCompletable: boolean;
 }
 
-// Completion over the sheets whose state column has a done option, and each sheet's own share.
-function sheetProgress(): { done: number; total: number; sheetCards: SheetProgress[] } {
-  let total = 0;
-  let done = 0;
-  const sheetCards = loadedBoard().sheets.map((s) => {
-    const sc = stateCol(s);
-    const options = sc?.options ?? [];
-    const isCompletable = options.some((o) => isDone(o));
-    const n = s.rows.length;
-    const d = sc ? s.rows.filter((r) => isDone(r[sc.id])).length : 0;
-    if (isCompletable) {
-      total += n;
-      done += d;
-    }
-    return {
-      s,
-      sc,
-      opts: options,
-      total: n,
-      pct: isCompletable && n ? Math.round((d / n) * 100) : undefined,
-    };
-  });
-  return { done, sheetCards, total };
+const sheetProgress = (sheet: Sheet): SheetProgress => {
+  const sc = stateCol(sheet);
+  const options = sc?.options ?? [];
+  return {
+    done: sc ? sheet.rows.filter((row) => isDone(row[sc.id])).length : 0,
+    isCompletable: options.some((option) => isDone(option)),
+    options,
+    sc,
+    sheet,
+  };
+};
+
+// Completion over the sheets that can be completed.
+function overallShare(cards: readonly SheetProgress[]): number {
+  const counted = cards.filter(({ isCompletable }) => isCompletable);
+  const total = counted.reduce((sum, { sheet }) => sum + sheet.rows.length, 0);
+  const done = counted.reduce((sum, card) => sum + card.done, 0);
+  return total > 0 ? percentOf(done, total) : 0;
 }
 
 // Rows whose link points at a row that is not done yet.
-function blockedBy(s: Sheet, c: Column): ListEntry[] {
-  const blocked: ListEntry[] = [];
-  const target = loadedBoard().sheets.find((x) => x.id === c.ref);
-  if (!target) return blocked;
-  const tsc = stateCol(target);
-  if (!tsc) return blocked;
+function blockedBy(sheet: Sheet, column: Column): ListEntry[] {
+  const target = loadedBoard().sheets.find((other) => other.id === column.ref);
+  const tsc = target && stateCol(target);
+  if (!target || !tsc) return [];
   const tp = primaryText(target);
-  const sp = primaryText(s);
-  for (const r of s.rows) {
-    const v = r[c.id];
-    if (!v) continue;
-    const trow = target.rows.find((x) => linkText(x[present(tp).id]) === linkText(v));
-    if (!trow || isDone(trow[tsc.id])) continue;
+  const sp = primaryText(sheet);
+  const blocked: ListEntry[] = [];
+  for (const row of sheet.rows) {
+    const value = row[column.id];
+    const blocker = isSet(value)
+      ? target.rows.find((other) => linkText(other[present(tp).id]) === linkText(value))
+      : undefined;
+    if (!blocker || isDone(blocker[tsc.id])) continue;
     blocked.push({
-      sheet: s,
-      name: r[present(sp).id],
-      tail: `→ ${String(v)}`,
-      state: or(trow[tsc.id], "?"),
+      name: row[present(sp).id],
+      sheet,
+      state: or(blocker[tsc.id], "?"),
+      tail: `→ ${String(value)}`,
     });
   }
   return blocked;
 }
 
-function attentionEntries(): ListEntry[] {
-  const attention: ListEntry[] = [];
-  for (const s of loadedBoard().sheets) {
-    const sc = stateCol(s);
-    if (!sc) continue;
-    const sp = primaryText(s);
-    for (const r of s.rows) {
-      if (!BAD.has(textOr(r[sc.id], "").toLowerCase())) continue;
-      attention.push({
-        sheet: s,
-        name: r[present(sp).id],
-        tail: s.name,
-        state: r[sc.id],
-      });
-    }
-  }
-  return attention;
+const attentionEntries = (): ListEntry[] =>
+  loadedBoard().sheets.flatMap((sheet) => {
+    const sc = stateCol(sheet);
+    const sp = primaryText(sheet);
+    const rows = sc
+      ? sheet.rows.filter((row) => BAD.has(textOr(row[sc.id], "").toLowerCase()))
+      : [];
+    return rows.map((row) => ({
+      name: sp && row[sp.id],
+      sheet,
+      state: sc && row[sc.id],
+      tail: sheet.name,
+    }));
+  });
+
+function overallTile(overall: number): HTMLDivElement {
+  const name = element("div", "", loadedBoard().project || "");
+  name.style.cssText = "font-weight:600;font-size:15px";
+  const caption = element("div", "", "overall completion");
+  caption.style.cssText = "color:var(--muted);font-family:var(--mono);font-size:11px";
+  const text = element("div");
+  text.append(name, caption);
+  const tile = element("div", "overall");
+  tile.append(
+    progressRing(
+      overall,
+      `width:70px;height:70px;background:conic-gradient(var(--brand) ${String(overall)}%, var(--line) 0)`,
+      "width:54px;height:54px;font-size:15px",
+    ),
+    text,
+  );
+  return tile;
+}
+
+function countTile(label: string, count: number, colour: string): HTMLDivElement {
+  const figure = element("div", "v", String(count));
+  figure.style.color = colour;
+  const tile = element("div", "tile");
+  tile.append(figure, element("div", "k", label));
+  return tile;
 }
 
 function dashTiles(overall: number, blocked: number, attention: number): HTMLDivElement {
+  const { sheets } = loadedBoard();
+  const items = sheets.reduce((total, sheet) => total + sheet.rows.length, 0);
   const tiles = element("div", "tiles");
-  const ov = element("div", "overall");
-  const ring = element("div", "ring");
-  ring.style.cssText = `width:70px;height:70px;background:conic-gradient(var(--brand) ${String(overall)}%, var(--line) 0)`;
-  const hole = element("i", undefined, `${String(overall)}%`);
-  hole.style.cssText = "width:54px;height:54px;font-size:15px";
-  ring.append(hole);
-  ov.append(ring);
-  const ovt = element("div");
-  const ovName = element("div", undefined, loadedBoard().project || "");
-  ovName.style.cssText = "font-weight:600;font-size:15px";
-  const ovSub = element("div", undefined, "overall completion");
-  ovSub.style.cssText = "color:var(--muted);font-family:var(--mono);font-size:11px";
-  ovt.append(ovName);
-  ovt.append(ovSub);
-  ov.append(ovt);
-  tiles.append(ov);
-
-  const items = loadedBoard().sheets.reduce((a, s) => a + s.rows.length, 0);
-  const tileData = [
-    { k: "sheets", v: String(loadedBoard().sheets.length), c: "var(--text)" },
-    { k: "items", v: String(items), c: "var(--text)" },
-    {
-      k: "blocked",
-      v: String(blocked),
-      c: blocked > 0 ? "var(--block)" : "var(--faint)",
-    },
-    {
-      k: "needs attention",
-      v: String(attention),
-      c: attention > 0 ? "var(--warn)" : "var(--faint)",
-    },
-  ];
-  for (const t of tileData) {
-    const d = element("div", "tile");
-    const v = element("div", "v", t.v);
-    v.style.color = t.c;
-    d.append(v);
-    d.append(element("div", "k", t.k));
-    tiles.append(d);
-  }
+  tiles.append(
+    overallTile(overall),
+    countTile("sheets", sheets.length, TEXT),
+    countTile("items", items, TEXT),
+    countTile("blocked", blocked, blocked > 0 ? BLOCKED : FAINT),
+    countTile("needs attention", attention, attention > 0 ? "var(--warn)" : FAINT),
+  );
   return tiles;
 }
 
-function sheetCard(card: SheetProgress): HTMLButtonElement {
-  const sc = card.sc;
-  const b = element("button", "scard");
-  const top = element("div", "top");
-  top.append(element("span", "nm", card.s.name));
-  top.append(element("span", "pct", card.pct === undefined ? "—" : `${String(card.pct)}%`));
-  b.append(top);
-  if (sc && card.total) {
-    const segs = element("div", "segs");
-    for (const o of card.opts) {
-      const n = card.s.rows.filter((r) => isValue(r[sc.id], o)).length;
-      if (!n) continue;
-      const seg = element("div");
-      seg.style.cssText = `height:100%;width:${String((n / card.total) * 100)}%;background:${
-        swatch(o).fg
-      }`;
-      seg.title = `${o} · ${String(n)}`;
-      segs.append(seg);
-    }
-    b.append(segs);
+// One stripe per state, as wide as its share of the rows.
+function stateStripes({ options, sheet }: SheetProgress, sc: Column): HTMLDivElement {
+  const segs = element("div", "segs");
+  for (const option of options) {
+    const count = sheet.rows.filter((row) => isValue(row[sc.id], option)).length;
+    if (count === 0) continue;
+    const width = (count / sheet.rows.length) * PERCENT;
+    const seg = element("div");
+    seg.style.cssText = `height:100%;width:${String(width)}%;background:${swatch(option).fg}`;
+    seg.title = `${option} · ${String(count)}`;
+    segs.append(seg);
   }
-  b.append(element("div", "rows", `${String(card.total)} rows`));
-  b.addEventListener("click", () => {
-    openSheet(card.s.id);
-    state.view = "table";
-    render();
+  return segs;
+}
+
+function sheetCard(card: SheetProgress): HTMLButtonElement {
+  const { done, isCompletable, sc, sheet } = card;
+  const { length } = sheet.rows;
+  const pct = isCompletable && length > 0 ? `${String(percentOf(done, length))}%` : "—";
+  const top = element("div", "top");
+  top.append(element("span", "nm", sheet.name), element("span", "pct", pct));
+  const button = actionButton({
+    cls: "scard",
+    run: () => {
+      openSheet(sheet.id);
+      state.view = "table";
+      render();
+    },
   });
-  return b;
+  button.append(top);
+  if (sc && length > 0) button.append(stateStripes(card, sc));
+  button.append(element("div", "rows", `${String(length)} rows`));
+  return button;
 }
 
 function renderDash(main: HTMLElement): void {
-  const box = element("div");
-  box.id = "dash";
-
-  box.append(projectsSection());
-
-  // overall ring + tiles
-  const { done, total, sheetCards } = sheetProgress();
-  const blocked = loadedBoard().sheets.flatMap((s) =>
-    s.columns.filter((c) => c.type === "ref").flatMap((c) => blockedBy(s, c)),
+  const { sheets } = loadedBoard();
+  const cards = sheets.map((sheet) => sheetProgress(sheet));
+  const blocked = sheets.flatMap((sheet) =>
+    sheet.columns
+      .filter((column) => column.type === "ref")
+      .flatMap((column) => blockedBy(sheet, column)),
   );
   const attention = attentionEntries();
-  const overall = total ? Math.round((done / total) * 100) : 0;
-  box.append(dashTiles(overall, blocked.length, attention.length));
 
-  // per-sheet progress
-  const ssec = element("div");
-  ssec.append(element("div", "seccaps", "sheets"));
-  const sgrid = element("div", "sheetgrid");
-  for (const card of sheetCards) sgrid.append(sheetCard(card));
-  ssec.append(sgrid);
-  box.append(ssec);
+  const sheetGrid = element("div", "sheetgrid");
+  sheetGrid.append(...cards.map((card) => sheetCard(card)));
+  const perSheet = element("div");
+  perSheet.append(element("div", "seccaps", "sheets"), sheetGrid);
 
-  // live lists
   const lists = element("div", "lists");
-  lists.append(listCard("blocked", "var(--block)", blocked, "nothing blocked — clear runway ✦"));
-  lists.append(listCard("needs attention", "var(--warn)", attention, "all clear"));
-  box.append(lists);
+  lists.append(
+    listCard({
+      colour: BLOCKED,
+      emptyText: "nothing blocked — clear runway ✦",
+      entries: blocked,
+      title: "blocked",
+    }),
+    listCard({
+      colour: "var(--warn)",
+      emptyText: "all clear",
+      entries: attention,
+      title: "needs attention",
+    }),
+  );
 
+  const box = element("div");
+  box.id = "dash";
+  box.append(
+    projectsSection(),
+    dashTiles(overallShare(cards), blocked.length, attention.length),
+    perSheet,
+    lists,
+  );
   main.append(box);
 }
 
-function listCard(
-  title: string,
-  colour: string,
-  entries: ListEntry[],
-  emptyText: string,
-): HTMLDivElement {
-  const card = element("div", "list");
-  const top = element("div", "top");
+interface EntryList {
+  readonly title: string;
+  readonly colour: string;
+  readonly entries: readonly ListEntry[];
+  readonly emptyText: string;
+}
+
+function entryButton(entry: ListEntry): HTMLButtonElement {
+  const what = element("span", "what", textOr(entry.name, "—"));
+  what.append(element("span", "", entry.tail));
+  const chip = element("span", "chip", entry.state);
+  paint(chip, entry.state);
+  const button = actionButton({
+    run: () => {
+      jumpTo(entry.sheet.id, entry.name);
+    },
+  });
+  button.append(what, chip);
+  return button;
+}
+
+function listCard({ colour, emptyText, entries, title }: EntryList): HTMLDivElement {
   const dot = element("i");
   dot.style.background = colour;
-  top.append(dot);
-  top.append(element("span", "caps", title));
-  top.append(element("span", "n", String(entries.length)));
-  card.append(top);
-
+  const top = element("div", "top");
+  top.append(dot, element("span", "caps", title), element("span", "n", String(entries.length)));
   const items = element("div", "items");
   if (entries.length === 0) items.append(element("div", "none", emptyText));
-  for (const entry of entries) {
-    const b = element("button");
-    const what = element("span", "what");
-    what.append(document.createTextNode(textOr(entry.name, "—")));
-    what.append(element("span", undefined, entry.tail));
-    b.append(what);
-    const st = element("span", "chip", entry.state);
-    paint(st, entry.state);
-    b.append(st);
-    b.addEventListener("click", () => {
-      jumpTo(entry.sheet.id, entry.name);
-    });
-    items.append(b);
-  }
-  card.append(items);
+  items.append(...entries.map((entry) => entryButton(entry)));
+  const card = element("div", "list");
+  card.append(top, items);
   return card;
 }
 
@@ -2200,16 +2415,19 @@ const drawnRow = (rowId: string): HTMLElement | undefined =>
 // A redraw replaces every field, so each one that can hold the focus is named, and the one that
 // had it gets it back by that name. Of a cell, the name is its row and column; of the buttons at
 // the end of a row, the row alone.
-const fieldKey = (r: Row, c?: Column): string => JSON.stringify(c ? [r.id, c.id] : [r.id]);
+const fieldKey = (row: Row, column?: Column): string =>
+  JSON.stringify(column ? [row.id, column.id] : [row.id]);
 
 // Told apart by kind, not by place: a redraw can put a button in front of the others.
 const kindOf = (control: Element): string =>
   control instanceof HTMLButtonElement ? control.className : control.tagName;
 
 interface TypingAt {
-  key: string | undefined;
-  kind: string; // which of the field's controls: a cell can hold buttons beside its input
-  selection: [start: number | null, end: number | null] | undefined; // of a text field
+  readonly key: string | undefined;
+  // Which of the field's controls: a cell can hold buttons beside its input
+  readonly kind: string;
+  // Of a text field
+  readonly selection: readonly [start: number | null, end: number | null] | undefined;
 }
 
 function typingAt(): TypingAt | undefined {
@@ -2243,51 +2461,32 @@ function resumeTyping(at: TypingAt | undefined): void {
 const scrollers = (): NodeListOf<Element> =>
   document.querySelectorAll("#main .panel, #board, .bcol");
 
-function renderMain(c: Caps): void {
-  const isSameSurface =
-    state.mainRenderState !== undefined &&
-    state.mainRenderState.projectId === state.projectId &&
-    state.mainRenderState.sheetId === state.sheetId &&
-    state.mainRenderState.view === state.view &&
-    state.mainRenderState.dash === state.dash;
-  const scroll = isSameSurface
-    ? {
-        windowX: window.scrollX,
-        windowY: window.scrollY,
-        inner: Array.from(scrollers(), (node) => ({ left: node.scrollLeft, top: node.scrollTop })),
-      }
-    : undefined;
-  const main = clear($("#main", HTMLElement));
-  if (state.dash) renderDash(main);
-  else
-    switch (state.view) {
-      case "board": {
-        renderBoard(c, main);
-        break;
-      }
-      case "day": {
-        renderDay(c, main);
-        break;
-      }
-      case "cast": {
-        renderRelations(c, main);
-        break;
-      }
-      case "graph": {
-        renderGraph(c, main);
-        break;
-      }
-      default: {
-        renderTable(c, main);
-      }
-    }
+const SURFACES: Readonly<Record<ViewId, (shape: Caps, main: HTMLElement) => void>> = {
+  board: renderBoard,
+  cast: renderRelations,
+  day: renderDay,
+  graph: renderGraph,
+  table: renderTable,
+};
 
-  state.mainRenderState = {
-    projectId: state.projectId,
-    sheetId: state.sheetId,
-    view: state.view,
-    dash: state.dash,
-  };
+function renderMain(shape: Caps): void {
+  const surface = JSON.stringify([state.projectId, state.sheetId, state.view, state.dash]);
+  const scroll =
+    state.surface === surface
+      ? {
+          inner: Array.from(scrollers(), (node) => ({
+            left: node.scrollLeft,
+            top: node.scrollTop,
+          })),
+          windowX: window.scrollX,
+          windowY: window.scrollY,
+        }
+      : undefined;
+  const main = clear(required("#main", HTMLElement));
+  if (state.dash) renderDash(main);
+  else SURFACES[state.view](shape, main);
+
+  state.surface = surface;
   if (!scroll) return;
   for (const [index, node] of scrollers().entries()) node.scrollTo(scroll.inner[index] ?? {});
   window.scrollTo(scroll.windowX, scroll.windowY);
@@ -2295,11 +2494,12 @@ function renderMain(c: Caps): void {
 
 // The page without a board: the reason in the main area, and the overview's projects to move on.
 function renderLoadError(reason: string): void {
-  const active = state.REG.projects.find((p) => p.id === state.projectId);
-  $("#proj", HTMLElement).textContent = active?.name ?? "";
-  $("#overview", HTMLElement).classList.toggle("on", state.dash);
-  for (const id of ["#views", "#tabs", "#sub"]) clear($(id, HTMLElement)).style.display = "none";
-  const main = clear($("#main", HTMLElement));
+  const active = state.registry.projects.find((project) => project.id === state.projectId);
+  required("#proj", HTMLElement).textContent = active?.name ?? "";
+  required("#overview", HTMLElement).classList.toggle("on", state.dash);
+  for (const id of ["#views", "#tabs", "#sub"])
+    clear(required(id, HTMLElement)).style.display = "none";
+  const main = clear(required("#main", HTMLElement));
   if (state.dash) {
     const box = element("div");
     box.id = "dash";
@@ -2321,20 +2521,15 @@ function render(): void {
     renderLoadError(state.loadError);
     return;
   }
-  const c = caps();
-  // a view whose shape has gone away falls back rather than rendering nothing
-  if (
-    (state.view === "day" && !c.day) ||
-    (state.view === "cast" && !c.relations) ||
-    (state.view === "graph" && !c.graph)
-  ) {
-    state.view = "table";
-  }
+  const shape = caps();
+  // A view whose shape has gone away falls back rather than rendering nothing
+  const shown = VIEWS.find((view) => view.id === state.view);
+  if (!shown || !isOffered(shown, shape)) state.view = "table";
   const typing = typingAt();
-  renderHeader(c);
+  renderHeader(shape);
   renderTabs();
-  renderSub(c);
-  renderMain(c);
+  renderSub(shape);
+  renderMain(shape);
   resumeTyping(typing);
 }
 
@@ -2353,7 +2548,7 @@ function renderSoon(): void {
 // what is typed next would go in at another place in the number.
 function renderUnlessHeld(held = UNFINISHED): void {
   const active = document.activeElement;
-  if (active?.matches(held)) active.addEventListener("blur", renderSoon, { once: true });
+  if (active?.matches(held) === true) active.addEventListener("blur", renderSoon, { once: true });
   else render();
 }
 
@@ -2393,34 +2588,34 @@ function focusRow(rowId: string): void {
   if (field instanceof HTMLInputElement) field.select();
 }
 
-function toggleRow(s: Sheet, r: Row): void {
-  const isCollapsing = !r.collapsed;
-  const hidden = rowFamilyIds(s, [r.id]);
-  hidden.delete(r.id);
+function toggleRow(sheet: Sheet, row: Row): void {
+  const isCollapsing = !isCollapsed(row);
+  const hidden = rowFamilyIds(sheet, [row.id]);
+  hidden.delete(row.id);
   mutate(() => {
-    if (isCollapsing) r.collapsed = true;
-    else delete r.collapsed;
+    if (isCollapsing) row.collapsed = true;
+    else delete row.collapsed;
     // A collapsed selected child would be invisible but still affected by bulk actions.
-    if (!isCollapsing || !state.sel) return;
-    const next = new Set(state.sel);
+    if (!isCollapsing || !state.selection) return;
+    const next = new Set(state.selection);
     for (const id of hidden) next.delete(id);
     storeSel(next);
     state.selAnchor = undefined;
   });
 }
 
-function addSubRow(s: Sheet, parent: Row): void {
-  const family = rowFamilyIds(s, [parent.id]);
-  let after = s.rows.indexOf(parent);
-  for (const [index, r] of s.rows.entries()) {
-    if (family.has(r.id)) after = Math.max(after, index);
+function addSubRow(sheet: Sheet, parent: Row): void {
+  const family = rowFamilyIds(sheet, [parent.id]);
+  let after = sheet.rows.indexOf(parent);
+  for (const [index, row] of sheet.rows.entries()) {
+    if (family.has(row.id)) after = Math.max(after, index);
   }
   const made: Row = { id: uid(), parentId: parent.id };
   // A blank row cannot match an active filter. Reveal it before rendering so focus has a
   // visible target and the add action never looks like it failed.
-  state.q = "";
+  state.query = "";
   // The filter also shows rows inside a collapsed branch, so every level above opens too.
-  const byId = new Map(s.rows.map((r) => [r.id, r]));
+  const byId = new Map(sheet.rows.map((row) => [row.id, row]));
   const opened = new Set<Row>();
   let above: Row | undefined = parent;
   while (above && !opened.has(above)) {
@@ -2428,18 +2623,18 @@ function addSubRow(s: Sheet, parent: Row): void {
     above = above.parentId === undefined ? undefined : byId.get(above.parentId);
   }
   mutate(() => {
-    for (const r of opened) delete r.collapsed;
-    s.rows.splice(after + 1, 0, made);
+    for (const row of opened) delete row.collapsed;
+    sheet.rows.splice(after + 1, 0, made);
   });
   focusRow(made.id);
 }
 
-function deleteRows(s: Sheet, rowIds: string[]): void {
-  const requested = new Set(rowIds.filter((id) => s.rows.some((r) => r.id === id)));
+function deleteRows(sheet: Sheet, rowIds: readonly string[]): void {
+  const requested = new Set(rowIds.filter((id) => sheet.rows.some((row) => row.id === id)));
   if (requested.size === 0) return;
-  const family = rowFamilyIds(s, requested);
+  const family = rowFamilyIds(sheet, requested);
   const nested = [...family].filter((id) => !requested.has(id)).length;
-  if (nested) {
+  if (nested > 0) {
     const subject = requested.size === 1 ? "this row" : `${String(requested.size)} selected rows`;
     if (
       !confirm(`Delete ${subject} and ${String(nested)} nested sub-row${nested === 1 ? "" : "s"}?`)
@@ -2448,9 +2643,9 @@ function deleteRows(s: Sheet, rowIds: string[]): void {
     }
   }
   mutate(() => {
-    s.rows = s.rows.filter((r) => !family.has(r.id));
-    if (state.sel) {
-      const next = new Set(state.sel);
+    sheet.rows = sheet.rows.filter((row) => !family.has(row.id));
+    if (state.selection) {
+      const next = new Set(state.selection);
       for (const id of family) next.delete(id);
       storeSel(next);
     }
@@ -2459,38 +2654,32 @@ function deleteRows(s: Sheet, rowIds: string[]): void {
 }
 
 function addRow(): void {
-  const s = sheet();
+  const sheet = currentSheet();
   const made: Row = { id: uid() };
-  state.q = "";
-  state.dash = false; // the palette offers this on the overview too, where no row shows
+  state.query = "";
+  // The palette offers this on the overview too, where no row shows
+  state.dash = false;
   mutate(() => {
-    s.rows.push(made);
+    sheet.rows.push(made);
   });
   focusRow(made.id);
 }
 
+// Puts a sheet on the board and opens it.
+function placeSheet(sheet: Sheet): void {
+  mutate(() => {
+    loadedBoard().sheets.push(sheet);
+  });
+  openSheet(sheet.id);
+  render();
+}
+
 function addSheet(): void {
-  ask("New sheet name", "", "", (v) => {
-    const id = uid();
-    mutate(() => {
-      loadedBoard().sheets.push({
-        id,
-        name: v,
-        columns: [
-          { id: uid(), name: "Item", type: "text", w: 240 },
-          {
-            id: uid(),
-            name: "State",
-            type: "select",
-            w: 120,
-            options: ["todo", "doing", "done"],
-          },
-        ],
-        rows: [],
-      });
-    });
-    openSheet(id);
-    render();
+  ask({
+    done: (name) => {
+      placeSheet(makeSheet(name, starterColumns()));
+    },
+    title: "New sheet name",
   });
 }
 
@@ -2498,119 +2687,128 @@ function addSheet(): void {
 
 // Columns are paired by name, so a row can cross into a sheet that is not shaped like its
 // own. Whatever finds no name over there is dropped, and the dialog says so before you commit.
-const pairKey = (c: Column): string => c.name.trim().toLowerCase();
+const pairKey = (column: Column): string => column.name.trim().toLowerCase();
 
 function colPairs(from: Sheet, to: Sheet): { pairs: [string, string][]; dropped: string[] } {
-  const there = new Map(to.columns.map((c) => [pairKey(c), c.id]));
+  const there = new Map(to.columns.map((column) => [pairKey(column), column.id]));
   const pairs: [string, string][] = [];
   const dropped: string[] = [];
-  for (const c of from.columns) {
-    const hit = there.get(pairKey(c));
-    if (hit) pairs.push([c.id, hit]);
-    else dropped.push(c.name);
-    there.delete(pairKey(c)); // taken: a second column of this name has nowhere to go
+  for (const column of from.columns) {
+    const hit = there.get(pairKey(column));
+    if (hit === undefined) dropped.push(column.name);
+    else pairs.push([column.id, hit]);
+    // Taken: a second column of this name has nowhere to go
+    there.delete(pairKey(column));
   }
-  return { pairs, dropped };
+  return { dropped, pairs };
 }
 
-function copyRowsTo(s: Sheet, to: Sheet): void {
-  const { pairs } = colPairs(s, to);
-  const originals = s.rows.filter((r) => isSelected(r.id));
-  const copiedIds = new Map(originals.map((r) => [r.id, uid()]));
-  const made = originals.map((r) => {
-    const row: Row = { id: present(copiedIds.get(r.id)) };
-    for (const [from, into] of pairs) if (r[from] !== undefined) row[into] = r[from];
+function copyRowsTo(sheet: Sheet, to: Sheet): void {
+  const { pairs } = colPairs(sheet, to);
+  const originals = sheet.rows.filter((row) => isSelected(row.id));
+  const copiedIds = new Map(originals.map((row) => [row.id, uid()]));
+  const made = originals.map((item) => {
+    const row: Row = { id: present(copiedIds.get(item.id)) };
+    for (const [from, into] of pairs) if (item[from] !== undefined) row[into] = item[from];
     // Only a parent that is copied too has a copy to point at.
-    const parentCopy = r.parentId === undefined ? undefined : copiedIds.get(r.parentId);
+    const parentCopy = item.parentId === undefined ? undefined : copiedIds.get(item.parentId);
     if (parentCopy !== undefined) row.parentId = parentCopy;
-    if (r.collapsed && originals.some((x) => x.parentId === r.id)) row.collapsed = true;
+    if (isCollapsed(item) && originals.some((other) => other.parentId === item.id))
+      row.collapsed = true;
     return row;
   });
   // Land on the copies with them still selected: seeing the rows arrive beats being told they
   // did. Undo takes the whole paste back in one step.
   openSheet(to.id);
-  storeSel(new Set(made.map((r) => r.id)));
+  storeSel(new Set(made.map((row) => row.id)));
   mutate(() => {
     to.rows.push(...made);
   });
 }
 
-function openCopy(s: Sheet): void {
-  const n = present(state.sel).size;
-  $("#copyTitle", HTMLElement).textContent = `Copy ${String(n)} row${n === 1 ? "" : "s"} to…`;
-  const list = clear($("#copyList", HTMLElement));
-  const others = loadedBoard().sheets.filter((x) => x.id !== s.id);
+function copyTarget(sheet: Sheet, to: Sheet): HTMLButtonElement {
+  const { pairs, dropped } = colPairs(sheet, to);
+  const carried = pairs.length;
+  let hint = `${String(carried)}/${String(sheet.columns.length)} columns · drops ${dropped.join(", ")}`;
+  if (dropped.length === 0) hint = `all ${String(carried)} columns carry`;
+  if (carried === 0) hint = "no column names match";
+  const button = actionButton({
+    run: () => {
+      required("#copyDlg", HTMLDialogElement).close();
+      copyRowsTo(sheet, to);
+    },
+  });
+  button.append(element("span", "nm", to.name), element("span", "cols", hint));
+  // Nothing to carry means nothing but blank rows would land there.
+  button.disabled = carried === 0;
+  return button;
+}
+
+function openCopy(sheet: Sheet): void {
+  const count = present(state.selection).size;
+  required("#copyTitle", HTMLElement).textContent =
+    `Copy ${String(count)} row${count === 1 ? "" : "s"} to…`;
+  const others = loadedBoard().sheets.filter((other) => other.id !== sheet.id);
+  const list = clear(required("#copyList", HTMLElement));
   if (others.length === 0) {
     list.append(element("div", "none", "there is no other sheet to copy into"));
   }
-  for (const to of others) {
-    const { pairs, dropped } = colPairs(s, to);
-    const b = element("button");
-    b.append(element("span", "nm", to.name));
-    const carried = pairs.length;
-    let hint;
-    if (!carried) hint = "no column names match";
-    else if (dropped.length === 0) hint = `all ${String(carried)} columns carry`;
-    else
-      hint = `${String(carried)}/${String(s.columns.length)} columns · drops ${dropped.join(", ")}`;
-    b.append(element("span", "cols", hint));
-    // Nothing to carry means nothing but blank rows would land there.
-    b.disabled = !carried;
-    b.addEventListener("click", () => {
-      $("#copyDlg", HTMLDialogElement).close();
-      copyRowsTo(s, to);
-    });
-    list.append(b);
-  }
-  $("#copyDlg", HTMLDialogElement).showModal();
+  list.append(...others.map((to) => copyTarget(sheet, to)));
+  required("#copyDlg", HTMLDialogElement).showModal();
 }
-$("#copyCancel", HTMLElement).addEventListener("click", () => {
-  $("#copyDlg", HTMLDialogElement).close();
+
+required("#copyCancel", HTMLElement).addEventListener("click", () => {
+  required("#copyDlg", HTMLDialogElement).close();
 });
 
-function renameSheet(s: Sheet): void {
-  ask("Rename sheet", s.name, "", (v) => {
-    mutate(() => {
-      s.name = v;
-    });
+function renameSheet(sheet: Sheet): void {
+  ask({
+    done: (name) => {
+      mutate(() => {
+        sheet.name = name;
+      });
+    },
+    title: "Rename sheet",
+    value: sheet.name,
   });
 }
 
 // Columns only, never rows. A ref column keeps pointing at the sheet it already pointed at:
 // the link still means "a character", and re-aiming it at the empty copy would break it.
-function dupSheet(s: Sheet): void {
-  ask("Duplicate sheet", `${s.name} copy`, "same columns, no rows", (v) => {
-    const id = uid();
-    const columns = s.columns.map((c) => {
-      // Fresh column ids: a column id is the key a cell lives under inside a row.
-      const copy: Column = { ...c, id: uid() };
-      if (c.options) copy.options = [...c.options];
-      return copy;
-    });
-    mutate(() => {
-      loadedBoard().sheets.push({ id, name: v, columns, rows: [] });
-    });
-    openSheet(id);
-    render();
+function dupSheet(sheet: Sheet): void {
+  ask({
+    done: (name) => {
+      const columns = sheet.columns.map((column) => {
+        // Fresh column ids: a column id is the key a cell lives under inside a row.
+        const copy: Column = { ...column, id: uid() };
+        if (column.options) copy.options = [...column.options];
+        return copy;
+      });
+      placeSheet(makeSheet(name, columns));
+    },
+    hint: "same columns, no rows",
+    title: "Duplicate sheet",
+    value: `${sheet.name} copy`,
   });
 }
 
-function delSheet(s: Sheet): void {
+function delSheet(sheet: Sheet): void {
   if (loadedBoard().sheets.length < 2) {
     alert("The last sheet stays.");
     return;
   }
-  if (!confirm(`Delete the sheet “${s.name}” and its ${String(s.rows.length)} rows?`)) return;
+  if (!confirm(`Delete the sheet “${sheet.name}” and its ${String(sheet.rows.length)} rows?`))
+    return;
   mutate(() => {
     const board = loadedBoard();
-    board.sheets = board.sheets.filter((x) => x !== s);
+    board.sheets = board.sheets.filter((other) => other !== sheet);
   });
   openSheet(present(loadedBoard().sheets[0]).id);
   render();
 }
 
 // ---- column editor ----
-const COLTYPES: [CellType, string][] = [
+const COLTYPES: readonly (readonly [CellType, string])[] = [
   ["text", "text"],
   ["ref", "link"],
   ["select", "select"],
@@ -2618,123 +2816,139 @@ const COLTYPES: [CellType, string][] = [
   ["check", "check"],
 ];
 
-function openCol(c?: Column): void {
+function openCol(column?: Column): void {
   const draft: ColDraft = {
-    editing: c,
-    name: c ? c.name : "",
-    type: c ? c.type : "text",
-    opts: c?.options ? c.options.join(", ") : "",
-    ref: or(c?.ref, present(loadedBoard().sheets[0]).id),
+    editing: column,
+    name: column ? column.name : "",
+    opts: column?.options ? column.options.join(", ") : "",
+    ref: or(column?.ref, present(loadedBoard().sheets[0]).id),
+    type: column ? column.type : "text",
   };
   state.colDraft = draft;
-  $("#colTitle", HTMLElement).textContent = c ? "Edit column" : "New column";
-  $("#colName", HTMLInputElement).value = draft.name;
-  $("#colOpts", HTMLInputElement).value = draft.opts;
-  $("#colDel", HTMLElement).style.display = c ? "" : "none";
+  required("#colTitle", HTMLElement).textContent = column ? "Edit column" : "New column";
+  required("#colName", HTMLInputElement).value = draft.name;
+  required("#colOpts", HTMLInputElement).value = draft.opts;
+  required("#colDel", HTMLElement).style.display = column ? "" : "none";
 
-  const referenceSelect = clear($("#colRef", HTMLSelectElement));
-  for (const s of loadedBoard().sheets) referenceSelect.append(new Option(s.name, s.id));
+  const referenceSelect = clear(required("#colRef", HTMLSelectElement));
+  for (const sheet of loadedBoard().sheets)
+    referenceSelect.append(new Option(sheet.name, sheet.id));
   referenceSelect.value = draft.ref;
 
   drawColTypes();
-  $("#colDlg", HTMLDialogElement).showModal();
-  $("#colName", HTMLInputElement).focus();
+  required("#colDlg", HTMLDialogElement).showModal();
+  required("#colName", HTMLInputElement).focus();
 }
 
 function drawColTypes(): void {
-  const box = clear($("#colTypes", HTMLElement));
+  const box = clear(required("#colTypes", HTMLElement));
   for (const [id, label] of COLTYPES) {
-    const b = element("button", present(state.colDraft).type === id ? "on" : "", label);
-    b.type = "button";
-    b.addEventListener("click", () => {
-      present(state.colDraft).type = id;
+    const button = element("button", present(state.colDraft).type === id ? "on" : "", label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      state.colDraft = { ...present(state.colDraft), type: id };
       drawColTypes();
     });
-    box.append(b);
+    box.append(button);
   }
-  $("#colOptWrap", HTMLElement).style.display =
+  required("#colOptWrap", HTMLElement).style.display =
     present(state.colDraft).type === "select" ? "" : "none";
-  $("#colRefWrap", HTMLElement).style.display =
+  required("#colRefWrap", HTMLElement).style.display =
     present(state.colDraft).type === "ref" ? "" : "none";
 }
 
 // The options as the dialog leaves them. An option in the file can hold a comma, which the box
 // cannot tell from a separator, so a box left alone keeps the options it was filled from.
-const editedOptions = (draft: ColDraft): string[] | undefined => {
+const editedOptions = (draft: ColDraft): readonly string[] | undefined => {
   if (draft.type !== "select") return undefined;
-  const text = $("#colOpts", HTMLInputElement).value;
+  const text = required("#colOpts", HTMLInputElement).value;
   const kept = draft.editing?.options;
   if (kept && text === draft.opts) return kept;
-  const options = text.split(",").map((x) => x.trim());
+  const options = text.split(",").map((option) => option.trim());
   return [...new Set(options.filter(Boolean))];
 };
 
 // A sheet's links go by its naming column. When a column change moves that to another column, the
 // links look for names that are not there, so say what happened.
-const noteNaming = (s: Sheet, before: Column | undefined): void => {
-  const now = primaryText(s);
-  const isLinked = loadedBoard().sheets.some((x) =>
-    x.columns.some((c) => c.type === "ref" && c.ref === s.id && x.rows.some((r) => r[c.id])),
+const noteNaming = (sheet: Sheet, before: Column | undefined): void => {
+  const now = primaryText(sheet);
+  const isLinked = loadedBoard().sheets.some((other) =>
+    other.columns.some(
+      (column) =>
+        column.type === "ref" &&
+        column.ref === sheet.id &&
+        other.rows.some((row) => isSet(row[column.id])),
+    ),
   );
   if (isLinked && now && now !== before)
-    setStatus(`links to ${s.name} now go by its column “${now.name}”`);
+    setStatus(`links to ${sheet.name} now go by its column “${now.name}”`);
 };
 
-$("#colCancel", HTMLElement).addEventListener("click", () => {
-  $("#colDlg", HTMLDialogElement).close();
+required("#colCancel", HTMLElement).addEventListener("click", () => {
+  required("#colDlg", HTMLDialogElement).close();
 });
-$("#colSave", HTMLElement).addEventListener("click", () => {
-  const name = $("#colName", HTMLInputElement).value.trim();
+required("#colSave", HTMLElement).addEventListener("click", () => {
+  const name = required("#colName", HTMLInputElement).value.trim();
   if (!name) {
-    $("#colName", HTMLInputElement).focus();
+    required("#colName", HTMLInputElement).focus();
     return;
   }
-  const s = sheet();
+  const sheet = currentSheet();
   const draft = present(state.colDraft);
-  const type = draft.type;
+  const { type } = draft;
   const options = editedOptions(draft);
-  const reference = type === "ref" ? $("#colRef", HTMLSelectElement).value : undefined;
-  const naming = primaryText(s);
+  const reference = type === "ref" ? required("#colRef", HTMLSelectElement).value : undefined;
+  const naming = primaryText(sheet);
   mutate(() => {
-    if (draft.editing) Object.assign(draft.editing, { name, type, options, ref: reference });
-    else s.columns.push({ id: uid(), name, type, options, ref: reference, w: 150 });
+    if (draft.editing) Object.assign(draft.editing, { name, options, ref: reference, type });
+    else sheet.columns.push(makeColumn({ name, options, ref: reference, type }));
   });
-  noteNaming(s, naming);
-  $("#colDlg", HTMLDialogElement).close();
+  noteNaming(sheet, naming);
+  required("#colDlg", HTMLDialogElement).close();
 });
-$("#colDel", HTMLElement).addEventListener("click", () => {
-  const c = present(state.colDraft).editing;
-  if (!c || !confirm(`Delete column “${c.name}” and its data?`)) return;
-  const s = sheet();
-  const naming = primaryText(s);
+required("#colDel", HTMLElement).addEventListener("click", () => {
+  const column = present(state.colDraft).editing;
+  if (!column || !confirm(`Delete column “${column.name}” and its data?`)) return;
+  const sheet = currentSheet();
+  const naming = primaryText(sheet);
   mutate(() => {
-    s.columns = s.columns.filter((x) => x !== c);
-    for (const r of s.rows) Reflect.deleteProperty(r, c.id);
+    sheet.columns = sheet.columns.filter((candidate) => candidate !== column);
+    for (const row of sheet.rows) Reflect.deleteProperty(row, column.id);
   });
-  noteNaming(s, naming);
-  $("#colDlg", HTMLDialogElement).close();
+  noteNaming(sheet, naming);
+  required("#colDlg", HTMLDialogElement).close();
 });
 
 // ---- prompt ----
-function ask(title: string, value: string, hint: string, done: (value: string) => void): void {
-  state.promptDone = done;
-  $("#promptTitle", HTMLElement).textContent = title;
-  $("#promptVal", HTMLInputElement).value = value || "";
-  $("#promptHint", HTMLElement).textContent = hint || "";
-  $("#promptDlg", HTMLDialogElement).showModal();
-  $("#promptVal", HTMLInputElement).select();
+const PROMPT_FIELD = "#promptVal";
+const PROMPT_DIALOG = "#promptDlg";
+
+interface Question {
+  readonly title: string;
+  readonly value?: string;
+  readonly hint?: string;
+  readonly done: (answer: string) => void;
 }
+function ask({ done, hint = "", title, value = "" }: Question): void {
+  state.promptDone = done;
+  required("#promptTitle", HTMLElement).textContent = title;
+  required(PROMPT_FIELD, HTMLInputElement).value = value;
+  required("#promptHint", HTMLElement).textContent = hint;
+  required(PROMPT_DIALOG, HTMLDialogElement).showModal();
+  required(PROMPT_FIELD, HTMLInputElement).select();
+}
+
 const okPrompt = (): void => {
-  const v = $("#promptVal", HTMLInputElement).value.trim();
-  $("#promptDlg", HTMLDialogElement).close();
-  if (v && state.promptDone) state.promptDone(v);
+  const answer = required(PROMPT_FIELD, HTMLInputElement).value.trim();
+  required(PROMPT_DIALOG, HTMLDialogElement).close();
+  if (answer && state.promptDone) state.promptDone(answer);
   state.promptDone = undefined;
 };
-$("#promptOk", HTMLElement).addEventListener("click", okPrompt);
-$("#promptCancel", HTMLElement).addEventListener("click", () => {
-  $("#promptDlg", HTMLDialogElement).close();
+required("#promptOk", HTMLElement).addEventListener("click", okPrompt);
+required("#promptCancel", HTMLElement).addEventListener("click", () => {
+  required(PROMPT_DIALOG, HTMLDialogElement).close();
 });
-$("#promptVal", HTMLInputElement).addEventListener("keydown", (event) => {
+required(PROMPT_FIELD, HTMLInputElement).addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.isComposing) return;
   event.preventDefault();
   okPrompt();
@@ -2750,11 +2964,13 @@ const replyJson = async (response: Response): Promise<unknown> => {
   }
 };
 
+const PROJECTS_URL = "/api/projects";
+
 async function loadProjects(): Promise<void> {
   try {
-    const response = await fetch("/api/projects");
-    if (response.ok) state.REG = fromJson("projects", await response.json());
-    state.projectId ??= state.REG.activeId;
+    const response = await fetch(PROJECTS_URL);
+    if (response.ok) state.registry = fromJson("projects", await response.json());
+    state.projectId ??= state.registry.activeId;
   } catch {
     // The server is away: the list it gave last still stands.
   }
@@ -2783,7 +2999,7 @@ async function loadData(): Promise<void> {
   if (load !== state.loads) return;
   if (typeof board === "string") {
     // No board in memory means nothing can be edited, so nothing is ever saved over the file.
-    state.DB = undefined;
+    state.board = undefined;
     state.etag = undefined;
     state.loadError = board;
     return;
@@ -2809,10 +3025,10 @@ const UNFINISHED = CSS.supports("selector(select:open)")
 // Whether swapping the board now would pull it out from under the user. A dialog, a drag and a
 // press hold objects of the board they began on. Any other field gets its caret back.
 function isBusy(): boolean {
-  const isMidEdit = !state.DB || state.dirty || state.stale;
+  const isMidEdit = !state.board || state.dirty || state.stale;
   const isMidMove = state.dragId !== undefined || state.isPressed;
   const isMidField = document.hasFocus() && document.activeElement?.matches(UNFINISHED) === true;
-  return isMidEdit || isMidMove || isMidField || !!document.querySelector("dialog[open]");
+  return isMidEdit || isMidMove || isMidField || Boolean(document.querySelector("dialog[open]"));
 }
 
 const isAtRevision = (etag: string): boolean => state.etag === etag;
@@ -2836,18 +3052,23 @@ async function takeNewerBoard(): Promise<void> {
   const board = await readBoard(response);
   // Not a board just now: the page keeps the one it has, as for a file that does not parse.
   if (typeof board === "string") return;
-  if (state.dash) await loadProjects(); // the overview shows the project's own counts beside these
+  // The overview shows the project's own counts beside these
+  if (state.dash) await loadProjects();
   // Work may have begun, or a save finished, while the answer was on its way.
   if (!isAtRevision(etag) || isBusy()) return;
+  swapBoard(board, response.headers.get("ETag") ?? undefined);
+}
+
+function swapBoard(board: GameplanFile, etag: string | undefined): void {
   const typing = typingAt();
   // Leaving the field commits it to the board it was typed into, which can itself start a save.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (isBusy()) return;
   holdBoard(board);
-  state.etag = response.headers.get("ETag") ?? undefined;
+  state.etag = etag;
   // A snapshot is a whole board, so undoing past this point would erase what was just taken in.
   undoStack.length = 0;
-  state.sel = undefined;
+  state.selection = undefined;
   state.selAnchor = undefined;
   setStatus("updated from disk");
   render();
@@ -2859,22 +3080,28 @@ async function retryLoad(): Promise<void> {
   const { loadError } = state;
   await loadProjects();
   // Another tab moved the server on: its board is not the one this page is waiting for.
-  if (state.REG.activeId !== state.projectId) return;
+  if (state.registry.activeId !== state.projectId) return;
   try {
     await loadData();
   } catch {
-    return; // the server is away
+    // The server is away
+    return;
   }
   if (state.loadError !== loadError) render();
+}
+
+// What an idle look at the server does: get out of a failure first, and look for news otherwise.
+async function lookAgain(): Promise<void> {
+  if (state.loadError !== undefined) await retryLoad();
+  else if (state.hasFailed && state.dirty) await flush();
+  else await takeNewerBoard();
 }
 
 async function refresh(): Promise<void> {
   if (state.refreshing) return;
   state.refreshing = true;
   try {
-    if (state.loadError !== undefined) await retryLoad();
-    else if (state.hasFailed && state.dirty) await flush();
-    else await takeNewerBoard();
+    await lookAgain();
   } finally {
     state.refreshing = false;
   }
@@ -2894,14 +3121,24 @@ async function switchProject(id: string): Promise<void> {
   await state.switching;
 }
 
+// The other project starts clean: the unsaved edit and its failure stay behind.
+function dropWork(): void {
+  state.dirty = false;
+  state.hasFailed = false;
+  state.rename = undefined;
+  state.stale = false;
+  setSaved("saved");
+  undoStack.length = 0;
+}
+
 async function openProject(id: string): Promise<void> {
   // Never carry an unsaved edit across a project switch, and never drop one unasked.
   await flush();
   if (state.dirty && !confirm("Your last change was not saved. Switch anyway and lose it?")) return;
   const response = await fetch("/api/projects/active", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id }),
+    headers: JSON_HEADERS,
+    method: "PUT",
   });
   if (!response.ok) {
     const body = fromJson("failed", await replyJson(response));
@@ -2910,13 +3147,7 @@ async function openProject(id: string): Promise<void> {
     setStatus(`could not open that project: ${or(body.error, String(response.status))}`);
     return;
   }
-  // The other project starts clean: the unsaved edit and its failure stay behind.
-  state.dirty = false;
-  state.hasFailed = false;
-  state.rename = undefined;
-  state.stale = false;
-  setSaved("saved");
-  undoStack.length = 0;
+  dropWork();
   state.projectId = id;
   openSheet(undefined);
   state.view = "table";
@@ -2928,27 +3159,28 @@ async function openProject(id: string): Promise<void> {
 
 // Removes the bookmark, not the board. Saying so plainly matters: this list is the only place
 // the tool looks like it owns your projects, and it does not.
-async function removeProject(p: ProjectOverview): Promise<void> {
+async function removeProject(project: Readonly<ProjectOverview>): Promise<void> {
   // The picker opens the gameplan.json of a folder; a board of another name needs the command.
-  const back = /[/\\]gameplan\.json$/i.test(p.path)
+  const back = /[\/\\]gameplan\.json$/iv.test(project.path)
     ? "by picking that folder again"
     : "by starting gameplan with --file and that path";
-  const gone = p.missing
-    ? `Remove “${p.name}” from the list?\n\nIts board file is already missing.`
-    : `Remove “${p.name}” from the list?\n\nThe board file stays where it is:\n${p.path}\n\nYou can add it back any time ${back}.`;
+  const gone = project.missing
+    ? `Remove “${project.name}” from the list?\n\nIts board file is already missing.`
+    : `Remove “${project.name}” from the list?\n\nThe board file stays where it is:\n${project.path}\n\nYou can add it back any time ${back}.`;
   if (!confirm(gone)) return;
 
-  const response = await fetch("/api/projects", {
+  const response = await fetch(PROJECTS_URL, {
+    body: JSON.stringify({ id: project.id }),
+    headers: JSON_HEADERS,
     method: "DELETE",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ id: p.id }),
   });
   const body = fromJson("removed", await replyJson(response));
   if (!response.ok) {
     alert(`Could not remove that project:\n${String(or(body.error, response.status))}`);
     return;
   }
-  state.REG = body; // the server hands back the list it is left with
+  // The server hands back the list it is left with
+  state.registry = body;
   render();
 }
 
@@ -2957,260 +3189,273 @@ async function removeProject(p: ProjectOverview): Promise<void> {
    webkitdirectory both withhold it), so the server lists folders and we browse them
    here. Typing a path still works — the box is live. */
 
-const setNote = (text: string, isError?: boolean): void => {
-  const n = $("#pickNote", HTMLElement);
-  n.textContent = text || "";
-  n.className = isError ? "bad" : "";
+const setNote = (text: string, isError = false): void => {
+  const note = required("#pickNote", HTMLElement);
+  note.textContent = text;
+  note.setAttribute("class", isError ? "bad" : "");
 };
 
-async function browseTo(directory: string | null): Promise<void> {
+interface FolderPlace {
+  readonly name: string;
+  readonly path: string;
+  readonly hasBoard?: boolean;
+}
+
+// A place the picker can go to: a root, by its name alone, or a folder in the list.
+function placeButton({ path }: FolderPlace): HTMLButtonElement {
+  const button = actionButton({
+    run: () => {
+      void browseTo(path);
+    },
+  });
+  button.type = "button";
+  return button;
+}
+
+function rootButton(root: FolderPlace): HTMLButtonElement {
+  const button = placeButton(root);
+  button.title = root.path;
+  button.append(root.name);
+  return button;
+}
+
+function folderButton(folder: FolderPlace): HTMLButtonElement {
+  const button = placeButton(folder);
+  button.append(element("span", "ico", "▸"), element("span", "nm", folder.name));
+  if (folder.hasBoard === true) button.append(element("span", "board", "board"));
+  return button;
+}
+
+function drawListing(data: Readonly<BrowseResponse>): void {
+  state.pickPath = data.path;
+  state.pickParent = data.parent ?? "";
+  required("#pickUp", HTMLButtonElement).disabled = state.pickParent === "";
+  clear(required("#pickRoots", HTMLElement)).append(...data.roots.map((root) => rootButton(root)));
+  const list = clear(required("#pickList", HTMLElement));
+  if (data.dirs.length === 0) list.append(element("div", "none", "no sub-folders here"));
+  list.append(...data.dirs.map((folder) => folderButton(folder)));
+}
+
+// The folder's listing, or why there is none.
+async function fetchListing(directory: string): Promise<BrowseResponse | string> {
   const url = directory ? `/api/browse?dir=${encodeURIComponent(directory)}` : "/api/browse";
+  try {
+    const response = await fetch(url);
+    const data = fromJson("browse", await response.json());
+    return response.ok ? data : or(data.error, String(response.status));
+  } catch (error) {
+    return (error instanceof Error ? error.message : "") || "cannot read that folder";
+  }
+}
+
+async function browseTo(directory: string): Promise<void> {
   // Listings can answer out of order; only the one asked for last may draw, or a slow earlier
   // folder would replace the one the user moved on to, and "use this folder" would take it.
   state.pickRequest += 1;
   const request = state.pickRequest;
-  const pathField = $("#pickPath", HTMLInputElement);
+  const pathField = required("#pickPath", HTMLInputElement);
   const asked = pathField.value;
-  let data: Answer<BrowseResponse>;
-  try {
-    const response = await fetch(url);
-    data = fromJson("browse", await response.json());
-    if (!response.ok) throw new Error(or(data.error, String(response.status)));
-  } catch (error) {
-    if (request !== state.pickRequest) return;
-    setNote((error instanceof Error ? error.message : "") || "cannot read that folder", true);
+  const data = await fetchListing(directory);
+  if (request !== state.pickRequest) return;
+  if (typeof data === "string") {
+    setNote(data, true);
     return;
   }
-  if (request !== state.pickRequest) return;
   setNote("");
-  state.pickPath = data.path;
   // A path typed while this listing was on its way is the user's: leave it.
   if (pathField.value === asked) pathField.value = data.path;
-  $("#pickUp", HTMLButtonElement).disabled = !data.parent;
-  state.pickParent = data.parent ?? "";
-
-  const roots = clear($("#pickRoots", HTMLElement));
-  for (const r of data.roots) {
-    const b = element("button", undefined, r.name);
-    b.type = "button";
-    b.title = r.path;
-    b.addEventListener("click", () => {
-      void browseTo(r.path);
-    });
-    roots.append(b);
-  }
-
-  const list = clear($("#pickList", HTMLElement));
-  if (data.dirs.length === 0) {
-    list.append(element("div", "none", "no sub-folders here"));
-    return;
-  }
-  for (const d of data.dirs) {
-    const b = element("button");
-    b.type = "button";
-    b.append(element("span", "ico", "▸"));
-    b.append(element("span", "nm", d.name));
-    if (d.hasBoard) b.append(element("span", "board", "board"));
-    b.addEventListener("click", () => {
-      void browseTo(d.path);
-    });
-    list.append(b);
-  }
+  drawListing(data);
 }
 
-function newProject(): void {
+function openPicker(): void {
   setNote("");
-  $("#pickDlg", HTMLDialogElement).showModal();
-  void browseTo(""); // starts in the folder of the project you already have open
+  required("#pickDlg", HTMLDialogElement).showModal();
+  // Starts in the folder of the project you already have open
+  void browseTo("");
 }
 
 async function pickProject(): Promise<void> {
   // A folder's name can end in a space, so only a path typed by hand is trimmed.
-  const typed = $("#pickPath", HTMLInputElement).value;
+  const typed = required("#pickPath", HTMLInputElement).value;
   const directory = typed === state.pickPath ? typed : typed.trim() || state.pickPath;
   if (!directory) return;
-  const response = await fetch("/api/projects", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
+  const response = await fetch(PROJECTS_URL, {
     body: JSON.stringify({ dir: directory }),
+    headers: JSON_HEADERS,
+    method: "POST",
   });
   const body = fromJson("created", await replyJson(response));
   if (!response.ok) {
     setNote(or(body.error, `could not use that folder (${String(response.status)})`), true);
     return;
   }
-  $("#pickDlg", HTMLDialogElement).close();
-  await switchProject(body.id); // an existing board is opened, never overwritten
+  required("#pickDlg", HTMLDialogElement).close();
+  // An existing board is opened, never overwritten
+  await switchProject(body.id);
 }
 
 // Bound once: each folder the picker shows only moves the parent this button goes up to.
-$("#pickUp", HTMLButtonElement).addEventListener("click", () => {
+required("#pickUp", HTMLButtonElement).addEventListener("click", () => {
   if (state.pickParent) void browseTo(state.pickParent);
 });
-$("#pickCancel", HTMLElement).addEventListener("click", () => {
-  $("#pickDlg", HTMLDialogElement).close();
+required("#pickCancel", HTMLElement).addEventListener("click", () => {
+  required("#pickDlg", HTMLDialogElement).close();
 });
-$("#pickPath", HTMLInputElement).addEventListener("keydown", (event) => {
+required("#pickPath", HTMLInputElement).addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.isComposing) return;
   event.preventDefault();
-  void browseTo($("#pickPath", HTMLInputElement).value.trim());
+  void browseTo(required("#pickPath", HTMLInputElement).value.trim());
 });
-$("#pickOk", HTMLElement).addEventListener("click", () => {
+required("#pickOk", HTMLElement).addEventListener("click", () => {
   void pickProject();
 });
 
 // ================= command palette =================
-function viewCommands(c: Caps): PaletteItem[] {
-  const cmds: PaletteItem[] = [];
-  for (const v of VIEWS) {
-    if (v.id === state.view && !state.dash) continue;
-    if (!v.always && !c[v.cap]) continue;
-    cmds.push({
-      icon: "▦",
-      label: `Switch to ${v.id === "cast" ? "relations" : v.id}`,
+const viewCommands = (shape: Caps): PaletteItem[] =>
+  VIEWS.filter((view) => isOffered(view, shape))
+    .filter((view) => view.id !== state.view || state.dash)
+    .map((view) => ({
       hint: "view",
+      icon: "▦",
+      label: `Switch to ${view.id === "cast" ? "relations" : view.id}`,
       run: () => {
-        state.view = v.id;
+        state.view = view.id;
         state.dash = false;
         render();
       },
-    });
-  }
-  return cmds;
-}
+    }));
 
-function sheetCommands(): PaletteItem[] {
-  const cmds: PaletteItem[] = [];
-  for (const other of loadedBoard().sheets) {
-    if (other.id === state.sheetId) continue;
-    cmds.push({
+const sheetCommands = (): PaletteItem[] =>
+  loadedBoard()
+    .sheets.filter((other) => other.id !== state.sheetId)
+    .map((other) => ({
+      hint: "sheet",
       icon: "›",
       label: `Go to ${other.name}`,
-      hint: "sheet",
       run: () => {
         openSheet(other.id);
         render();
       },
-    });
-  }
-  return cmds;
-}
+    }));
 
-// Up to five rows of the open sheet whose text holds the query.
-function rowHits(s: Sheet, query: string, typed: string): PaletteItem[] {
-  const pt = primaryText(s);
-  const hits: PaletteItem[] = [];
-  for (const r of s.rows) {
-    const text = s.columns
-      .map((col) => r[col.id])
-      .filter((v) => typeof v === "string")
-      .join(" ")
-      .toLowerCase();
-    if (!text.includes(query)) continue;
-    hits.push({
+// The text of a row's cells, as one lowercase line.
+const rowText = (sheet: Sheet, row: Row): string =>
+  sheet.columns
+    .map((col) => row[col.id])
+    .filter((value) => typeof value === "string")
+    .join(" ")
+    .toLowerCase();
+
+// The first few rows of the open sheet whose text holds the query.
+const MAX_ROW_HITS = 5;
+function rowHits(sheet: Sheet, query: string, typed: string): PaletteItem[] {
+  const pt = primaryText(sheet);
+  return sheet.rows
+    .filter((row) => rowText(sheet, row).includes(query))
+    .slice(0, MAX_ROW_HITS)
+    .map((row) => ({
+      hint: sheet.name,
       icon: "·",
-      label: textOr(r[present(pt).id], "row"),
-      hint: s.name,
+      label: textOr(row[present(pt).id], "row"),
       run: () => {
-        state.q = typed;
+        state.query = typed;
         // Found across two of its cells, which the filter does not do: go by its name instead.
-        if (!visible(s).includes(r)) state.q = linkText(r[present(pt).id]);
+        if (!visible(sheet).includes(row)) state.query = linkText(row[present(pt).id]);
         state.view = "table";
         state.dash = false;
         render();
       },
-    });
-    if (hits.length >= 5) break;
-  }
-  return hits;
+    }));
 }
 
 function palItems(): PaletteItem[] {
-  const typed = $("#palQ", HTMLInputElement).value.trim();
+  const typed = required("#palQ", HTMLInputElement).value.trim();
   const query = typed.toLowerCase();
-  const s = sheet();
-  const c = caps();
+  const sheet = currentSheet();
+  const shape = caps();
   const cmds: PaletteItem[] = [
-    { icon: "+", label: "New row", hint: "enter", run: addRow },
+    { hint: "enter", icon: "+", label: "New row", run: addRow },
     {
+      hint: "",
       icon: "▤",
       label: "New column",
-      hint: "",
       run: () => {
         openCol();
       },
     },
-    { icon: "⊞", label: "New sheet", hint: "", run: addSheet },
+    { hint: "", icon: "⊞", label: "New sheet", run: addSheet },
     {
+      hint: "",
       icon: "✎",
       label: "Rename sheet",
-      hint: "",
       run: () => {
-        renameSheet(s);
+        renameSheet(sheet);
       },
     },
     {
+      hint: "columns",
       icon: "⧉",
       label: "Duplicate sheet",
-      hint: "columns",
       run: () => {
-        dupSheet(s);
+        dupSheet(sheet);
       },
     },
-    { icon: "◐", label: "Toggle theme", hint: "", run: toggleTheme },
+    { hint: "", icon: "◐", label: "Toggle theme", run: toggleTheme },
     {
+      hint: "",
       icon: "◧",
       label: state.dash ? "Close overview" : "Open overview",
-      hint: "",
       run: () => {
         void toggleOverview();
       },
     },
-    ...viewCommands(c),
+    ...viewCommands(shape),
     ...sheetCommands(),
   ];
 
-  const items = cmds.filter((x) => !query || x.label.toLowerCase().includes(query));
-  if (query) items.push(...rowHits(s, query, typed));
+  const items = cmds.filter((item) => !query || item.label.toLowerCase().includes(query));
+  if (query) items.push(...rowHits(sheet, query, typed));
   return items;
 }
 
 function drawPalette(): void {
   const items = palItems();
   if (state.palIndex >= items.length) state.palIndex = 0;
-  const box = clear($("#palList", HTMLElement));
+  const box = clear(required("#palList", HTMLElement));
   if (items.length === 0) {
     box.append(element("div", "none", "no matches"));
     return;
   }
   for (const [index, it] of items.entries()) {
-    const b = element("button", index === state.palIndex ? "on" : "");
-    b.append(element("span", "icon", it.icon));
-    b.append(element("span", "lbl", it.label));
-    b.append(element("span", "hint", it.hint));
-    b.addEventListener("click", () => {
-      $("#palDlg", HTMLDialogElement).close();
+    const button = element("button", index === state.palIndex ? "on" : "");
+    button.append(element("span", "icon", it.icon));
+    button.append(element("span", "lbl", it.label));
+    button.append(element("span", "hint", it.hint));
+    button.addEventListener("click", () => {
+      required("#palDlg", HTMLDialogElement).close();
       it.run();
     });
-    box.append(b);
+    box.append(button);
   }
   box.querySelector(".on")?.scrollIntoView({ block: "nearest" });
 }
 
 function openPalette(): void {
-  if (!state.DB) return; // it lists the board's commands and rows, so it waits until the board loads
+  // It lists the board's commands and rows, so it waits until the board loads
+  if (!state.board) return;
   state.palIndex = 0;
-  $("#palQ", HTMLInputElement).value = "";
+  required("#palQ", HTMLInputElement).value = "";
   drawPalette();
-  $("#palDlg", HTMLDialogElement).showModal();
-  $("#palQ", HTMLInputElement).focus();
+  required("#palDlg", HTMLDialogElement).showModal();
+  required("#palQ", HTMLInputElement).focus();
 }
-$("#palQ", HTMLInputElement).addEventListener("input", () => {
+required("#palQ", HTMLInputElement).addEventListener("input", () => {
   state.palIndex = 0;
   drawPalette();
 });
-$("#palQ", HTMLInputElement).addEventListener("keydown", (event) => {
-  if (event.isComposing) return; // the key belongs to the input method
+required("#palQ", HTMLInputElement).addEventListener("keydown", (event) => {
+  // The key belongs to the input method
+  if (event.isComposing) return;
   const items = palItems();
   switch (event.key) {
     case "ArrowDown": {
@@ -3229,23 +3474,26 @@ $("#palQ", HTMLInputElement).addEventListener("keydown", (event) => {
       event.preventDefault();
       const it = items[state.palIndex];
       if (!it) return;
-      $("#palDlg", HTMLDialogElement).close();
+      required("#palDlg", HTMLDialogElement).close();
       it.run();
       break;
     }
+    // No default
   }
 });
 
 // ================= chrome =================
 function toggleTheme(): void {
-  if (!state.DB) return; // the repaint below draws the board, so the button waits until it loads
-  document.documentElement.dataset["theme"] = state.DARK ? "light" : "dark";
-  render(); // re-reads --dark, then repaints every hue-derived colour for the new theme
+  // The repaint below draws the board, so the button waits until it loads
+  if (!state.board) return;
+  document.documentElement.dataset["theme"] = state.isDark ? "light" : "dark";
+  // Re-reads --dark, then repaints every hue-derived colour for the new theme
+  render();
 }
 async function toggleOverview(): Promise<void> {
   // The overview summarises the board, so it waits until the board loads -- or until the server
   // has said why it cannot, when the projects are the way on.
-  if (!state.DB && state.loadError === undefined) return;
+  if (!state.board && state.loadError === undefined) return;
   state.dash = !state.dash;
   if (state.dash) await loadProjects();
   render();
@@ -3253,35 +3501,49 @@ async function toggleOverview(): Promise<void> {
 // The system can switch themes by itself; colours drawn from a value are set per element.
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
   // Drawing would commit a name that is still being typed.
-  if (state.DB) renderUnlessHeld("#main input, #main textarea");
+  if (state.board) renderUnlessHeld("#main input, #main textarea");
 });
-$("#theme", HTMLElement).addEventListener("click", toggleTheme);
-$("#search", HTMLElement).addEventListener("click", openPalette);
-$("#overview", HTMLElement).addEventListener("click", () => {
+required("#theme", HTMLElement).addEventListener("click", toggleTheme);
+required("#search", HTMLElement).addEventListener("click", openPalette);
+required("#overview", HTMLElement).addEventListener("click", () => {
   void toggleOverview();
 });
 
 // There is no redo, and undoing once more would be the opposite of what its keys ask for.
 const isRedo = (event: KeyboardEvent): boolean => event.shiftKey || event.key.toLowerCase() === "y";
 
+function undoByKey(event: KeyboardEvent, isInDialog: boolean): void {
+  // Let the field handle its own undo
+  if (
+    event.target instanceof Element &&
+    event.target.matches("input:not([type=checkbox]), textarea")
+  )
+    return;
+  // Kept from the browser too: with the focus on no field, its own undo and redo still
+  // rewrite the field typed in last, which in a dialog is the dialog's.
+  if (isInDialog || event.key.toLowerCase() === "z") event.preventDefault();
+  if (!isInDialog && !isRedo(event)) undo();
+}
+
 addEventListener("keydown", (event) => {
   if (!event.metaKey && !event.ctrlKey) return;
-  const isTyping =
-    event.target instanceof Element && event.target.matches("input:not([type=checkbox]), textarea");
   // A dialog holds objects from the board it opened on: undo would swap the board out from
   // under it, and the palette's commands would act behind it.
   const isInDialog = document.querySelector("dialog[open]") !== null;
-  const key = event.key.toLowerCase();
-  if (key === "k") {
-    event.preventDefault();
-    if ($("#palDlg", HTMLDialogElement).open) $("#palDlg", HTMLDialogElement).close();
-    else if (!isInDialog) openPalette();
-  } else if (key === "z" || key === "y") {
-    if (isTyping) return; // let the field handle its own undo
-    // Kept from the browser too: with the focus on no field, its own undo and redo still
-    // rewrite the field typed in last, which in a dialog is the dialog's.
-    if (key === "z" || isInDialog) event.preventDefault();
-    if (!isInDialog && !isRedo(event)) undo();
+  switch (event.key.toLowerCase()) {
+    case "k": {
+      event.preventDefault();
+      // The palette itself is the one dialog this key closes
+      if (isInDialog) required("#palDlg", HTMLDialogElement).close();
+      else openPalette();
+      break;
+    }
+    case "y":
+    case "z": {
+      undoByKey(event, isInDialog);
+      break;
+    }
+    // No default
   }
 });
 
@@ -3289,6 +3551,9 @@ addEventListener("keydown", (event) => {
 void (async () => {
   await Promise.all([loadData(), loadProjects()]);
   render();
-  setInterval(() => void refresh(), REFRESH_MS);
-  addEventListener("focus", () => void refresh());
+  const look = (): void => {
+    void refresh();
+  };
+  setInterval(look, REFRESH_MS);
+  addEventListener("focus", look);
 })();
