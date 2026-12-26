@@ -41,6 +41,8 @@ interface AppState {
   dragId: string | undefined;
   colDraft: ColDraft | undefined;
   promptDone: ((value: string) => void) | undefined;
+  // The latest question; the next one waits for its answer -- see inTurn
+  asking: Promise<unknown>;
   // When a tab was last clicked -- see renderTabs
   tabClickAt: number;
   palIndex: number;
@@ -84,6 +86,7 @@ interface AppState {
   pickRequest: number;
 }
 const state: AppState = {
+  asking: Promise.resolve(),
   board: undefined,
   boardOf: "",
   colDraft: undefined,

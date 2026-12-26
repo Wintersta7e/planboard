@@ -71,9 +71,6 @@ test("of two rows with one id, only the one edited changes", async ({ board, pag
       ],
     ),
   );
-  page.on("dialog", (dialog) => {
-    void dialog.accept();
-  });
   await page.goto(board.url);
 
   await expect(page.locator("#main tbody tr")).toHaveCount(2);

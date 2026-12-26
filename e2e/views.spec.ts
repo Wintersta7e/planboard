@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import type { Row } from "../src/types.js";
 import {
+  answer,
   expect,
   field,
   link,
@@ -138,9 +139,6 @@ test("another sheet opens without the filter and the selection of the last one",
   board,
   page,
 }) => {
-  page.on("dialog", (dialog) => {
-    void dialog.accept();
-  });
   await openTasks(page, board, [{ id: "a", task: "Alpha" }]);
   await page.locator("#main td.grip").first().click();
   await expect(page.locator("#bulk")).toBeVisible();
@@ -152,6 +150,7 @@ test("another sheet opens without the filter and the selection of the last one",
 
   await page.getByRole("textbox", { name: "Filter Extra" }).fill("zebra");
   await page.getByRole("button", { name: "delete sheet" }).click();
+  await answer(page, "delete");
   await expect(field(page, "a", "task")).toHaveValue("Alpha");
 });
 

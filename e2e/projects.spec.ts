@@ -6,7 +6,7 @@ import type { Route } from "@playwright/test";
 import type { ProjectRegistry } from "../src/projects.js";
 import type { ProjectEntry } from "../src/types.js";
 import { isString, listOf, parseChecked, shapeOf } from "../test/shapes.js";
-import { activeId, expect, test } from "./fixtures.js";
+import { activeId, answer, expect, test } from "./fixtures.js";
 import type { Board } from "./fixtures.js";
 
 const isRegistry = shapeOf<ProjectRegistry>({
@@ -57,10 +57,8 @@ test("a project is added through the picker, switched to and back, and removed",
   expect(await activeId(page, board)).toBe(registry.projects[0]?.id);
 
   await page.getByRole("button", { exact: true, name: "◧ overview" }).click();
-  page.once("dialog", (dialog) => {
-    void dialog.accept();
-  });
   await page.getByRole("button", { exact: true, name: "Remove second from the list" }).click();
+  await answer(page, "remove");
   await expect(page.locator("#dash .pcard")).toHaveCount(1);
   registry = await readRegistry(board);
   expect(registry.projects.map((project) => project.name)).toEqual([home]);
@@ -102,8 +100,8 @@ const lateAnswers: [string, (route: Route) => Promise<void>][] = [
   ],
 ];
 
-for (const [answer, reply] of lateAnswers) {
-  test(`the picker keeps the folder clicked last when an earlier ${answer} answers late`, async ({
+for (const [listing, reply] of lateAnswers) {
+  test(`the picker keeps the folder clicked last when an earlier ${listing} answers late`, async ({
     board,
     page,
   }) => {

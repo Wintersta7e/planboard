@@ -1,6 +1,7 @@
 import { primaryText } from "../links.js";
 import { makeColumn } from "../parts.js";
 import type { CellType, Column, Sheet } from "../../types.js";
+import { isSure } from "./ask.js";
 import { clear, element, required } from "./dom.js";
 import { mutate } from "./history.js";
 import { isSet, or } from "./model.js";
@@ -107,9 +108,11 @@ required("#colSave", HTMLElement).addEventListener("click", () => {
   noteNaming(sheet, naming);
   required("#colDlg", HTMLDialogElement).close();
 });
-required("#colDel", HTMLElement).addEventListener("click", () => {
+async function deleteColumn(): Promise<void> {
   const column = present(state.colDraft).editing;
-  if (!column || !confirm(`Delete column “${column.name}” and its data?`)) return;
+  if (!column) return;
+  const text = `Delete column “${column.name}” and its data?`;
+  if (!(await isSure({ text, title: "Delete column", yes: "delete" }))) return;
   const sheet = currentSheet();
   const naming = primaryText(sheet);
   mutate(() => {
@@ -118,6 +121,9 @@ required("#colDel", HTMLElement).addEventListener("click", () => {
   });
   noteNaming(sheet, naming);
   required("#colDlg", HTMLDialogElement).close();
+}
+required("#colDel", HTMLElement).addEventListener("click", () => {
+  void deleteColumn();
 });
 
 export { openCol };

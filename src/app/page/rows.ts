@@ -1,6 +1,7 @@
 import { uid } from "../ids.js";
 import type { Row, Sheet } from "../../types.js";
 import { focusRow } from "./focus.js";
+import { isSure } from "./ask.js";
 import { mutate } from "./history.js";
 import { isCollapsed, rowFamilyIds } from "./model.js";
 import { currentSheet, state, storeSel } from "./state.js";
@@ -46,18 +47,15 @@ function addSubRow(sheet: Sheet, parent: Row): void {
   focusRow(made.id);
 }
 
-function deleteRows(sheet: Sheet, rowIds: readonly string[]): void {
+async function deleteRows(sheet: Sheet, rowIds: readonly string[]): Promise<void> {
   const requested = new Set(rowIds.filter((id) => sheet.rows.some((row) => row.id === id)));
   if (requested.size === 0) return;
   const family = rowFamilyIds(sheet, requested);
   const nested = [...family].filter((id) => !requested.has(id)).length;
   if (nested > 0) {
     const subject = requested.size === 1 ? "this row" : `${String(requested.size)} selected rows`;
-    if (
-      !confirm(`Delete ${subject} and ${String(nested)} nested sub-row${nested === 1 ? "" : "s"}?`)
-    ) {
-      return;
-    }
+    const text = `Delete ${subject} and ${String(nested)} nested sub-row${nested === 1 ? "" : "s"}?`;
+    if (!(await isSure({ text, title: "Delete rows", yes: "delete" }))) return;
   }
   mutate(() => {
     sheet.rows = sheet.rows.filter((row) => !family.has(row.id));

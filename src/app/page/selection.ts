@@ -65,7 +65,7 @@ function bulkBar({ sc, sheet }: Caps, selection: Selection): HTMLDivElement {
     actionButton({
       cls: "danger",
       run: () => {
-        deleteRows(sheet, [...present(state.selection)]);
+        void deleteRows(sheet, [...present(state.selection)]);
       },
       text: "delete",
     }),

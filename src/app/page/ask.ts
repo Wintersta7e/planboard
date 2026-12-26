@@ -1,4 +1,4 @@
-import { required } from "./dom.js";
+import { actionButton, clear, required } from "./dom.js";
 import { state } from "./state.js";
 
 // ---- prompt ----
@@ -36,4 +36,63 @@ required(PROMPT_FIELD, HTMLInputElement).addEventListener("keydown", (event) => 
   okPrompt();
 });
 
-export { ask };
+// ---- yes or no ----
+interface Choice {
+  readonly title: string;
+  readonly text: string;
+  // What the button that goes ahead says
+  readonly yes: string;
+}
+
+// Escape and cancel both mean no. The answer is there the moment the dialog closes, so a refresh
+// cannot swap the board between the two.
+async function isChosen({ text, title, yes }: Choice, no?: string): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const dialog = required("#sureDlg", HTMLDialogElement);
+  const answerWith = (cls: string, answer: string, isYes: boolean): HTMLButtonElement =>
+    actionButton({
+      cls,
+      run: () => {
+        resolve(isYes);
+        dialog.close();
+      },
+      text: answer,
+    });
+  required("#sureTitle", HTMLElement).textContent = title;
+  required("#sureText", HTMLElement).textContent = text;
+  const go = answerWith("ok", yes, true);
+  const actions = clear(required("#sureActions", HTMLElement));
+  if (no !== undefined) actions.append(answerWith("cancel", no, false));
+  actions.append(go);
+  dialog.addEventListener(
+    "close",
+    () => {
+      resolve(false);
+    },
+    { once: true },
+  );
+  dialog.showModal();
+  go.focus();
+  return promise;
+}
+
+// One question at a time: a project switch asks once its save has failed, by when another question
+// can be open, and an answer must not go to a question that took its place.
+async function inTurn<T>(question: () => Promise<T>): Promise<T> {
+  const before = state.asking;
+  const answer = (async () => {
+    await before;
+    return question();
+  })();
+  state.asking = answer;
+  return answer;
+}
+
+const isSure = async (choice: Choice): Promise<boolean> =>
+  inTurn(async () => isChosen(choice, "cancel"));
+
+const tell = async (title: string, text: string): Promise<void> => {
+  await inTurn(async () => isChosen({ text, title, yes: "ok" }));
+};
+
+export { ask, isSure, tell };

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -209,29 +209,10 @@ describe("tooling configuration", () => {
     ESLINT_TIMEOUT_MS,
   );
 
-  // What the linter still lets through: the page asks with the browser's own dialogs. ESLint fails once an entry is no longer needed; this fails once one is added.
-  it("keeps every known finding at or below where the list started", () => {
+  // ESLint skips every finding listed in this file, and nothing else would tell that it is back.
+  it("lets no known finding through", () => {
     expect.hasAssertions();
-
-    const hasCount = shapeOf<{ count: number }>({ count: isNumber });
-    const known = parseChecked(
-      readRepositoryFile("eslint-suppressions.json"),
-      recordOf(recordOf(hasCount)),
-      "a list of known findings",
-    );
-    const started = new Map([
-      ["src/app/page/columns.ts no-alert", 1],
-      ["src/app/page/projects.ts no-alert", 3],
-      ["src/app/page/rows.ts no-alert", 1],
-      ["src/app/page/sheets.ts no-alert", 2],
-    ]);
-    const grown = Object.entries(known).flatMap(([file, rules]) =>
-      Object.entries(rules)
-        .filter(([rule, { count }]) => count > (started.get(`${file} ${rule}`) ?? 0))
-        .map(([rule]) => `${file} ${rule}`),
-    );
-
-    expect(grown).toStrictEqual([]);
+    expect(existsSync(path.join(ROOT, "eslint-suppressions.json"))).toBe(false);
   });
 });
 

@@ -1,7 +1,7 @@
 import { uid } from "../ids.js";
 import { makeSheet, starterColumns } from "../parts.js";
 import type { Column, Sheet } from "../../types.js";
-import { ask } from "./ask.js";
+import { ask, isSure, tell } from "./ask.js";
 import { mutate } from "./history.js";
 import { openSheet } from "./navigate.js";
 import { render } from "./redraw.js";
@@ -56,13 +56,13 @@ function dupSheet(sheet: Sheet): void {
   });
 }
 
-function delSheet(sheet: Sheet): void {
+async function delSheet(sheet: Sheet): Promise<void> {
   if (loadedBoard().sheets.length < 2) {
-    alert("The last sheet stays.");
+    await tell("Delete sheet", "The last sheet stays.");
     return;
   }
-  if (!confirm(`Delete the sheet “${sheet.name}” and its ${String(sheet.rows.length)} rows?`))
-    return;
+  const text = `Delete the sheet “${sheet.name}” and its ${String(sheet.rows.length)} rows?`;
+  if (!(await isSure({ text, title: "Delete sheet", yes: "delete" }))) return;
   mutate(() => {
     const board = loadedBoard();
     board.sheets = board.sheets.filter((other) => other !== sheet);

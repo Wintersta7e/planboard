@@ -330,11 +330,19 @@ const settled = async (page: Page): Promise<void> =>
 /**
 Waits until the page's debounced save has reached the server.
 */
+/**
+The question the page asks before it goes on, and its answers.
+*/
+const question = (page: Page): Locator => page.locator("#sureDlg");
+const answer = async (page: Page, name: string): Promise<void> =>
+  question(page).getByRole("button", { exact: true, name }).click();
+
 const saved = async (page: Page): Promise<void> =>
   expect(page.locator("#saved")).toHaveText("saved");
 
 export {
   activeId,
+  answer,
   field,
   freePort,
   isBoard,
@@ -342,6 +350,7 @@ export {
   number,
   openTab,
   openTable,
+  question,
   readJson,
   registerFolder,
   saved,

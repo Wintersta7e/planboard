@@ -1819,6 +1819,19 @@ dialog .actions .cancel {
   width: 340px;
 }
 
+#sureDlg {
+  width: 380px;
+}
+
+/* A question can name a path: its lines stay, and a long one breaks. */
+#sureText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .types {
   display: flex;
   gap: 6px;

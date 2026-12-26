@@ -30,7 +30,7 @@ function tableFoot(sheet: Sheet): HTMLDivElement {
     actionButton({
       cls: "del",
       run: () => {
-        delSheet(sheet);
+        void delSheet(sheet);
       },
       text: "delete sheet",
     }),

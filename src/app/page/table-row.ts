@@ -29,7 +29,7 @@ function rowActions(sheet: Sheet, row: Row): HTMLTableCellElement {
   const del = actionButton({
     cls: "rowdel",
     run: () => {
-      deleteRows(sheet, [row.id]);
+      void deleteRows(sheet, [row.id]);
     },
     text: "✕",
     title: "delete row",

@@ -1,5 +1,6 @@
 import { boardProblem, repairRowIds } from "../intake.js";
 import type { GameplanFile, ProjectOverview } from "../../types.js";
+import { isSure, tell } from "./ask.js";
 import { holdBoard } from "./history.js";
 import { or } from "./model.js";
 import { openLanding, openSheet } from "./navigate.js";
@@ -82,10 +83,16 @@ function dropWork(): void {
   undoStack.length = 0;
 }
 
+const LOSE_CHANGE = {
+  text: "Your last change was not saved. Switch anyway and lose it?",
+  title: "Switch project",
+  yes: "switch",
+};
+
 async function openProject(id: string): Promise<void> {
   // Never carry an unsaved edit across a project switch, and never drop one unasked.
   await flush();
-  if (state.dirty && !confirm("Your last change was not saved. Switch anyway and lose it?")) return;
+  if (state.dirty && !(await isSure(LOSE_CHANGE))) return;
   const response = await fetch("/api/projects/active", {
     body: JSON.stringify({ id }),
     headers: JSON_HEADERS,
@@ -116,10 +123,10 @@ async function removeProject(project: Readonly<ProjectOverview>): Promise<void> 
   const back = /[\/\\]gameplan\.json$/iv.test(project.path)
     ? "by picking that folder again"
     : "by starting gameplan with --file and that path";
-  const gone = project.missing
+  const text = project.missing
     ? `Remove “${project.name}” from the list?\n\nIts board file is already missing.`
     : `Remove “${project.name}” from the list?\n\nThe board file stays where it is:\n${project.path}\n\nYou can add it back any time ${back}.`;
-  if (!confirm(gone)) return;
+  if (!(await isSure({ text, title: "Remove from the list", yes: "remove" }))) return;
 
   const response = await fetch(PROJECTS_URL, {
     body: JSON.stringify({ id: project.id }),
@@ -128,7 +135,10 @@ async function removeProject(project: Readonly<ProjectOverview>): Promise<void> 
   });
   const body = fromJson("removed", await replyJson(response));
   if (!response.ok) {
-    alert(`Could not remove that project:\n${String(or(body.error, response.status))}`);
+    await tell(
+      "Remove from the list",
+      `Could not remove it: ${String(or(body.error, response.status))}`,
+    );
     return;
   }
   // The server hands back the list it is left with

@@ -5,8 +5,10 @@ import type { Locator, Page } from "@playwright/test";
 
 import { checked } from "../test/shapes.js";
 import {
+  answer,
   expect,
   isBoard,
+  question,
   registerFolder,
   saved,
   seedRows,
@@ -240,27 +242,51 @@ test("a failed save asks before a project switch and never shows on the other pr
 
   const overview = tab.getByRole("button", { exact: true, name: "◧ overview" });
   const second = tab.getByRole("button", { name: /^second/v });
-  const asked: string[] = [];
-  tab.once("dialog", (dialog) => {
-    asked.push(dialog.message());
-    void dialog.dismiss();
-  });
   await overview.click();
   await second.click();
-  await expect.poll(() => asked).toEqual([CONFIRM]);
+  await expect(question(tab)).toContainText(CONFIRM);
+  await answer(tab, "cancel");
   await expect(tab.locator("#proj")).toHaveText(home);
   await overview.click();
   await expect(name).toHaveValue("Combat edited");
 
-  tab.once("dialog", (dialog) => {
-    asked.push(dialog.message());
-    void dialog.accept();
-  });
   await overview.click();
   await second.click();
+  await expect(question(tab)).toContainText(CONFIRM);
+  await answer(tab, "switch");
   await expect(tab.locator("#proj")).toHaveText("second");
-  expect(asked).toEqual([CONFIRM, CONFIRM]);
   await expect(tab.locator("#saved")).toHaveText("saved");
   expect(await board.readBoard()).toBe(bytes);
   expect(errors.filter((error) => !error.includes("status of 500"))).toEqual([]);
+});
+
+test("a question that comes up behind another one waits for its answer", async ({
+  board,
+  page,
+}) => {
+  await seedRows(board, { features: [{ f1: "Combat", id: "fe1" }] });
+  const { tab } = await openTab(page, board);
+  await addSecondProject(page, board);
+  const held = Promise.withResolvers<undefined>();
+  await tab.route("**/api/data", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    await held.promise;
+    return route.fulfill({ body: "{}", contentType: "application/json", status: 500 });
+  });
+  const name = tab.getByRole("textbox", { exact: true, name: "Feature" });
+  await name.fill("Combat edited");
+  await tab.getByRole("button", { exact: true, name: "◧ overview" }).click();
+  // The switch waits for the save, and asks once that has failed.
+  await tab.getByRole("button", { name: /^second/v }).click();
+  await tab.getByRole("button", { exact: true, name: "Remove second from the list" }).click();
+  await expect(question(tab)).toContainText("The board file stays where it is");
+
+  held.resolve(undefined);
+  await expect(tab.locator("#saved")).toHaveText("SAVE FAILED");
+  await expect(question(tab)).toContainText("The board file stays where it is");
+  await answer(tab, "cancel");
+  await expect(question(tab)).toContainText(CONFIRM);
+  await tab.keyboard.press("Escape");
+  await expect(question(tab)).toBeHidden();
+  await expect(tab.locator("#dash .pcard")).toHaveCount(2);
 });
