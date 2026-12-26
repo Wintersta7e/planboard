@@ -47,6 +47,9 @@ const collector = (): Collector => {
   return { stream, text: () => chunks.join("") };
 };
 
+// What the Windows of this computer listens on must not decide a test.
+const noPorts = (): ReadonlySet<number> => new Set();
+
 interface CliRun {
   opened: string[];
   result: GameplanCliResult;
@@ -72,6 +75,7 @@ const runCli = async (
     },
     stderr: error.stream,
     stdout: out.stream,
+    windowsPorts: noPorts,
   };
   const appHtml = APP_HTML;
   const result = await runGameplanCli({ ...recorded, appHtml, argv, cwd, registryPath });
@@ -609,7 +613,7 @@ describe(runGameplanCli, () => {
 
       const { listen, server } = scriptedServer("EADDRINUSE", "bound");
 
-      await expect(listenWithFallback(server, 7777, false)).resolves.toBe(7778);
+      await expect(listenWithFallback(server, 7777, { isExplicit: false })).resolves.toBe(7778);
       expect(listen).toHaveBeenCalledTimes(2);
       expect(listen).toHaveBeenNthCalledWith(1, 7777, "127.0.0.1", expect.any(Function));
       expect(listen).toHaveBeenNthCalledWith(2, 7778, "127.0.0.1", expect.any(Function));
@@ -622,7 +626,7 @@ describe(runGameplanCli, () => {
 
       const { listen, server } = scriptedServer("bound");
 
-      await expect(listenWithFallback(server, 7777, false)).resolves.toBe(7777);
+      await expect(listenWithFallback(server, 7777, { isExplicit: false })).resolves.toBe(7777);
       expect(listen).toHaveBeenCalledExactlyOnceWith(7777, "127.0.0.1", expect.any(Function));
     });
 
@@ -632,9 +636,9 @@ describe(runGameplanCli, () => {
 
       const taken = await busyPort();
 
-      await expect(listenWithFallback(trackedServer(), taken, true)).rejects.toThrow(
-        new PortUnavailableError(`port ${String(taken)} is already in use`),
-      );
+      await expect(
+        listenWithFallback(trackedServer(), taken, { isExplicit: true }),
+      ).rejects.toThrow(new PortUnavailableError(`port ${String(taken)} is already in use`));
     });
 
     // 65535 is the last port there is. Without the clamp the walk would step to 65536, which is
@@ -650,9 +654,9 @@ describe(runGameplanCli, () => {
         });
       });
 
-      await expect(listenWithFallback(trackedServer(), 65_535, false)).rejects.toThrow(
-        new PortUnavailableError("port 65535 is already in use"),
-      );
+      await expect(
+        listenWithFallback(trackedServer(), 65_535, { isExplicit: false }),
+      ).rejects.toThrow(new PortUnavailableError("port 65535 is already in use"));
     });
 
     it("names the whole range when every port it tried was taken", async () => {
@@ -660,7 +664,7 @@ describe(runGameplanCli, () => {
 
       const { listen, server } = refusingServer("EADDRINUSE");
 
-      await expect(listenWithFallback(server, 7777, false)).rejects.toThrow(
+      await expect(listenWithFallback(server, 7777, { isExplicit: false })).rejects.toThrow(
         new PortUnavailableError("ports 7777-7797 are all in use"),
       );
       expect(listen).toHaveBeenCalledTimes(21);
@@ -671,7 +675,7 @@ describe(runGameplanCli, () => {
 
       const { listen, server } = refusingServer("EACCES");
 
-      await expect(listenWithFallback(server, 80, true)).rejects.toThrow(
+      await expect(listenWithFallback(server, 80, { isExplicit: true })).rejects.toThrow(
         new PortUnavailableError("port 80 is not permitted"),
       );
       expect(listen).toHaveBeenCalledTimes(1);
@@ -683,7 +687,7 @@ describe(runGameplanCli, () => {
 
       const { server } = scriptedServer("EACCES", "EADDRINUSE", "bound");
 
-      await expect(listenWithFallback(server, 7777, false)).resolves.toBe(7779);
+      await expect(listenWithFallback(server, 7777, { isExplicit: false })).resolves.toBe(7779);
     });
 
     it("names the whole range when none of it may be bound", async () => {
@@ -691,7 +695,7 @@ describe(runGameplanCli, () => {
 
       const { listen, server } = refusingServer("EACCES");
 
-      await expect(listenWithFallback(server, 7777, false)).rejects.toThrow(
+      await expect(listenWithFallback(server, 7777, { isExplicit: false })).rejects.toThrow(
         new PortUnavailableError("ports 7777-7797 are all in use or not permitted"),
       );
       expect(listen).toHaveBeenCalledTimes(21);
@@ -701,7 +705,7 @@ describe(runGameplanCli, () => {
       expect.hasAssertions();
 
       await expect(
-        listenWithFallback(refusingServer("EADDRNOTAVAIL").server, 7777, false),
+        listenWithFallback(refusingServer("EADDRNOTAVAIL").server, 7777, { isExplicit: false }),
       ).rejects.toMatchObject({ code: "EADDRNOTAVAIL" });
     });
   });
@@ -790,6 +794,7 @@ const runEntry = async (
       registryPath: path.join(cwd, ".gameplan-test-registry", "projects.json"),
       stderr: error.stream,
       stdout: collector().stream,
+      windowsPorts: noPorts,
     };
     await runGameplanEntry({ ...surroundings, argv, cwd });
     return { exitCode: process.exitCode, stderr: error.text() };

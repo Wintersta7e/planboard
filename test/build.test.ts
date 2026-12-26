@@ -197,6 +197,7 @@ describe("server build and package", () => {
         "dist/projects.js",
         "dist/store.js",
         "dist/template.js",
+        "dist/windows-ports.js",
         "package.json",
       ]),
     );

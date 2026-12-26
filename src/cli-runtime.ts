@@ -11,6 +11,8 @@ import { BOARD_COMMANDS, CommandError, runBoardCommand } from "./board-commands.
 import { createGameplanServer } from "./http.js";
 import { projectNameForDirectory, registerProject } from "./projects.js";
 import { ensureBoardFile, isErrorCode, resolveBoardPath } from "./store.js";
+import { isReleased, readWindowsPorts } from "./windows-ports.js";
+import type { WindowsPortsReader } from "./windows-ports.js";
 
 interface ParsedArguments {
   fileName: string;
@@ -31,6 +33,7 @@ interface RunGameplanCliOptions {
   readonly registryPath?: string;
   readonly stderr?: NodeJS.WritableStream;
   readonly stdout?: NodeJS.WritableStream;
+  readonly windowsPorts?: WindowsPortsReader;
 }
 
 interface GameplanCliResult {
@@ -256,15 +259,58 @@ const listenOnce = async (server: Server, port: number): Promise<void> =>
     });
   });
 
+interface PortChoice {
+  /**
+  Whether the user asked for this very port, which then gets no replacement.
+  */
+  readonly isExplicit: boolean;
+  readonly windowsPorts?: WindowsPortsReader;
+}
+
 interface PortRange {
   readonly first: number;
   readonly last: number;
 }
 
+// What Windows listened on before this start, and how to ask it again.
+interface WindowsPorts {
+  readonly held: ReadonlySet<number>;
+  readonly read: WindowsPortsReader;
+}
+
+const NOT_PERMITTED = "not permitted";
+const TAKEN = "taken";
+
+type Refusal = typeof NOT_PERMITTED | typeof TAKEN;
+
+// Binds the port, or says why it cannot be had.
+const refusalOf = async (
+  server: Server,
+  port: number,
+  windows: WindowsPorts,
+): Promise<Refusal | undefined> => {
+  try {
+    await listenOnce(server, port);
+  } catch (error) {
+    if (isErrorCode(error, "EACCES")) return NOT_PERMITTED;
+    if (isErrorCode(error, "EADDRINUSE")) return TAKEN;
+    throw error;
+  }
+
+  if (!windows.held.has(port)) return undefined;
+  // Bound here, but the browser runs on Windows and would reach the program that has it there.
+  await new Promise((resolve) => {
+    server.close(resolve);
+  });
+  return (await isReleased(port, windows.read))
+    ? refusalOf(server, port, { ...windows, held: new Set() })
+    : TAKEN;
+};
+
 // The report once no port of the range could be had. `isRefused` tells how the last one failed.
 const noPortLeft = ({ first, last }: PortRange, isRefused: boolean): PortUnavailableError => {
   if (last === first) {
-    const reason = isRefused ? "not permitted" : "already in use";
+    const reason = isRefused ? NOT_PERMITTED : "already in use";
     return new PortUnavailableError(`port ${String(last)} is ${reason}`);
   }
 
@@ -273,23 +319,19 @@ const noPortLeft = ({ first, last }: PortRange, isRefused: boolean): PortUnavail
 };
 
 // Takes `port`, or the first one after it in the range that is neither taken nor refused.
-const listenFrom = async (server: Server, port: number, range: PortRange): Promise<number> => {
-  try {
-    await listenOnce(server, port);
-    return port;
-  } catch (error) {
-    const isRefused = isErrorCode(error, "EACCES");
-    if (!isRefused && !isErrorCode(error, "EADDRINUSE")) {
-      throw error;
-    }
-
-    if (port >= range.last) {
-      throw noPortLeft(range, isRefused);
-    }
-  }
-
+const listenFrom = async (
+  server: Server,
+  port: number,
+  range: PortRange & { readonly windows: WindowsPorts },
+): Promise<number> => {
+  const refusal = await refusalOf(server, port, range.windows);
+  if (refusal === undefined) return port;
+  if (port >= range.last) throw noPortLeft(range, refusal === NOT_PERMITTED);
   return listenFrom(server, port + 1, range);
 };
+
+// Everywhere but in WSL a port that is taken refuses to be bound, so nobody has to be asked.
+const noWindowsPorts: WindowsPortsReader = () => new Set();
 
 /**
 Bind a port, walking forward when the default one is taken or refused. Windows refuses whole blocks
@@ -307,10 +349,10 @@ A port that is taken, or that this user may not bind, ends in a PortUnavailableE
 const listenWithFallback = async (
   server: Server,
   first: number,
-  isExplicit: boolean,
+  { isExplicit, windowsPorts: read = noWindowsPorts }: PortChoice,
 ): Promise<number> => {
   const last = isExplicit ? first : Math.min(first + PORT_SCAN, MAX_PORT);
-  return listenFrom(server, first, { first, last });
+  return listenFrom(server, first, { first, last, windows: { held: await read(), read } });
 };
 
 const errorMessage = (error: unknown): string =>
@@ -391,7 +433,12 @@ const startGameplan = async (
   const { appHtml, registryPath } = options;
   const server = createGameplanServer({ appHtml, filePath, registryPath });
 
-  const port = await listenWithFallback(server, parsed.port, parsed.portExplicit);
+  const askWindows = currentBrowserPlatform().isWsl ? readWindowsPorts : noWindowsPorts;
+  const windowsPorts = options.windowsPorts ?? askWindows;
+  const port = await listenWithFallback(server, parsed.port, {
+    isExplicit: parsed.portExplicit,
+    windowsPorts,
+  });
 
   await new Promise<void>((resolve, reject) => {
     void (async () => {
