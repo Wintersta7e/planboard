@@ -79,6 +79,7 @@ function dropWork(): void {
   state.hasFailed = false;
   state.rename = undefined;
   state.stale = false;
+  state.news.clear();
   setSaved("saved");
   undoStack.length = 0;
 }

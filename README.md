@@ -25,13 +25,13 @@ undo history.
 A sheet is a table, a column is typed, a row is a bag of cell values. Every view is a projection
 over that, and each one appears only when the sheet's shape can support it:
 
-| View          | Appears when                                                            |
-| ------------- | ----------------------------------------------------------------------- |
-| **table**     | always — inline edit, sort, filter, multi-select and bulk edit          |
-| **board**     | always — kanban grouped by the sheet's `select` column; drag to restate |
-| **day**       | a weekday/weekend-like `select` plus 3+ text columns besides the name   |
-| **relations** | 3+ `select` columns (an aspect-rich sheet, e.g. characters)             |
-| **graph**     | a `ref` column pointing at its own sheet (e.g. Features "Blocked by")   |
+| View          | Appears when                                                                     |
+| ------------- | -------------------------------------------------------------------------------- |
+| **table**     | always — inline edit, sort, filter, multi-select and bulk edit                   |
+| **board**     | always — kanban grouped by the sheet's `select` column; drag to restate or order |
+| **day**       | a weekday/weekend-like `select` plus 3+ text columns besides the name            |
+| **relations** | 3+ `select` columns (an aspect-rich sheet, e.g. characters)                      |
+| **graph**     | a `ref` column pointing at its own sheet (e.g. Features "Blocked by")            |
 
 Cell types are `text`, `select`, `number`, `check` and `ref`. A `ref` cell is a **loose link**: it
 stores the target row's primary text, not a foreign key. Links render as chips you can jump through,
@@ -87,6 +87,10 @@ is joined. Start `planboard --projects` from a shortcut to have one way in.
 
 A project opens on its first sheet. One with a sheet whose id is `tasks` and that has a column of
 choices opens on that sheet's board instead, from the overview and by its address.
+
+On a board, a click on a card opens all its fields beside it. A card says what it waits for while a row
+it links to is not done, and `new` or `changed` after something other than this page wrote it, until
+you point at it. A long done column shows its last five cards and a link to the rest.
 
 The overview switches between projects and shows for each one how many rows are open and how many are
 in a state named "needs you". The list of known boards lives outside any project:

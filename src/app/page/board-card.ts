@@ -4,6 +4,7 @@ import { isTicked } from "./cells.js";
 import { FAINT, paint, swatch, TEXT } from "./colours.js";
 import { element } from "./dom.js";
 import { blockerState, isSet, textOr } from "./model.js";
+import { markSeen, newsOf } from "./news.js";
 import { present, state } from "./state.js";
 
 function metaTag(row: Row, column: Column): HTMLSpanElement | undefined {
@@ -40,11 +41,50 @@ interface BoardAt {
   readonly metaCols: readonly Column[];
 }
 
+function openOnClick(card: HTMLElement, row: Row): void {
+  card.addEventListener("click", () => {
+    openCard(row.id);
+  });
+  card.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openCard(row.id);
+  });
+}
+
+function startDrags(card: HTMLElement, row: Row): void {
+  card.draggable = true;
+  card.addEventListener("dragstart", (event) => {
+    state.dragId = row.id;
+    card.classList.add("dragging");
+    const transfer = present(event.dataTransfer);
+    transfer.effectAllowed = "move";
+    transfer.setData("text/plain", row.id);
+  });
+  card.addEventListener("dragend", () => {
+    state.dragId = undefined;
+    card.classList.remove("dragging");
+  });
+}
+
+// Says that the card changed on disk, until the mouse or the focus reaches it.
+function showNews(card: HTMLElement, sheet: Sheet, row: Row): void {
+  const news = newsOf(sheet, row);
+  if (news === undefined) return;
+  const badge = element("span", "news", news);
+  card.append(badge);
+  const see = (): void => {
+    markSeen(sheet, row);
+    badge.remove();
+  };
+  card.addEventListener("pointerenter", see);
+  card.addEventListener("focus", see);
+}
+
 function boardCard(row: Row, { metaCols, pt, sheet }: BoardAt, colour: string): HTMLDivElement {
   const isOpen = row.id === state.openRow;
   const card = element("div", isOpen ? "card open" : "card");
   card.dataset["rowId"] = row.id;
-  card.draggable = true;
   // Not a button element: some browsers start no drag from one.
   card.role = "button";
   card.tabIndex = 0;
@@ -58,25 +98,9 @@ function boardCard(row: Row, { metaCols, pt, sheet }: BoardAt, colour: string): 
     card.append(meta);
   }
   card.append(...waitLines(sheet, row));
-  card.addEventListener("click", () => {
-    openCard(row.id);
-  });
-  card.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    event.preventDefault();
-    openCard(row.id);
-  });
-  card.addEventListener("dragstart", (event) => {
-    state.dragId = row.id;
-    card.classList.add("dragging");
-    const transfer = present(event.dataTransfer);
-    transfer.effectAllowed = "move";
-    transfer.setData("text/plain", row.id);
-  });
-  card.addEventListener("dragend", () => {
-    state.dragId = undefined;
-    card.classList.remove("dragging");
-  });
+  showNews(card, sheet, row);
+  openOnClick(card, row);
+  startDrags(card, row);
   return card;
 }
 

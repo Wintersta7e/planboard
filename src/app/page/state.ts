@@ -72,6 +72,8 @@ interface AppState {
   loads: number;
   // The latest project switch; the next one waits for it
   switching: Promise<void>;
+  // The rows changed on disk that the user has not looked at -- see noteNews
+  readonly news: Map<string, "changed" | "new">;
   // A look for a newer board is on its way
   refreshing: boolean;
   // A mouse button or finger is down -- see renderSoon
@@ -106,6 +108,7 @@ const state: AppState = {
   isRedrawDue: false,
   loadError: undefined,
   loads: 0,
+  news: new Map(),
   openRow: undefined,
   palIndex: 0,
   pickParent: "",

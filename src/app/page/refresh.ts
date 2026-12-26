@@ -2,6 +2,7 @@ import type { PlanboardFile } from "../../types.js";
 import { resumeTyping, typingAt } from "./focus.js";
 import { holdBoard } from "./history.js";
 import { openLanding } from "./navigate.js";
+import { noteNews } from "./news.js";
 import { loadData, loadProjects, readBoard } from "./projects.js";
 import { render, UNFINISHED } from "./redraw.js";
 import { ownHeaders, PROJECT_HEADER } from "./replies.js";
@@ -52,6 +53,7 @@ function swapBoard(board: PlanboardFile, etag: string | undefined): void {
   // Leaving the field commits it to the board it was typed into, which can itself start a save.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (isBusy()) return;
+  if (state.board) noteNews(state.board, board);
   holdBoard(board);
   state.etag = etag;
   // A snapshot is a whole board, so undoing past this point would erase what was just taken in.
