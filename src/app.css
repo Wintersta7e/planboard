@@ -1003,6 +1003,15 @@ td.rowactions {
   /* Every column reaches the bottom, so a card can be dropped below the last one of a short one. */
   align-items: stretch;
   flex: 1;
+  min-width: 0;
+}
+
+/* The board and the card opened from it. */
+.beside {
+  display: flex;
+  flex: 1;
+  gap: 14px;
+  min-height: 0;
 }
 
 .bcol {
@@ -1079,6 +1088,11 @@ td.rowactions {
   box-shadow: 0 1px 2px rgb(0 0 0 / 15%);
 }
 
+.card:hover,
+.card.open {
+  border-color: var(--brand);
+}
+
 .card.dragging {
   opacity: 0.45;
 }
@@ -1094,6 +1108,71 @@ td.rowactions {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 9px;
+}
+
+.card .waits {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+#card {
+  flex: 0 0 min(380px, 45vw);
+  max-height: calc(100vh - 260px);
+  overflow: hidden auto;
+  padding: 14px 16px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.cardhead {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+
+.cardhead .title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.cardhead .close {
+  border: 0;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.cardhead .close:hover {
+  color: var(--text);
+}
+
+.cardfield {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.cardfield .cellrow {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.cardfield .flat {
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.cardfield .refcell {
+  padding: 0;
 }
 
 .tag {

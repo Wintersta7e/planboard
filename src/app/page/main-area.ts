@@ -11,7 +11,7 @@ import { renderTable } from "./table.js";
 
 // Everything in the main area that scrolls on its own.
 const scrollers = (): NodeListOf<Element> =>
-  document.querySelectorAll("#main .panel, #board, .bcol");
+  document.querySelectorAll("#main .panel, #board, .bcol, #card");
 
 const SURFACES: Readonly<Record<ViewId, (shape: Caps, main: HTMLElement) => void>> = {
   board: renderBoard,

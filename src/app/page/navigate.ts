@@ -13,6 +13,7 @@ const openSheet = (id: string | undefined): void => {
   state.selection = undefined;
   state.selAnchor = undefined;
   state.query = "";
+  state.openRow = undefined;
 };
 
 const jumpTo = (targetId: string | undefined, value: Cell): void => {

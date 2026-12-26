@@ -112,7 +112,7 @@ function storeTyping(input: TextField, { column, isNaming, row, sheet }: CellAt)
   });
 }
 
-// Enter adds a row, and the arrows move between rows.
+// In the table, Enter adds a row, and the arrows move between rows.
 function moveByKey(input: TextField, event: KeyboardEvent): void {
   // The key belongs to the input method
   if (event.isComposing) return;
@@ -123,7 +123,7 @@ function moveByKey(input: TextField, event: KeyboardEvent): void {
       event.preventDefault();
       // Commits the name first, so that undoing the new row leaves its links whole
       input.blur();
-      addRow();
+      if (input.closest("td")) addRow();
       break;
     }
     case "ArrowDown": {
@@ -138,8 +138,22 @@ function moveByKey(input: TextField, event: KeyboardEvent): void {
   }
 }
 
+// How many rows link to this one by its name, and the way to them; nothing when none does.
+function backlinkButton({ column, isNaming, row, sheet }: CellAt): HTMLButtonElement | undefined {
+  const links = isNaming ? backlinksFor(sheet, row[column.id]) : undefined;
+  if (links === undefined || links.count === 0) return undefined;
+  return actionButton({
+    cls: "backlink",
+    run: () => {
+      jumpTo(links.sheetId, row[column.id]);
+    },
+    text: `↰ ${String(links.count)}`,
+    title: links.title,
+  });
+}
+
 function textCell(at: CellAt): HTMLDivElement {
-  const { column, isFirst, isNaming, row, sheet } = at;
+  const { column, isFirst, row } = at;
   const input =
     column.type === "number"
       ? numberField(row[column.id])
@@ -154,19 +168,9 @@ function textCell(at: CellAt): HTMLDivElement {
   });
   const box = element("div", "cellrow");
   box.append(input);
-  const links = isNaming ? backlinksFor(sheet, row[column.id]) : undefined;
-  if (links === undefined || links.count === 0) return box;
-  box.append(
-    actionButton({
-      cls: "backlink",
-      run: () => {
-        jumpTo(links.sheetId, row[column.id]);
-      },
-      text: `↰ ${String(links.count)}`,
-      title: links.title,
-    }),
-  );
+  const links = backlinkButton(at);
+  if (links) box.append(links);
   return box;
 }
 
-export { textCell, textField };
+export { backlinkButton, storeTyping, textCell, textField };

@@ -59,15 +59,18 @@ const CELL_KINDS: Readonly<Record<CellType, CellKind>> = {
   text: { draw: textCell },
 };
 
+// The control that shows and changes one field of a row.
+const cellEditor = (at: CellAt): HTMLElement => CELL_KINDS[at.column.type].draw(at);
+
 function cellNode(at: CellAt, tree: TreeRow): HTMLTableCellElement {
   const { column, isNaming, row, sheet } = at;
-  const { cls, draw } = CELL_KINDS[column.type];
+  const { cls } = CELL_KINDS[column.type];
   const td = element("td", cls);
   td.dataset["colId"] = column.id;
   td.dataset["field"] = fieldKey(row, column);
-  const node = draw(at);
+  const node = cellEditor(at);
   td.append(isNaming ? treeCell(sheet, tree, node) : node);
   return td;
 }
 
-export { cellNode, isTicked };
+export { cellEditor, cellNode, isTicked };

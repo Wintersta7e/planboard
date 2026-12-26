@@ -1,12 +1,13 @@
 import { uid } from "../ids.js";
 import type { Column, Row, Sheet } from "../../types.js";
 import { ask } from "./ask.js";
+import { openCard, renderCard } from "./card-panel.js";
 import { isTicked } from "./cells.js";
 import { FAINT, paint, swatch, TEXT } from "./colours.js";
 import { actionButton, blankView, element } from "./dom.js";
 import { mutate } from "./history.js";
 import type { Caps } from "./model.js";
-import { isSet, isValue, textOr, visible } from "./model.js";
+import { blockerState, isSet, isValue, textOr, visible } from "./model.js";
 import { present, state } from "./state.js";
 
 function metaTag(row: Row, column: Column): HTMLSpanElement | undefined {
@@ -23,6 +24,18 @@ function metaTag(row: Row, column: Column): HTMLSpanElement | undefined {
   return tag;
 }
 
+// What holds a card up, one line for each link that does.
+function waitLines(sheet: Sheet, row: Row): HTMLDivElement[] {
+  return sheet.columns.flatMap((column) => {
+    const waitsFor = column.type === "ref" ? blockerState(sheet, row, column) : undefined;
+    if (waitsFor === undefined) return [];
+    const line = element("div", "waits", `waits for ${String(row[column.id])}`);
+    line.title = `${column.name} · ${String(waitsFor)}`;
+    line.style.color = swatch(waitsFor).fg;
+    return [line];
+  });
+}
+
 // What every column of a board shares.
 interface BoardAt {
   readonly sheet: Sheet;
@@ -31,9 +44,15 @@ interface BoardAt {
   readonly metaCols: readonly Column[];
 }
 
-function boardCard(row: Row, { metaCols, pt }: BoardAt, colour: string): HTMLDivElement {
-  const card = element("div", "card");
+function boardCard(row: Row, { metaCols, pt, sheet }: BoardAt, colour: string): HTMLDivElement {
+  const isOpen = row.id === state.openRow;
+  const card = element("div", isOpen ? "card open" : "card");
+  card.dataset["rowId"] = row.id;
   card.draggable = true;
+  // Not a button element: some browsers start no drag from one.
+  card.role = "button";
+  card.tabIndex = 0;
+  card.ariaExpanded = String(isOpen);
   card.style.borderLeftColor = colour;
   card.append(element("div", "title", textOr(row[pt.id], "untitled")));
   const tags = metaCols.map((column) => metaTag(row, column)).filter((tag) => tag !== undefined);
@@ -42,6 +61,15 @@ function boardCard(row: Row, { metaCols, pt }: BoardAt, colour: string): HTMLDiv
     meta.append(...tags);
     card.append(meta);
   }
+  card.append(...waitLines(sheet, row));
+  card.addEventListener("click", () => {
+    openCard(row.id);
+  });
+  card.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openCard(row.id);
+  });
   card.addEventListener("dragstart", (event) => {
     state.dragId = row.id;
     card.classList.add("dragging");
@@ -149,7 +177,8 @@ function boardLanes(rows: readonly Row[], sc: Column): Lane[] {
 
 const MAX_META = 3;
 
-function renderBoard({ pt, sc, sheet }: Caps, main: HTMLElement): void {
+function renderBoard(shape: Caps, main: HTMLElement): void {
+  const { pt, sc, sheet } = shape;
   // A state column means the sheet has columns, so it has a primary one too.
   if (!sc || !pt) {
     main.append(
@@ -177,7 +206,10 @@ function renderBoard({ pt, sc, sheet }: Caps, main: HTMLElement): void {
   const board = element("div");
   board.id = "board";
   board.append(...boardLanes(visible(sheet), sc).map((lane) => boardLane(at, lane)));
-  main.append(board);
+  const box = element("div", "beside");
+  main.append(box);
+  box.append(board);
+  renderCard(shape, box);
 }
 
 export { renderBoard };

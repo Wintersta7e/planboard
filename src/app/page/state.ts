@@ -39,6 +39,8 @@ interface AppState {
   selAnchor: string | undefined;
   dash: boolean;
   dragId: string | undefined;
+  // The row whose card is open beside the board
+  openRow: string | undefined;
   colDraft: ColDraft | undefined;
   promptDone: ((value: string) => void) | undefined;
   // The latest question; the next one waits for its answer -- see inTurn
@@ -101,6 +103,7 @@ const state: AppState = {
   isRedrawDue: false,
   loadError: undefined,
   loads: 0,
+  openRow: undefined,
   palIndex: 0,
   pickParent: "",
   pickPath: "",
