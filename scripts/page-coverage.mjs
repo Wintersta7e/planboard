@@ -46,7 +46,8 @@ const coverageMap = libCoverage.createCoverageMap(
   Object.fromEntries(Object.entries(data).filter(([file]) => isPageCode(file))),
 );
 const context = libReport.createContext({ coverageMap, dir: reportDirectory });
-for (const kind of ["text", "html"]) reports.create(kind).execute(context);
+reports.create("text").execute(context);
+reports.create("html").execute(context);
 
 const summary = coverageMap.getCoverageSummary();
 const dropped = Object.entries(THRESHOLDS)

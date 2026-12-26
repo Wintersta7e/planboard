@@ -22,7 +22,9 @@ interface TypingAt {
   // Which of the field's controls: a cell can hold buttons beside its input
   readonly kind: string;
   // Of a text field
-  readonly selection: readonly [start: number | null, end: number | null] | undefined;
+  readonly selection:
+    | readonly [start: HTMLInputElement["selectionStart"], end: HTMLInputElement["selectionEnd"]]
+    | undefined;
 }
 
 function typingAt(): TypingAt | undefined {

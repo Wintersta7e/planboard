@@ -15,6 +15,11 @@ The name a board had before the tool was renamed.
 const FORMER_BOARD_FILE = "gameplan.json";
 
 /**
+What Windows editors put in front of a file.
+*/
+const BYTE_ORDER_MARK = "\u{FEFF}";
+
+/**
 Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them.
 */
 const isWindows = platform === "win32";
@@ -183,6 +188,7 @@ const abortMidRequest = async (port: number, raw: string): Promise<void> =>
   });
 
 export {
+  BYTE_ORDER_MARK,
   abortMidRequest,
   BOARD_FILE,
   FORMER_BOARD_FILE,

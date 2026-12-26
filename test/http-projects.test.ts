@@ -7,7 +7,13 @@ import { projectIdForPath, registerProject } from "../src/projects.js";
 import { formatJson } from "../src/store.js";
 import { defaultTemplate } from "../src/template.js";
 import type { ProjectEntry, ProjectListResponse } from "../src/types.js";
-import { BOARD_FILE, captureStderr, FORMER_BOARD_FILE, isWindows } from "./helpers.js";
+import {
+  BOARD_FILE,
+  BYTE_ORDER_MARK,
+  captureStderr,
+  FORMER_BOARD_FILE,
+  isWindows,
+} from "./helpers.js";
 import {
   deleteProject,
   putActiveProject,
@@ -166,7 +172,11 @@ describe("/api/projects via GET", () => {
     const bomDirectory = path.join(dir, "Bom");
     const bomBoardPath = path.join(bomDirectory, BOARD_FILE);
     await mkdir(bomDirectory);
-    await writeFile(bomBoardPath, `\u{FEFF}{"sheets":[{"id":"s1","rows":[{"id":"r1"}]}]}`, "utf8");
+    await writeFile(
+      bomBoardPath,
+      `${BYTE_ORDER_MARK}{"sheets":[{"id":"s1","rows":[{"id":"r1"}]}]}`,
+      "utf8",
+    );
     const bom = await registerProject(bomBoardPath, registryPath);
 
     const { projects } = await fetchProjects(url);
@@ -218,7 +228,7 @@ describe("/api/projects via GET", () => {
     expect.hasAssertions();
 
     const { filePath, url } = await startServer();
-    await writeFile(filePath, Buffer.from('{"project":"Caf\u{E9}","sheets":[]}', "latin1"));
+    await writeFile(filePath, Buffer.from('{"project":"Café","sheets":[]}', "latin1"));
 
     const { projects } = await fetchProjects(url);
     const opened = await fetch(`${url}/api/data`);

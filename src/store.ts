@@ -68,11 +68,13 @@ class MissingBoardError extends Error {
   }
 }
 
+const byteOrderMark = "\u{FEFF}";
+
 /**
 JSON.parse after one leading byte-order mark, which Windows editors add and JSON.parse refuses.
 */
 const parseJsonText = (text: string): unknown =>
-  JSON.parse(text.startsWith("\u{FEFF}") ? text.slice(1) : text) as unknown;
+  JSON.parse(text.startsWith(byteOrderMark) ? text.slice(1) : text) as unknown;
 
 const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
 

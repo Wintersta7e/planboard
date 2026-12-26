@@ -201,10 +201,11 @@ const showRow = (sheet: Sheet, row: Row, depth = 0): string => {
   return cells.length === 0 ? head : `${head}${indent}    ${cells.join("  ")}\n`;
 };
 
-const showColumn = ({ sheets }: PlanboardFile, { name, options, ref, type }: Column): string => {
+const showColumn = ({ sheets }: PlanboardFile, column: Column): string => {
+  const { name, ref, type } = column;
   const title = showValue(name);
   if (type === "select") {
-    return `${title} (${(options ?? []).map((option) => showValue(option)).join(" | ")})`;
+    return `${title} (${(column.options ?? []).map((option) => showValue(option)).join(" | ")})`;
   }
 
   if (type !== "ref") return `${title} (${type})`;

@@ -194,7 +194,8 @@ const contrastOf = async (pill: Locator): Promise<number> =>
     return (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
   });
 
-for (const theme of ["light", "dark"] as const) {
+const themes = ["light", "dark"] as const;
+for (const theme of themes) {
   test(`a state can be read in the ${theme} theme`, async ({ board, page }) => {
     await page.emulateMedia({ colorScheme: theme });
     const states = ["needs you", "plan", "done", "doing", "blocked", "ugly", "weekend"];

@@ -13,7 +13,7 @@ import {
   unregisterProject,
   writeProjectRegistry,
 } from "../src/projects.js";
-import { BOARD_FILE, captureStderr, temporaryDirectory } from "./helpers.js";
+import { BOARD_FILE, BYTE_ORDER_MARK, captureStderr, temporaryDirectory } from "./helpers.js";
 
 const REGISTRY_FILE = "projects.json";
 
@@ -205,7 +205,7 @@ describe("project registry", () => {
       projects: [{ id: "abc123", name: "Kept", path: path.join(directory, "Kept", BOARD_FILE) }],
       version: 1,
     };
-    await writeFile(registryPath, `\u{FEFF}${JSON.stringify(registry)}\r\n`, "utf8");
+    await writeFile(registryPath, `${BYTE_ORDER_MARK}${JSON.stringify(registry)}\r\n`, "utf8");
 
     await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual(registry);
     await expect(keptRegistries(registryPath)).resolves.toStrictEqual([]);

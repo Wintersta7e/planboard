@@ -36,16 +36,17 @@ test("a select value named like a built-in object key still gets its own colour"
     .toBe(expected);
 });
 
+const gamepad = "\u{1F3AE}";
 test("a select value with a character outside the BMP keeps its colour", async ({
   board,
   page,
 }) => {
-  await seedRows(board, { features: [{ f1: "Combat", f3: "\u{1F3AE} boss", id: "fe1" }] });
+  await seedRows(board, { features: [{ f1: "Combat", f3: `${gamepad} boss`, id: "fe1" }] });
   await page.goto(board.url);
 
   const pill = page.locator("#main tbody .pill");
   await expect(pill).toContainText("boss");
-  const expected = await pillBackground(page, "\u{1F3AE} boss");
+  const expected = await pillBackground(page, `${gamepad} boss`);
   expect(expected).not.toBe("");
   await expect
     .poll(async () =>
