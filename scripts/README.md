@@ -8,7 +8,7 @@
 | `clear-page-counts.mjs`  | Removes what an earlier run of the browser tests counted.                                                                                                                                                  | `npm run e2e`           |
 | `page-coverage.mjs`      | Adds up which of the page's code the browser tests ran, writes the report to `reports/page-coverage/`, and fails when less is reached than before.                                                         | `npm run e2e`           |
 
-`npm run build` is also one step of `npm run check`, which runs every gate in order and stops at the
-first failure: `format:check`, `lint`, `lint:css`, `typecheck`, `knip`, `depcruise`, `jscpd`,
-`test`, `build`, `e2e`. The gates other than `build` call their tools directly and need no script
+`npm run build` is also the first step of `npm run check`, which runs every gate in order and stops at
+the first failure: `build` (the lint needs `dist/`), `format:check`, `lint`, `lint:css`, `typecheck`,
+`knip`, `depcruise`, `jscpd`, `test`, `e2e`. The gates other than `build` call their tools directly and need no script
 here.

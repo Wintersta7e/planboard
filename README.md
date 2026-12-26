@@ -180,7 +180,7 @@ On Linux and macOS, `$XDG_CONFIG_HOME` is used instead of `~/.config` if it is s
 
 ```bash
 npm ci
-npx playwright install chromium   # once, for the browser tests
+node node_modules/@playwright/test/cli.js install chromium   # once, for the browser tests
 npm run check                     # formatting, lint, types, unit tests, build, browser tests
 npm run dev                       # builds and starts it without opening the browser
 npm run mutation                  # mutation tests, takes several minutes

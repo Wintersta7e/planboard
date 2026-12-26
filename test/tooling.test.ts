@@ -401,8 +401,10 @@ describe("hygiene gates", () => {
   }, 120_000);
 });
 
-// The order matters: cheap static gates first, the build before the browser suite that serves it.
+// The order matters: the build first, because the lint resolves `bin/planboard.js` to `dist/`, which a
+// fresh clone does not have, and the browser suite serves it. Then the cheap static gates.
 const CHECK_STEPS = [
+  "build",
   "format:check",
   "lint",
   "lint:css",
@@ -411,7 +413,6 @@ const CHECK_STEPS = [
   "depcruise",
   "jscpd",
   "test",
-  "build",
   "e2e",
 ];
 
@@ -658,6 +659,13 @@ describe("the CI workflow", () => {
     );
   });
 
+  // `.npmrc` turns off `node_modules/.bin`, so npx finds no command of a dev package.
+  it("never calls a dev package through npx", () => {
+    expect.hasAssertions();
+
+    expect(readRepositoryFile(CI_WORKFLOW)).not.toContain("npx ");
+  });
+
   it("runs every gate in its own job", () => {
     expect.hasAssertions();
 
@@ -665,7 +673,7 @@ describe("the CI workflow", () => {
     const verify = jobBlock(workflow, "verify");
     const security = jobBlock(workflow, "security");
 
-    expect(verify).toMatch(/npx playwright install --with-deps chromium\n[\s\S]*npm run check/v);
+    expect(verify).toMatch(/cli\.js install --with-deps chromium\n[\s\S]*npm run check/v);
     expect(jobBlock(workflow, "mutation")).toContain("npm run mutation");
     expect(security).toContain("npm run audit");
     expect(security).toMatch(/osv-scanner scan/v);
