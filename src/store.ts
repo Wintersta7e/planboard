@@ -6,26 +6,28 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { defaultTemplate } from "./template.js";
 
-export interface BoardStore {
-  filePath: string;
-  projectName: string;
+interface BoardStore {
+  readonly filePath: string;
+  readonly projectName: string;
 }
 
-export interface BoardRead {
+interface BoardRead {
   /**
   The revision read: a quoted sha256 of the resolved board path and its bytes, sent back as
   `If-Match` on a save.
   */
-  etag: string;
-  text: string;
+  readonly etag: string;
+  readonly text: string;
 }
 
 /**
 A save named a revision the board file no longer has: another tab saved, the file was edited on
 disk, or the save was meant for a project that is no longer the open one.
 */
-export class StaleBoardError extends Error {
-  constructor() {
+class StaleBoardError extends Error {
+  public override name = "StaleBoardError";
+
+  public constructor() {
     super("board changed elsewhere");
   }
 }
@@ -34,8 +36,10 @@ export class StaleBoardError extends Error {
 The filesystem refused the save. The board on disk is unchanged and no temp file is left; the
 cause carries the system's message, which names local paths and stays out of any reply.
 */
-export class SaveFailedError extends Error {
-  constructor(cause: unknown) {
+class SaveFailedError extends Error {
+  public override name = "SaveFailedError";
+
+  public constructor(cause: unknown) {
     super("could not save the board", { cause });
   }
 }
@@ -44,8 +48,10 @@ export class SaveFailedError extends Error {
 The board file holds text that is not a board: it will not parse, or it parses to something
 without a sheets array. Serving it would load an empty page that the next save writes over.
 */
-export class InvalidBoardError extends Error {
-  constructor() {
+class InvalidBoardError extends Error {
+  public override name = "InvalidBoardError";
+
+  public constructor() {
     super("board file is not valid");
   }
 }
@@ -54,8 +60,10 @@ export class InvalidBoardError extends Error {
 The board file is not there. Only launching the tool creates one: a read never does, so a project
 whose folder was deleted or moved stays gone instead of coming back as an empty template.
 */
-export class MissingBoardError extends Error {
-  constructor() {
+class MissingBoardError extends Error {
+  public override name = "MissingBoardError";
+
+  public constructor() {
     super("board file is missing");
   }
 }
@@ -63,62 +71,70 @@ export class MissingBoardError extends Error {
 /**
 JSON.parse after one leading byte-order mark, which Windows editors add and JSON.parse refuses.
 */
-export const parseJsonText = (text: string): unknown =>
+const parseJsonText = (text: string): unknown =>
   JSON.parse(text.startsWith("\u{FEFF}") ? text.slice(1) : text) as unknown;
 
-export const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
+const formatJson = (data: unknown): string => `${JSON.stringify(data, undefined, 2)}\n`;
 
 // The file is part of the revision, not only its bytes: a board copied to another folder, or two
 // fresh boards from folders of the same name, hold the same bytes, and a save tagged for one must
 // not pass the check of the other. `realFile` is the resolved path, the same on read and write.
-const etagOf = (realFile: string, bytes: Uint8Array | string): string =>
+const etagOf = (realFile: string, bytes: Buffer | string): string =>
   `"${createHash("sha256").update(realFile).update("\0").update(bytes).digest("hex")}"`;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
 The least a board can be and still load: an object with sheets. Structural on purpose -- column
 types, row shapes, ids and version belong to the board, not to the store. This exists only to
 stop a client replacing the plan with `null`, `[]` or `42` and losing it.
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export const isBoardShaped = (data: unknown): data is { sheets: unknown[] } =>
-  typeof data === "object" &&
-  data !== null &&
-  !Array.isArray(data) &&
-  "sheets" in data &&
-  Array.isArray(data.sheets);
+const isBoardShaped = (data: unknown): data is { sheets: unknown[] } =>
+  isRecord(data) && Array.isArray(data["sheets"]);
+
+/**
+Whether a failed call carries one of these system error codes.
+*/
+const isErrorCode = (error: unknown, ...codes: readonly string[]): boolean =>
+  error instanceof Error &&
+  "code" in error &&
+  typeof error.code === "string" &&
+  codes.includes(error.code);
 
 // Windows refuses to read or replace a file that another process -- an editor, a virus scanner, or
 // this server reading the board for the overview -- has open. The hold is brief, so the call is
 // tried again: eight tries, 635 ms of waiting at most.
-const RETRY_DELAYS_MS = [5, 10, 20, 40, 80, 160, 320];
-const RETRYABLE_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
+const FIRST_RETRY_DELAY_MS = 5;
+const LAST_RETRY_DELAY_MS = 320;
+
+const retryAfter = async <T>(attempt: () => Promise<T>, wait: number): Promise<T> => {
+  if (wait > LAST_RETRY_DELAY_MS) {
+    return attempt();
+  }
+
+  try {
+    return await attempt();
+  } catch (error) {
+    if (!isErrorCode(error, "EACCES", "EBUSY", "EPERM")) {
+      throw error;
+    }
+  }
+
+  await delay(wait);
+  return retryAfter(attempt, wait * 2);
+};
 
 /**
 Run `attempt` until the file it needs is free, or throw its last error once waiting has not helped.
 */
-export const retryWhileHeld = async <T>(attempt: () => Promise<T>): Promise<T> => {
-  for (const wait of RETRY_DELAYS_MS) {
-    try {
-      return await attempt();
-    } catch (error) {
-      if (!RETRYABLE_CODES.has(String((error as NodeJS.ErrnoException).code))) {
-        throw error;
-      }
-    }
-
-    await delay(wait);
-  }
-
-  return attempt();
-};
+const retryWhileHeld = async <T>(attempt: () => Promise<T>): Promise<T> =>
+  retryAfter(attempt, FIRST_RETRY_DELAY_MS);
 
 /**
 Whether a failed call says there is no such file, rather than that it could not be reached.
 */
-export const isNoSuchPath = (error: unknown): boolean => {
-  const { code } = error as NodeJS.ErrnoException;
-  return code === "ENOENT" || code === "ENOTDIR";
-};
+const isNoSuchPath = (error: unknown): boolean => isErrorCode(error, "ENOENT", "ENOTDIR");
 
 // The file a path names, through any symlink: renaming onto a link replaces the link with a plain
 // file and leaves the file it named behind, stale. A path with nothing there yet stays as given.
@@ -134,14 +150,18 @@ const resolveWriteTarget = async (filePath: string): Promise<string> => {
   }
 };
 
+// The nine permission bits are the lowest of a file's mode; those above them say what kind of file
+// it is and how it runs.
+const PERMISSIONS_END = 0o1000;
+
 // The permissions a new version of the file must keep, or undefined when there is no file yet.
 const permissionsOf = async (filePath: string): Promise<number | undefined> => {
   try {
     const { mode } = await stat(filePath);
-    return mode & 0o777;
+    return mode % PERMISSIONS_END;
   } catch (error) {
     if (isNoSuchPath(error)) {
-      return;
+      return undefined;
     }
 
     throw error;
@@ -193,26 +213,27 @@ const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /**
 The board a file's bytes hold and the text they spell, or undefined when they hold anything else.
 */
-export const parseBoard = (bytes: Uint8Array): { sheets: unknown[]; text: string } | undefined => {
+const parseBoard = (bytes: Buffer): { sheets: unknown[]; text: string } | undefined => {
   try {
     const text = utf8.decode(bytes);
     const data = parseJsonText(text);
     return isBoardShaped(data) ? { sheets: data.sheets, text } : undefined;
   } catch {
-    return;
+    // Bytes that are not UTF-8, or text that is not JSON: no board.
+    return undefined;
   }
 };
 
-export const writeJsonAtomic = async (filePath: string, data: unknown): Promise<void> => {
+const writeJsonAtomic = async (filePath: string, data: unknown): Promise<void> => {
   await writeTextAtomic(filePath, formatJson(data));
 };
 
 /**
 Whether a call found the board file already there or had to write it from the template.
 */
-export type BoardFileState = "created" | "existing";
+type BoardFileState = "created" | "existing";
 
-export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState> => {
+const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState> => {
   if (existsSync(store.filePath)) {
     return "existing";
   }
@@ -232,7 +253,7 @@ const readRevision = async (filePath: string): Promise<{ bytes: Buffer; etag: st
   }
 };
 
-export const readBoardText = async (filePath: string): Promise<BoardRead> => {
+const readBoardText = async (filePath: string): Promise<BoardRead> => {
   const { bytes, etag } = await retryWhileHeld(async () => readRevision(filePath));
   const board = parseBoard(bytes);
   if (board === undefined) {
@@ -250,7 +271,7 @@ const writeTurns = new Map<string, Promise<unknown>>();
 Run `task` once every earlier task queued for the same file in this process has settled, so a
 read-modify-write of that file cannot interleave with another. Other processes are not held back.
 */
-export const serializeByFile = async <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
+const serializeByFile = async <T>(filePath: string, task: () => Promise<T>): Promise<T> => {
   const previous = writeTurns.get(filePath);
   const run = async (): Promise<T> => {
     await previous;
@@ -276,12 +297,13 @@ With `ifMatch`, the write happens only while the file still holds that revision;
 throws StaleBoardError, or MissingBoardError when the file is gone, and touches nothing. Any
 filesystem failure throws SaveFailedError. Returns the revision of the bytes written.
 */
-export const writeBoardTextAtomic = async (
+const writeBoardTextAtomic = async (
   filePath: string,
   text: string,
   ifMatch?: string,
 ): Promise<string> => {
-  const data = parseJsonText(text); // throws on malformed input -> 400, file untouched
+  // Throws on malformed input -> 400, file untouched
+  const data = parseJsonText(text);
   if (!isBoardShaped(data)) {
     throw new Error('board must be a JSON object with a "sheets" array');
   }
@@ -315,5 +337,29 @@ export const writeBoardTextAtomic = async (
   }
 };
 
-export const resolveBoardPath = (cwd: string, fileName: string): string =>
-  path.resolve(cwd, fileName);
+const resolveBoardPath = (cwd: string, fileName: string): string => path.resolve(cwd, fileName);
+
+export {
+  ensureBoardFile,
+  formatJson,
+  InvalidBoardError,
+  isErrorCode,
+  isNoSuchPath,
+  isRecord,
+  MissingBoardError,
+  parseBoard,
+  parseJsonText,
+  readBoardText,
+  resolveBoardPath,
+  retryWhileHeld,
+  SaveFailedError,
+  serializeByFile,
+  StaleBoardError,
+  writeBoardTextAtomic,
+  writeJsonAtomic,
+};
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export { isBoardShaped };
+export type { BoardFileState, BoardRead };

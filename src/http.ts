@@ -1,146 +1,93 @@
-import * as http from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { readdir, readFile, stat, writeFile } from "node:fs/promises";
-import * as os from "node:os";
+import { createServer } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { readdir, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import * as process from "node:process";
 
+import {
+  BodyTooLargeError,
+  HTTP_STATUS,
+  JSON_TYPE,
+  readRequestBody,
+  send,
+  sendJson,
+  sendJsonError,
+  sendText,
+} from "./http-messages.js";
+import {
+  listedActiveId,
+  ProjectListError,
+  readProjectOverviews,
+  readProjects,
+  updateProjects,
+} from "./project-list.js";
+import type { ActiveProject } from "./project-list.js";
 import { defaultTemplate } from "./template.js";
 import {
   findProjectEntry,
   openedPathTag,
   projectIdForPath,
   projectNameForDirectory,
-  readProjectRegistry,
   registerProject,
   resolveProjectRegistryPath,
   unregisterProject,
 } from "./projects.js";
 import {
-  type BoardFileState,
   formatJson,
   InvalidBoardError,
+  isErrorCode,
+  isRecord,
   MissingBoardError,
-  parseBoard,
   readBoardText,
   SaveFailedError,
   StaleBoardError,
   writeBoardTextAtomic,
 } from "./store.js";
+import type { BoardFileState, BoardRead } from "./store.js";
 import type {
   BrowseDirectory,
   BrowseResponse,
   BrowseRoot,
   ErrorResponse,
   ProjectCreateResponse,
-  ProjectEntry,
   ProjectListResponse,
-  ProjectOverview,
-  ProjectSummary,
 } from "./types.js";
 
-export interface GameplanServerOptions {
-  appHtml: string;
+interface GameplanServerOptions {
+  readonly appHtml: string;
   /**
   The board open at start. Launching the tool creates it; the server only ever reads it.
   */
-  filePath: string;
+  readonly filePath: string;
   /** Tests point this at a temp file; the CLI forwards its own optional flag, so undefined is a
   value the caller can legitimately pass and means "use the real per-user registry". */
-  registryPath?: string | undefined;
-}
-
-interface ActiveProject {
-  filePath: string;
-  id: string;
+  readonly registryPath?: string | undefined;
 }
 
 interface GameplanServerState {
-  active: ActiveProject;
-  launchPath: string;
-  registryPath: string;
+  /**
+  The board every tab shares. Asked for at the moment of use: any request may switch it.
+  */
+  readonly active: () => ActiveProject;
+  readonly appHtml: string;
+  readonly launchPath: string;
+  readonly registryPath: string;
+  readonly switchTo: (project: ActiveProject) => void;
 }
 
-interface NodeErrorWithCode extends Error {
-  code?: string;
-}
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
 
-const errorMessage = (error: unknown): string => {
-  return error instanceof Error ? error.message : String(error);
-};
-
-const send = (
-  response: ServerResponse,
-  code: number,
-  type: string,
-  body: string,
-  headers: Record<string, string> = {},
-): void => {
-  response.writeHead(code, { ...headers, "Cache-Control": "no-store", "Content-Type": type });
-  response.end(body);
-};
-
+const HTML_TYPE = "text/html; charset=utf-8";
 const PROJECT_HEADER = "Gameplan-Project";
 
-const sendJsonError = (response: ServerResponse, code: number, message: string): void => {
-  send(
-    response,
-    code,
-    "application/json",
-    JSON.stringify({ error: message } satisfies ErrorResponse),
-  );
-};
-
-/**
-The most a request body may hold. Far above any real board, and far below the string length at
-which collecting it would crash the process.
-*/
-const MAX_BODY_BYTES = 64 * 1024 * 1024;
-
-class BodyTooLargeError extends Error {
-  constructor() {
-    super("request body too large");
-  }
-}
-
-// Refuses a declared length over the cap before reading a byte, and an undeclared one (chunked) as
-// soon as the count passes it; what was collected is dropped either way.
-const readRequestBody = async (request: IncomingMessage): Promise<string> =>
-  new Promise((resolve, reject) => {
-    if (Number(request.headers["content-length"]) > MAX_BODY_BYTES) {
-      reject(new BodyTooLargeError());
-      return;
-    }
-
-    let chunks: Buffer[] = [];
-    let size = 0;
-    const onData = (chunk: Buffer): void => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        request.off("data", onData);
-        chunks = [];
-        reject(new BodyTooLargeError());
-        return;
-      }
-
-      chunks.push(chunk);
-    };
-    request.on("data", onData);
-    request.on("end", () => {
-      resolve(Buffer.concat(chunks).toString("utf8"));
-    });
-    request.on("error", (error: Error) => {
-      reject(error);
-    });
-  });
-
-const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/v;
 
 // The server listens on 127.0.0.1, but a page served from any other name whose DNS is rebound to
 // 127.0.0.1 counts as same-origin to the browser, and could then read and overwrite the board.
 // The Host header is the one thing that still names the origin, so require a loopback one.
 const isLoopbackHost = (host: string | undefined): boolean =>
-  host !== undefined && LOOPBACK_HOST.test(host);
+  host !== undefined && LOOPBACK_HOST.test(host.toLowerCase());
 
 // A same-origin fetch from the served page sends no Origin, or a loopback one; anything else is a
 // cross-site caller. Node folds repeated Origin headers into one comma-joined string, which is not
@@ -151,7 +98,8 @@ const isLoopbackOrigin = (origin: string | undefined): boolean => {
   }
 
   try {
-    return isLoopbackHost(new URL(origin).host);
+    const { host } = new URL(origin);
+    return isLoopbackHost(host);
   } catch {
     return false;
   }
@@ -164,103 +112,29 @@ const hasJsonContentType = (request: IncomingMessage): boolean => {
   }
 
   const [mediaType] = contentType.split(";", 1);
-  return mediaType?.trim().toLowerCase() === "application/json";
+  return mediaType?.trim().toLowerCase() === JSON_TYPE;
 };
 
 const parseJsonBody = (body: string): unknown => JSON.parse(body) as unknown;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isUnknownArray = (value: unknown): value is unknown[] => Array.isArray(value);
-
-const isErrorCode = (error: unknown, code: string): error is NodeErrorWithCode =>
-  error instanceof Error && (error as NodeErrorWithCode).code === code;
+type FileStatus = Awaited<ReturnType<typeof stat>>;
 
 // ENOTDIR and ENAMETOOLONG say no such path can exist, the same as ENOENT. A refused stat() answers
 // a named error: the system's message would hand the client raw errno text.
-const statIfExists = async (
-  targetPath: string,
-): Promise<Awaited<ReturnType<typeof stat>> | undefined> => {
+const statIfExists = async (targetPath: string): Promise<FileStatus | undefined> => {
   try {
     return await stat(targetPath);
   } catch (error) {
-    if (
-      isErrorCode(error, "ENOENT") ||
-      isErrorCode(error, "ENOTDIR") ||
-      isErrorCode(error, "ENAMETOOLONG")
-    ) {
-      return;
+    if (isErrorCode(error, "ENOENT", "ENOTDIR", "ENAMETOOLONG")) {
+      return undefined;
     }
 
-    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+    if (isErrorCode(error, "EACCES", "EPERM")) {
       throw new Error("dir is unreadable", { cause: error });
     }
 
     throw error;
   }
-};
-
-// A file that cannot be read at all counts as missing; one that reads but holds no board, invalid.
-const readProjectSummary = async (filePath: string): Promise<ProjectSummary> => {
-  let bytes: Buffer;
-  try {
-    bytes = await readFile(filePath);
-  } catch {
-    return { invalid: false, items: 0, missing: true, sheets: 0 };
-  }
-
-  const board = parseBoard(bytes);
-  if (board === undefined) {
-    return { invalid: true, items: 0, missing: false, sheets: 0 };
-  }
-
-  let items = 0;
-  for (const sheet of board.sheets) {
-    const rowsValue = isRecord(sheet) ? sheet["rows"] : undefined;
-    if (isUnknownArray(rowsValue)) {
-      items += rowsValue.length;
-    }
-  }
-
-  return { invalid: false, items, missing: false, sheets: board.sheets.length };
-};
-
-/**
-The project list is there and cannot be read or written. Answered by name on every route: an empty
-list would tell the user their projects are gone, and the system's message names a local path.
-*/
-class ProjectListError extends Error {
-  constructor(verb: "read" | "update", cause: unknown) {
-    super(`could not ${verb} the project list`, { cause });
-  }
-}
-
-const readProjects = async (registryPath: string): Promise<ProjectEntry[]> => {
-  try {
-    const { projects } = await readProjectRegistry(registryPath);
-    return projects;
-  } catch (error) {
-    throw new ProjectListError("read", error);
-  }
-};
-
-const updateProjects = async <T>(update: Promise<T>): Promise<T> => {
-  try {
-    return await update;
-  } catch (error) {
-    throw new ProjectListError("update", error);
-  }
-};
-
-const readProjectOverviews = async (registryPath: string): Promise<ProjectOverview[]> => {
-  const projects = await readProjects(registryPath);
-  return Promise.all(
-    projects.map(async (project) => ({
-      ...project,
-      ...(await readProjectSummary(project.path)),
-    })),
-  );
 };
 
 const isDirectoryPath = async (target: string): Promise<boolean> => {
@@ -273,32 +147,21 @@ const isDirectoryPath = async (target: string): Promise<boolean> => {
   }
 };
 
-// Where the folder picker starts: beside the open board, or as near to it as still exists -- the
-// picker is how a user finds a project whose folder was moved. A drive that is gone has no such
-// folder, so the picker then starts at home.
-const nearestDirectory = async (filePath: string): Promise<string> => {
-  let directory = path.dirname(filePath);
-  while (!(await isDirectoryPath(directory))) {
-    const parent = path.dirname(directory);
-    if (parent === directory) {
-      return os.homedir();
-    }
-
-    directory = parent;
+// Where the folder picker starts: the folder of the open board, or the nearest one above it that
+// still exists -- the picker is how a user finds a project whose folder was moved. A drive that is
+// gone has no such folder, so the picker then starts at home.
+const nearestDirectory = async (directory: string): Promise<string> => {
+  if (await isDirectoryPath(directory)) {
+    return directory;
   }
 
-  return directory;
+  const parent = path.dirname(directory);
+  return parent === directory ? os.homedir() : nearestDirectory(parent);
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const readBrowseTarget = async (
-  requestUrl: string,
-  active: ActiveProject,
-): Promise<string> => {
+const readBrowseTarget = async (requestUrl: string, active: ActiveProject): Promise<string> => {
   if (!requestUrl.includes("?")) {
-    return nearestDirectory(active.filePath);
+    return nearestDirectory(path.dirname(active.filePath));
   }
 
   const browseUrl = new URL(requestUrl, "http://127.0.0.1");
@@ -346,16 +209,20 @@ const readBrowseEntry = async (
   try {
     const entry = await stat(entryPath);
     if (!entry.isDirectory()) {
-      return;
+      return undefined;
     }
   } catch {
-    return;
+    return undefined;
   }
 
-  return { hasBoard: await hasBoardFile(entryPath), name, path: entryPath };
+  const hasBoard = await hasBoardFile(entryPath);
+  return { hasBoard, name, path: entryPath };
 };
 
-const compareBrowseEntries = (left: BrowseDirectory, right: BrowseDirectory): number =>
+const compareBrowseEntries = (
+  left: Readonly<BrowseDirectory>,
+  right: Readonly<BrowseDirectory>,
+): number =>
   left.name.toLowerCase().localeCompare(right.name.toLowerCase()) ||
   left.name.localeCompare(right.name);
 
@@ -364,14 +231,14 @@ const readBrowseEntries = async (directory: string): Promise<BrowseDirectory[]> 
   try {
     names = await readdir(directory);
   } catch (error) {
-    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+    if (isErrorCode(error, "EACCES", "EPERM")) {
       throw new Error("dir is unreadable", { cause: error });
     }
 
     throw error;
   }
 
-  const entries = await Promise.all(names.map((name) => readBrowseEntry(directory, name)));
+  const entries = await Promise.all(names.map(async (name) => readBrowseEntry(directory, name)));
   const directories = entries.filter((entry): entry is BrowseDirectory => entry !== undefined);
   directories.sort(compareBrowseEntries);
   return directories;
@@ -382,9 +249,8 @@ Quick-jump targets for the folder picker: the drives on Windows, root and home e
 
 The platform and the existence check are arguments rather than read from `process` and `fs` here,
 because the drive scan can never execute on the machine that tests it. Exported for that reason.
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export const browseRootsFor = async (
+const browseRootsFor = async (
   platform: NodeJS.Platform,
   isDirectory: (target: string) => Promise<boolean> = isDirectoryPath,
   homedir: string = os.homedir(),
@@ -396,15 +262,12 @@ export const browseRootsFor = async (
     ];
   }
 
-  const roots: BrowseRoot[] = [];
-  for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-    const root = `${letter}:\\`;
-    if (await isDirectory(root)) {
-      roots.push({ name: root, path: root });
-    }
-  }
-
-  return roots;
+  // Asked all at once, so drives that are slow to answer are waited for together, not in turn.
+  const drives = Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (letter) => `${letter}:\\`);
+  const found = await Promise.all(drives.map(async (drive) => isDirectory(drive)));
+  return drives
+    .filter((_, index) => found[index] === true)
+    .map((drive) => ({ name: drive, path: drive }));
 };
 
 const readBrowseRoots = async (): Promise<BrowseRoot[]> => browseRootsFor(process.platform);
@@ -414,7 +277,7 @@ const readBrowseResponse = async (
   active: ActiveProject,
 ): Promise<BrowseResponse> => {
   const directory = await readBrowseTarget(requestUrl, active);
-  const root = path.parse(directory).root;
+  const { root } = path.parse(directory);
   return {
     dirs: await readBrowseEntries(directory),
     // eslint-disable-next-line unicorn/no-null -- JSON wire value: the browse reply must carry "parent": null at a root (C1)
@@ -425,10 +288,7 @@ const readBrowseResponse = async (
   };
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const readProjectDirectory = async (body: unknown): Promise<string> => {
+const readProjectDirectory = async (body: unknown): Promise<string> => {
   const directoryValue = isRecord(body) ? body["dir"] : undefined;
   if (typeof directoryValue !== "string" || directoryValue.length === 0) {
     throw new Error("dir must be a non-empty string");
@@ -472,7 +332,7 @@ const createBoardIfMissing = async (
     }
 
     // The system's message names the board's full path; the reply carries a named error instead.
-    if (isErrorCode(error, "EACCES") || isErrorCode(error, "EPERM")) {
+    if (isErrorCode(error, "EACCES", "EPERM")) {
       throw new Error("dir is not writable", { cause: error });
     }
 
@@ -481,16 +341,16 @@ const createBoardIfMissing = async (
 };
 
 interface RouteContext {
-  request: IncomingMessage;
-  requestUrl: string;
-  response: ServerResponse;
-  state: GameplanServerState;
+  readonly request: IncomingMessage;
+  readonly requestUrl: string;
+  readonly response: ServerResponse;
+  readonly state: GameplanServerState;
 }
 
 type RouteHandler = (context: RouteContext) => Promise<void>;
 
 interface BodyRouteContext extends RouteContext {
-  body: string;
+  readonly body: string;
 }
 
 type BodyRouteHandler = (context: BodyRouteContext) => Promise<void>;
@@ -501,7 +361,7 @@ const requireJson =
   (handler: BodyRouteHandler): RouteHandler =>
   async (context) => {
     if (!hasJsonContentType(context.request)) {
-      send(context.response, 415, "text/plain", "unsupported media type");
+      sendText(context.response, HTTP_STATUS.unsupportedMediaType, "unsupported media type");
       return;
     }
 
@@ -514,13 +374,12 @@ const requireJson =
       }
 
       // Close rather than drain whatever the client is still sending.
-      send(
-        context.response,
-        413,
-        "application/json",
-        JSON.stringify({ error: error.message } satisfies ErrorResponse),
-        { Connection: "close" },
-      );
+      send(context.response, {
+        body: JSON.stringify({ error: error.message } satisfies ErrorResponse),
+        headers: { Connection: "close" },
+        status: HTTP_STATUS.contentTooLarge,
+        type: JSON_TYPE,
+      });
       return;
     }
 
@@ -533,35 +392,20 @@ const readBodyId = ({ body: text, response }: BodyRouteContext): string | undefi
   try {
     body = parseJsonBody(text);
   } catch (error) {
-    sendJsonError(response, 400, errorMessage(error));
-    return;
+    sendJsonError(response, HTTP_STATUS.badRequest, errorMessage(error));
+    return undefined;
   }
 
   const bodyId = isRecord(body) ? body["id"] : undefined;
   return typeof bodyId === "string" ? bodyId : "";
 };
 
-// The open board's id as the registry lists it. At launch the id is derived from the path, but an
-// entry stored before ids came from the normalized path keeps its own, so it is found by path. The
-// open id picks among entries for this one board; it may also belong to an entry for another.
-const listedActiveId = (projects: readonly ProjectEntry[], active: ActiveProject): string => {
-  const sameId = projects.filter((project) => project.id === active.id);
-  const listed =
-    findProjectEntry(sameId, active.filePath) ?? findProjectEntry(projects, active.filePath);
-  return listed?.id ?? active.id;
-};
-
 const sendProjectList = async ({ response, state }: RouteContext): Promise<void> => {
   const projects = await readProjectOverviews(state.registryPath);
-  send(
-    response,
-    200,
-    "application/json",
-    JSON.stringify({
-      activeId: listedActiveId(projects, state.active),
-      projects,
-    } satisfies ProjectListResponse),
-  );
+  sendJson(response, HTTP_STATUS.ok, {
+    activeId: listedActiveId(projects, state.active()),
+    projects,
+  } satisfies ProjectListResponse);
 };
 
 // The page asks again every few seconds with the revision it holds, so an unchanged board answers
@@ -569,35 +413,30 @@ const sendProjectList = async ({ response, state }: RouteContext): Promise<void>
 // another project must not take this one for a newer revision of its own.
 const readData: RouteHandler = async ({ request, response, state }) => {
   // Taken once: another tab can switch the project while the file is being read.
-  const { filePath } = state.active;
-  let board: Awaited<ReturnType<typeof readBoardText>>;
+  const { filePath } = state.active();
+  let board: BoardRead;
   try {
     board = await readBoardText(filePath);
   } catch (error) {
     if (error instanceof MissingBoardError) {
-      sendJsonError(response, 404, error.message);
+      sendJsonError(response, HTTP_STATUS.notFound, error.message);
     } else if (error instanceof InvalidBoardError) {
-      sendJsonError(response, 422, error.message);
+      sendJsonError(response, HTTP_STATUS.unprocessable, error.message);
     } else {
       // The system's message can name the board's full path.
-      sendJsonError(response, 500, "could not read the board");
+      sendJsonError(response, HTTP_STATUS.serverError, "could not read the board");
     }
 
     return;
   }
 
-  const headers = {
-    ETag: board.etag,
-    [PROJECT_HEADER]: openedPathTag(filePath),
-  };
   const isUnchanged = request.headers["if-none-match"] === board.etag;
-  send(
-    response,
-    isUnchanged ? 304 : 200,
-    "application/json",
-    isUnchanged ? "" : board.text,
-    headers,
-  );
+  send(response, {
+    body: isUnchanged ? "" : board.text,
+    headers: { ETag: board.etag, [PROJECT_HEADER]: openedPathTag(filePath) },
+    status: isUnchanged ? HTTP_STATUS.notModified : HTTP_STATUS.ok,
+    type: JSON_TYPE,
+  });
 };
 
 // If-Match is optional so scripts that PUT a board keep working; the page always sends it. The
@@ -605,29 +444,31 @@ const readData: RouteHandler = async ({ request, response, state }) => {
 // was switched away from meanwhile fails the check instead of landing in the wrong board.
 const writeData: BodyRouteHandler = async ({ body, request, response, state }) => {
   try {
-    const etag = await writeBoardTextAtomic(
-      state.active.filePath,
-      body,
-      request.headers["if-match"],
-    );
-    send(response, 200, "application/json", '{"ok":true}', { ETag: etag });
+    const { filePath } = state.active();
+    const etag = await writeBoardTextAtomic(filePath, body, request.headers["if-match"]);
+    send(response, {
+      body: '{"ok":true}',
+      headers: { ETag: etag },
+      status: HTTP_STATUS.ok,
+      type: JSON_TYPE,
+    });
   } catch (error) {
     if (error instanceof StaleBoardError) {
-      sendJsonError(response, 412, error.message);
+      sendJsonError(response, HTTP_STATUS.preconditionFailed, error.message);
       return;
     }
 
     if (error instanceof MissingBoardError) {
-      sendJsonError(response, 404, error.message);
+      sendJsonError(response, HTTP_STATUS.notFound, error.message);
       return;
     }
 
     if (error instanceof SaveFailedError) {
-      sendJsonError(response, 500, error.message);
+      sendJsonError(response, HTTP_STATUS.serverError, error.message);
       return;
     }
 
-    send(response, 400, "application/json", JSON.stringify({ error: errorMessage(error) }));
+    sendJsonError(response, HTTP_STATUS.badRequest, errorMessage(error));
   }
 };
 
@@ -636,14 +477,10 @@ const writeData: BodyRouteHandler = async ({ body, request, response, state }) =
 // contents and no non-directory filenames.
 const browse: RouteHandler = async ({ requestUrl, response, state }) => {
   try {
-    send(
-      response,
-      200,
-      "application/json",
-      JSON.stringify(await readBrowseResponse(requestUrl, state.active)),
-    );
+    const reply = await readBrowseResponse(requestUrl, state.active());
+    sendJson(response, HTTP_STATUS.ok, reply);
   } catch (error) {
-    sendJsonError(response, 400, errorMessage(error));
+    sendJsonError(response, HTTP_STATUS.badRequest, errorMessage(error));
   }
 };
 
@@ -657,14 +494,10 @@ const addProject: BodyRouteHandler = async ({ body, response, state }) => {
     const name = projectNameForDirectory(directory);
     const wasCreated = (await createBoardIfMissing(filePath, name)) === "created";
     const project = await updateProjects(registerProject(filePath, state.registryPath));
-    send(
-      response,
-      200,
-      "application/json",
-      JSON.stringify({ ...project, created: wasCreated } satisfies ProjectCreateResponse),
-    );
+    const reply: ProjectCreateResponse = { ...project, created: wasCreated };
+    sendJson(response, HTTP_STATUS.ok, reply);
   } catch (error) {
-    sendJsonError(response, 400, errorMessage(error));
+    sendJsonError(response, HTTP_STATUS.badRequest, errorMessage(error));
   }
 };
 
@@ -678,15 +511,15 @@ const switchProject: BodyRouteHandler = async (context) => {
   const projects = await readProjects(state.registryPath);
   const project = projects.find((entry) => entry.id === id);
   if (project === undefined) {
-    sendJsonError(response, 404, "unknown project");
+    sendJsonError(response, HTTP_STATUS.notFound, "unknown project");
     return;
   }
 
   // The board open at start keeps the path it was started with. The list may spell that path
   // another way, and a tab that has the board open would take it for a different project.
   const isLaunchBoard = findProjectEntry([project], state.launchPath) !== undefined;
-  state.active = { filePath: isLaunchBoard ? state.launchPath : project.path, id: project.id };
-  send(response, 200, "application/json", JSON.stringify({ activeId: project.id }));
+  state.switchTo({ filePath: isLaunchBoard ? state.launchPath : project.path, id: project.id });
+  sendJson(response, HTTP_STATUS.ok, { activeId: project.id });
 };
 
 const removeProject: BodyRouteHandler = async (context) => {
@@ -699,15 +532,15 @@ const removeProject: BodyRouteHandler = async (context) => {
   // Dropping the board that is open would leave the header naming a project the switcher no
   // longer lists, and nothing to switch back to. Make them move off it first.
   const projects = await readProjects(state.registryPath);
-  if (id === listedActiveId(projects, state.active)) {
-    sendJsonError(response, 400, "cannot remove the project that is open");
+  if (id === listedActiveId(projects, state.active())) {
+    sendJsonError(response, HTTP_STATUS.badRequest, "cannot remove the project that is open");
     return;
   }
 
   // This forgets the bookmark. The board file is the user's plan and is never touched.
   const removed = await updateProjects(unregisterProject(id, state.registryPath));
   if (removed === undefined) {
-    sendJsonError(response, 404, "unknown project");
+    sendJsonError(response, HTTP_STATUS.notFound, "unknown project");
     return;
   }
 
@@ -730,58 +563,69 @@ const routeKey = (requestUrl: string, method = ""): string => {
   return `${method} ${routePath}`;
 };
 
-const handleRequest = async (
-  request: IncomingMessage,
-  response: ServerResponse,
-  options: GameplanServerOptions,
-  state: GameplanServerState,
-): Promise<void> => {
-  const requestUrl = request.url ?? "/";
+// Refuses a caller from elsewhere, then hands the request to its route.
+const answer = async (context: RouteContext): Promise<void> => {
+  const { request, requestUrl, response, state } = context;
+  if (!isLoopbackHost(request.headers.host)) {
+    sendText(response, HTTP_STATUS.forbidden, "forbidden");
+    return;
+  }
 
+  // Origin is not the main boundary, but rejecting non-loopback origins blocks browser-originated
+  // cross-site requests that still manage to name a loopback Host.
+  if (!isLoopbackOrigin(request.headers.origin)) {
+    sendText(response, HTTP_STATUS.forbidden, "forbidden");
+    return;
+  }
+
+  if (requestUrl === "/" || requestUrl.startsWith("/?")) {
+    send(response, { body: state.appHtml, status: HTTP_STATUS.ok, type: HTML_TYPE });
+    return;
+  }
+
+  const handler = ROUTES.get(routeKey(requestUrl, request.method));
+  if (handler === undefined) {
+    sendText(response, HTTP_STATUS.notFound, "not found");
+    return;
+  }
+
+  await handler(context);
+};
+
+const handleRequest = async (context: RouteContext): Promise<void> => {
   try {
-    if (!isLoopbackHost(request.headers.host)) {
-      send(response, 403, "text/plain", "forbidden");
-      return;
-    }
-
-    // Origin is not the main boundary, but rejecting non-loopback origins blocks browser-originated
-    // cross-site requests that still manage to name a loopback Host.
-    if (!isLoopbackOrigin(request.headers.origin)) {
-      send(response, 403, "text/plain", "forbidden");
-      return;
-    }
-
-    if (requestUrl === "/" || requestUrl.startsWith("/?")) {
-      send(response, 200, "text/html; charset=utf-8", options.appHtml);
-      return;
-    }
-
-    const handler = ROUTES.get(routeKey(requestUrl, request.method));
-    if (handler === undefined) {
-      send(response, 404, "text/plain", "not found");
-      return;
-    }
-
-    await handler({ request, requestUrl, response, state });
+    await answer(context);
   } catch (error) {
     if (error instanceof ProjectListError) {
-      sendJsonError(response, 500, error.message);
+      sendJsonError(context.response, HTTP_STATUS.serverError, error.message);
       return;
     }
 
-    send(response, 500, "text/plain", errorMessage(error));
+    sendText(context.response, HTTP_STATUS.serverError, errorMessage(error));
   }
 };
 
-export const createGameplanServer = (options: GameplanServerOptions): http.Server => {
-  const activePath = path.resolve(options.filePath);
+const createGameplanServer = (options: GameplanServerOptions): Server => {
+  const filePath = path.resolve(options.filePath);
+  let active: ActiveProject = { filePath, id: projectIdForPath(filePath) };
   const state: GameplanServerState = {
-    active: { filePath: activePath, id: projectIdForPath(activePath) },
-    launchPath: activePath,
+    active: () => active,
+    appHtml: options.appHtml,
+    launchPath: filePath,
     registryPath: options.registryPath ?? resolveProjectRegistryPath(),
+    switchTo: (project) => {
+      active = project;
+    },
   };
 
-  return http.createServer((request, response) => {
-    void handleRequest(request, response, options, state);
+  return createServer((request, response) => {
+    const requestUrl = request.url ?? "/";
+    void handleRequest({ request, requestUrl, response, state });
   });
 };
+
+export { createGameplanServer };
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export { browseRootsFor, readBrowseTarget, readProjectDirectory };

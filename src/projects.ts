@@ -1,11 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
-import * as os from "node:os";
+import os from "node:os";
 import path from "node:path";
 
 import {
+  isErrorCode,
   isNoSuchPath,
+  isRecord,
   parseJsonText,
   retryWhileHeld,
   serializeByFile,
@@ -13,21 +15,18 @@ import {
 } from "./store.js";
 import type { ProjectEntry } from "./types.js";
 
-export interface ProjectRegistry {
-  version: 1;
-  projects: ProjectEntry[];
+interface ProjectRegistry {
+  readonly version: 1;
+  readonly projects: readonly ProjectEntry[];
 }
 
-export interface ProjectRegistryPathOptions {
-  env?: NodeJS.ProcessEnv;
-  homedir?: string;
-  platform?: NodeJS.Platform;
+interface ProjectRegistryPathOptions {
+  readonly env?: Readonly<NodeJS.ProcessEnv>;
+  readonly homedir?: string;
+  readonly platform?: NodeJS.Platform;
 }
 
 const emptyRegistry = (): ProjectRegistry => ({ projects: [], version: 1 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isProjectEntry = (value: unknown): value is ProjectEntry =>
   isRecord(value) &&
@@ -41,7 +40,7 @@ const isProjectRegistry = (value: unknown): value is ProjectRegistry =>
   Array.isArray(value["projects"]) &&
   value["projects"].every(isProjectEntry);
 
-export const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): string => {
+const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): string => {
   const environment = options.env ?? process.env;
   const homedir = options.homedir ?? os.homedir();
   const platform = options.platform ?? process.platform;
@@ -79,27 +78,28 @@ const projectKeyForPath = (filePath: string, platform: NodeJS.Platform): string 
   return platform === "win32" ? key.toLowerCase() : key;
 };
 
-const shortHash = (text: string): string =>
-  createHash("sha256").update(text).digest("hex").slice(0, 16);
+// A project id is this many hex digits.
+const ID_LENGTH = 16;
+const HEX_DIGITS_PER_BYTE = 2;
 
-export const projectIdForPath = (
-  filePath: string,
-  platform: NodeJS.Platform = process.platform,
-): string => shortHash(projectKeyForPath(filePath, platform));
+const shortHash = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, ID_LENGTH);
+
+const projectIdForPath = (filePath: string, platform: NodeJS.Platform = process.platform): string =>
+  shortHash(projectKeyForPath(filePath, platform));
 
 /**
 Names a board by its folder, however that is spelled, and its file name there. Not by the file that
 name leads to: an editor that saves by replacing the file turns a symlinked board into a plain one,
 and it is still the same project.
 */
-export const openedPathTag = (
-  filePath: string,
-  platform: NodeJS.Platform = process.platform,
-): string => {
+const openedPathTag = (filePath: string, platform: NodeJS.Platform = process.platform): string => {
   const { base, dir } = path.parse(path.resolve(filePath));
   const name = platform === "win32" ? base.toLowerCase() : base;
   return shortHash(path.join(projectKeyForPath(dir, platform), name));
 };
+
+const NO_FILE_NUMBER = 0n;
 
 // The file itself, whatever path leads to it. A Windows folder seen from WSL ignores case although
 // the platform does not, so its spellings differ in path and agree only here. Undefined when there
@@ -107,9 +107,10 @@ export const openedPathTag = (
 const fileIdentity = (filePath: string): string | undefined => {
   try {
     const { dev, ino } = statSync(filePath, { bigint: true });
-    return ino === 0n ? undefined : `${String(dev)}:${String(ino)}`;
+    return ino === NO_FILE_NUMBER ? undefined : `${String(dev)}:${String(ino)}`;
   } catch {
-    return;
+    // No file there, or none that can be looked at.
+    return undefined;
   }
 };
 
@@ -118,7 +119,7 @@ The entry for a board however its path is spelled: the one whose path leads to t
 the one that is the same file. An entry keeps the id it was stored with, and its path may lead to
 another board by now, so the id decides only for an entry whose own path is gone.
 */
-export const findProjectEntry = <T extends ProjectEntry>(
+const findProjectEntry = <T extends ProjectEntry>(
   projects: readonly T[],
   filePath: string,
   platform: NodeJS.Platform = process.platform,
@@ -141,13 +142,10 @@ export const findProjectEntry = <T extends ProjectEntry>(
 What a project in this folder is called: the folder's name, or its path at the root of a drive,
 which has no name.
 */
-export const projectNameForDirectory = (directory: string): string =>
+const projectNameForDirectory = (directory: string): string =>
   path.basename(directory) || directory;
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const projectNameForPath = (filePath: string): string =>
+const projectNameForPath = (filePath: string): string =>
   projectNameForDirectory(path.dirname(path.resolve(filePath)));
 
 const parseRegistry = (text: string): ProjectRegistry | undefined => {
@@ -155,7 +153,8 @@ const parseRegistry = (text: string): ProjectRegistry | undefined => {
     const data = parseJsonText(text);
     return isProjectRegistry(data) ? data : undefined;
   } catch {
-    return;
+    // Text that is not JSON holds no list.
+    return undefined;
   }
 };
 
@@ -164,14 +163,15 @@ Move a registry that holds no readable list out of the way, so the next write ca
 The bookmarks in it may still be worth recovering by hand.
 */
 const keepUnreadableRegistry = async (registryPath: string): Promise<void> => {
-  const stamp = new Date().toISOString().replaceAll(/[-:]|\.\d+/gu, "");
+  const now = new Date();
+  const stamp = now.toISOString().replaceAll(/[\-:]|\.\d+/gv, "");
   // Unique, since two can be kept within one second and a rename replaces what has the name.
   const keptPath = `${registryPath}.corrupt-${stamp}-${randomUUID()}`;
   try {
     await rename(registryPath, keptPath);
   } catch (error) {
     // Another process moved it first; anything else must not end in the file being written over.
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    if (isErrorCode(error, "ENOENT")) {
       return;
     }
 
@@ -211,15 +211,12 @@ const loadRegistry = async (registryPath: string): Promise<ProjectRegistry> => {
 The project list, or an error when there is one that cannot be read. Queued like the changes to it:
 a read may move an unreadable list aside, and must not take a list just written for that one.
 */
-export const readProjectRegistry = async (
-  registryPath = resolveProjectRegistryPath(),
-): Promise<ProjectRegistry> =>
-  serializeByFile(registryPath, async () => loadRegistry(registryPath));
+const readProjectRegistry = async (registryPath?: string): Promise<ProjectRegistry> => {
+  const target = registryPath ?? resolveProjectRegistryPath();
+  return serializeByFile(target, async () => loadRegistry(target));
+};
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const writeProjectRegistry = async (
+const writeProjectRegistry = async (
   registryPath: string,
   registry: ProjectRegistry,
 ): Promise<void> => {
@@ -238,19 +235,18 @@ Returns the entry it forgot, or undefined when no entry had that id.
 Changes to one registry are queued in this process, so two at once cannot write over each other's
 entry; another process changing the same registry at the same moment still can.
 */
-export const unregisterProject = async (
+const unregisterProject = async (
   id: string,
   registryPath = resolveProjectRegistryPath(),
 ): Promise<ProjectEntry | undefined> =>
   serializeByFile(registryPath, async () => {
     const registry = await loadRegistry(registryPath);
     const removed = registry.projects.find((project) => project.id === id);
-    if (removed === undefined) {
-      return;
+    if (removed !== undefined) {
+      const projects = registry.projects.filter((project) => project.id !== id);
+      await writeProjectRegistry(registryPath, { projects, version: 1 });
     }
 
-    const projects = registry.projects.filter((project) => project.id !== id);
-    await writeProjectRegistry(registryPath, { projects, version: 1 });
     return removed;
   });
 
@@ -259,7 +255,7 @@ Bookmark a board, or return its entry when it already has one under any spelling
 entry whose own path is gone takes the path given, or the board could not be opened from it.
 Queued like unregisterProject.
 */
-export const registerProject = async (
+const registerProject = async (
   filePath: string,
   registryPath = resolveProjectRegistryPath(),
   platform: NodeJS.Platform = process.platform,
@@ -277,7 +273,9 @@ export const registerProject = async (
     // still hold the one this path would get.
     const pathId = projectIdForPath(absolutePath, platform);
     const isTaken = projects.some((project) => project.id === pathId);
-    const id = existing?.id ?? (isTaken ? randomBytes(8).toString("hex") : pathId);
+    const id =
+      existing?.id ??
+      (isTaken ? randomBytes(ID_LENGTH / HEX_DIGITS_PER_BYTE).toString("hex") : pathId);
     const entry = { id, name, path: absolutePath };
     await writeProjectRegistry(registryPath, {
       projects:
@@ -289,3 +287,22 @@ export const registerProject = async (
     return entry;
   });
 };
+
+export {
+  findProjectEntry,
+  openedPathTag,
+  projectIdForPath,
+  projectNameForDirectory,
+  readProjectRegistry,
+  registerProject,
+  resolveProjectRegistryPath,
+  unregisterProject,
+};
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export { projectNameForPath, writeProjectRegistry };
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export type { ProjectRegistry };

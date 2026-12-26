@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { checked, hasScripts, isString, listOf, parseChecked, shapeOf } from "./shapes.js";
+
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 describe("browser build", () => {
@@ -45,7 +47,7 @@ describe("browser build", () => {
     expect(html).not.toContain("@inline");
   });
 
-  // esbuild writes a \n inside a template literal as a real line break; indenting the script
+  // Esbuild writes a \n inside a template literal as a real line break; indenting the script
   // would put spaces into text the user reads.
   it("keeps multi-line text in the script exactly as written", () => {
     expect.hasAssertions();
@@ -64,13 +66,18 @@ describe("browser build", () => {
   });
 });
 
+const isPackedFile = shapeOf<{ path: string }>({ path: isString });
+const arePackReports = listOf(
+  shapeOf<{ files: { path: string }[] }>({ files: listOf(isPackedFile) }),
+);
+
 // Every relative module a shipped script imports, as a path inside the package.
 const relativeImports = (packageDirectory: string, file: string): string[] =>
   Array.from(
     readFileSync(path.join(packageDirectory, file), "utf8").matchAll(
-      /(?:from|import) "(\.{1,2}\/[^"]+)"/g,
+      /(?:from|import) "(?<target>\.{1,2}\/[^"]+)"/gv,
     ),
-    (match) => path.posix.join(path.posix.dirname(file), match[1] ?? ""),
+    (match) => path.posix.join(path.posix.dirname(file), match.groups?.["target"] ?? ""),
   );
 
 describe("server build and package", () => {
@@ -112,11 +119,10 @@ describe("server build and package", () => {
   it("builds before it packs", () => {
     expect.hasAssertions();
 
-    const manifest = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
-      scripts: Record<string, string>;
-    };
+    const manifest = readFileSync(path.join(ROOT, "package.json"), "utf8");
+    const { scripts } = parseChecked(manifest, hasScripts, "a package with scripts");
 
-    expect(manifest.scripts["prepack"]).toBe("npm run build");
+    expect(scripts["prepack"]).toBe("npm run build");
   });
 
   // Packs a copy that also holds every artifact a local build or a run can leave behind.
@@ -161,10 +167,9 @@ describe("server build and package", () => {
 
     expect(pack.status).toBe(0);
 
-    // npm 10 prints a list of reports, npm 12 an object keyed by package name.
-    const reports = Object.values(
-      JSON.parse(pack.stdout) as Record<string, { files: { path: string }[] }>,
-    );
+    // The reports come as a list from npm 10, and as an object keyed by package name from npm 12.
+    const printed: unknown = JSON.parse(pack.stdout);
+    const reports = checked(Object.values(printed ?? {}), arePackReports, "pack reports");
     const shipped = reports.flatMap((report) => report.files.map((file) => file.path));
 
     expect(new Set(shipped)).toStrictEqual(
@@ -174,7 +179,9 @@ describe("server build and package", () => {
         "dist/app.html",
         "dist/cli-runtime.js",
         "dist/cli.js",
+        "dist/http-messages.js",
         "dist/http.js",
+        "dist/project-list.js",
         "dist/projects.js",
         "dist/store.js",
         "dist/template.js",
@@ -197,7 +204,10 @@ describe("executable build", () => {
     expect.hasAssertions();
 
     const script = readFileSync(path.join(ROOT, "scripts", "build-sea.mjs"), "utf8");
-    const spawned = Array.from(script.matchAll(/\brun\(([^,\s]+),/g), (match) => match[1]);
+    const spawned = Array.from(
+      script.matchAll(/\brun\((?<command>[^\s,]+),/gv),
+      (match) => match.groups?.["command"],
+    );
 
     expect(spawned.length).toBeGreaterThan(0);
     expect(spawned.filter((command) => command !== "process.execPath")).toStrictEqual([]);

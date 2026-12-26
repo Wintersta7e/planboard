@@ -2,19 +2,16 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
-import type * as http from "node:http";
+import type { Server } from "node:http";
 // The default export is the live process object; a namespace import's properties are read-only,
 // and the entry sets process.exitCode.
 import process from "node:process";
 
 import { createGameplanServer } from "./http.js";
 import { projectNameForDirectory, registerProject } from "./projects.js";
-import { ensureBoardFile, resolveBoardPath } from "./store.js";
+import { ensureBoardFile, isErrorCode, resolveBoardPath } from "./store.js";
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export interface ParsedArguments {
+interface ParsedArguments {
   fileName: string;
   help: boolean;
   noOpen: boolean;
@@ -25,20 +22,17 @@ export interface ParsedArguments {
   portExplicit: boolean;
 }
 
-export interface RunGameplanCliOptions {
-  appHtml: string;
-  argv: readonly string[];
-  cwd: string;
-  openBrowser?: (url: string) => void;
-  registryPath?: string;
-  stderr?: NodeJS.WritableStream;
-  stdout?: NodeJS.WritableStream;
+interface RunGameplanCliOptions {
+  readonly appHtml: string;
+  readonly argv: readonly string[];
+  readonly cwd: string;
+  readonly openBrowser?: (url: string) => void;
+  readonly registryPath?: string;
+  readonly stderr?: NodeJS.WritableStream;
+  readonly stdout?: NodeJS.WritableStream;
 }
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export interface GameplanCliResult {
+interface GameplanCliResult {
   /**
   0 when the server started or --help was printed, 1 when the command line was rejected or the
   port could not be had.
@@ -47,29 +41,20 @@ export interface GameplanCliResult {
   /**
   The listening server, or undefined when nothing was started (--help, bad arguments, no port).
   */
-  server: http.Server | undefined;
+  server: Server | undefined;
 }
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export interface BrowserOpener {
+interface BrowserOpener {
   args: string[];
   command: string;
 }
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export interface BrowserPlatform {
-  isWsl: boolean;
-  platform: NodeJS.Platform;
+interface BrowserPlatform {
+  readonly isWsl: boolean;
+  readonly platform: NodeJS.Platform;
 }
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export type LaunchCommand = (
+type LaunchCommand = (
   command: string,
   commandArguments: readonly string[],
   onError: (error: NodeJS.ErrnoException) => void,
@@ -77,18 +62,22 @@ export type LaunchCommand = (
 
 /**
 A rejected command line. Reported on stderr with an exit code, never as a stack trace.
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export class UsageError extends Error {}
+class UsageError extends Error {
+  public override name = "UsageError";
+}
 
 // A start that cannot happen for a reason the user can fix. The message is the whole report.
-class StartupError extends Error {}
+class StartupError extends Error {
+  public override name = "StartupError";
+}
 
 /**
 No port to serve on: taken, or not one this user may bind. The message is the whole report.
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export class PortUnavailableError extends StartupError {}
+class PortUnavailableError extends StartupError {
+  public override name = "PortUnavailableError";
+}
 
 const DEFAULT_FILE = "gameplan.json";
 const DEFAULT_PORT = 7777;
@@ -124,7 +113,7 @@ const valueFor = (argv: readonly string[], index: number, flag: string): string 
 
 const parsePort = (value: string): number => {
   // Number() alone would quietly accept "0x1f", "1e3" and " 80 ".
-  const parsed = /^\d+$/.test(value) ? Number(value) : NaN;
+  const parsed = /^\d+$/v.test(value) ? Number(value) : NaN;
   if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > MAX_PORT) {
     throw new UsageError(`invalid --port value: ${value}`);
   }
@@ -132,22 +121,25 @@ const parsePort = (value: string): number => {
   return parsed;
 };
 
-// Applies the flag at argv[index] and returns how many entries it used: the flag and any value.
-const applyFlag = (parsed: ParsedArguments, argv: readonly string[], index: number): number => {
+interface FlagRead {
+  readonly changes: Partial<ParsedArguments>;
+  // How many entries of the command line it took: the flag and any value.
+  readonly used: number;
+}
+
+// What the flag at argv[index] sets.
+const readFlag = (argv: readonly string[], index: number): FlagRead => {
   const flag = argv[index] ?? "";
   switch (flag) {
     case "--file": {
-      parsed.fileName = valueFor(argv, index, flag);
-      return 2;
+      return { changes: { fileName: valueFor(argv, index, flag) }, used: 2 };
     }
     case "--no-open": {
-      parsed.noOpen = true;
-      return 1;
+      return { changes: { noOpen: true }, used: 1 };
     }
     case "--port": {
-      parsed.port = parsePort(valueFor(argv, index, flag));
-      parsed.portExplicit = true;
-      return 2;
+      const port = parsePort(valueFor(argv, index, flag));
+      return { changes: { port, portExplicit: true }, used: 2 };
     }
     default: {
       throw new UsageError(`unknown option: ${flag}`);
@@ -155,11 +147,8 @@ const applyFlag = (parsed: ParsedArguments, argv: readonly string[], index: numb
   }
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const parseArguments = (argv: readonly string[]): ParsedArguments => {
-  const parsed: ParsedArguments = {
+const parseArguments = (argv: readonly string[]): ParsedArguments => {
+  let parsed: ParsedArguments = {
     fileName: DEFAULT_FILE,
     help: false,
     noOpen: false,
@@ -172,16 +161,15 @@ export const parseArguments = (argv: readonly string[]): ParsedArguments => {
 
   let index = 0;
   while (index < argv.length) {
-    index += applyFlag(parsed, argv, index);
+    const { changes, used } = readFlag(argv, index);
+    parsed = { ...parsed, ...changes };
+    index += used;
   }
 
   return parsed;
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const detectBrowserOpener = (url: string, target: BrowserPlatform): BrowserOpener => {
+const detectBrowserOpener = (url: string, target: BrowserPlatform): BrowserOpener => {
   if (target.platform === "win32") {
     return { args: ["/c", "start", "", url], command: "cmd.exe" };
   }
@@ -198,16 +186,10 @@ export const detectBrowserOpener = (url: string, target: BrowserPlatform): Brows
   return { args: [url], command: "xdg-open" };
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const isWslProcVersion = (procVersion: string): boolean =>
+const isWslProcVersion = (procVersion: string): boolean =>
   procVersion.toLowerCase().includes("microsoft");
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const currentBrowserPlatform = (): BrowserPlatform => ({
+const currentBrowserPlatform = (): BrowserPlatform => ({
   isWsl: existsSync("/proc/version") && isWslProcVersion(readFileSync("/proc/version", "utf8")),
   platform: process.platform,
 });
@@ -216,9 +198,8 @@ export const currentBrowserPlatform = (): BrowserPlatform => ({
 Starts the command without waiting on it; a failure to start goes to `onError`, never a throw.
 On some Linux desktops the opener stays on as the browser itself, so it must outlive this process
 and write as much as it likes: it gets its own process group and no pipe to this one.
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export const spawnDetached = (
+const spawnDetached = (
   command: string,
   commandArguments: readonly string[],
   onError: (error: NodeJS.ErrnoException) => void,
@@ -234,13 +215,10 @@ export const spawnDetached = (
 };
 
 const ignoreLaunchError = (): void => {
-  // best effort; the URL is printed regardless
+  // Best effort; the URL is printed regardless
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
-*/
-export const openBrowser = (
+const openBrowser = (
   url: string,
   launch: LaunchCommand = spawnDetached,
   target: BrowserPlatform = currentBrowserPlatform(),
@@ -254,7 +232,7 @@ export const openBrowser = (
   });
 };
 
-const listenOnce = async (server: http.Server, port: number): Promise<void> =>
+const listenOnce = async (server: Server, port: number): Promise<void> =>
   new Promise((resolve, reject) => {
     const onError = (error: Error): void => {
       reject(error);
@@ -267,30 +245,39 @@ const listenOnce = async (server: http.Server, port: number): Promise<void> =>
     });
   });
 
-// What a failed listen on `port` means for the walk from `first` to `last`: undefined to try the
-// next port, or the error to stop on.
-const errorToStopOn = (
-  error: NodeJS.ErrnoException,
-  first: number,
-  port: number,
-  last: number,
-): Error | undefined => {
-  const isRefused = error.code === "EACCES";
-  if (!isRefused && error.code !== "EADDRINUSE") {
-    return error;
-  }
+interface PortRange {
+  readonly first: number;
+  readonly last: number;
+}
 
-  if (port < last) {
-    return;
-  }
-
-  if (port === first) {
+// The report once no port of the range could be had. `isRefused` tells how the last one failed.
+const noPortLeft = ({ first, last }: PortRange, isRefused: boolean): PortUnavailableError => {
+  if (last === first) {
     const reason = isRefused ? "not permitted" : "already in use";
-    return new PortUnavailableError(`port ${String(port)} is ${reason}`);
+    return new PortUnavailableError(`port ${String(last)} is ${reason}`);
   }
 
   const reason = isRefused ? "in use or not permitted" : "in use";
-  return new PortUnavailableError(`ports ${String(first)}-${String(port)} are all ${reason}`);
+  return new PortUnavailableError(`ports ${String(first)}-${String(last)} are all ${reason}`);
+};
+
+// Takes `port`, or the first one after it in the range that is neither taken nor refused.
+const listenFrom = async (server: Server, port: number, range: PortRange): Promise<number> => {
+  try {
+    await listenOnce(server, port);
+    return port;
+  } catch (error) {
+    const isRefused = isErrorCode(error, "EACCES");
+    if (!isRefused && !isErrorCode(error, "EADDRINUSE")) {
+      throw error;
+    }
+
+    if (port >= range.last) {
+      throw noPortLeft(range, isRefused);
+    }
+  }
+
+  return listenFrom(server, port + 1, range);
 };
 
 /**
@@ -305,26 +292,14 @@ An explicit --port is never second-guessed. If you named a port you want that po
 quietly served somewhere else would be worse than being told no.
 
 A port that is taken, or that this user may not bind, ends in a PortUnavailableError naming it.
-@internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
-export const listenWithFallback = async (
-  server: http.Server,
+const listenWithFallback = async (
+  server: Server,
   first: number,
   isExplicit: boolean,
 ): Promise<number> => {
   const last = isExplicit ? first : Math.min(first + PORT_SCAN, MAX_PORT);
-
-  for (let port = first; ; port += 1) {
-    try {
-      await listenOnce(server, port);
-      return port;
-    } catch (error) {
-      const stop = errorToStopOn(error as NodeJS.ErrnoException, first, port, last);
-      if (stop !== undefined) {
-        throw stop;
-      }
-    }
-  }
+  return listenFrom(server, first, { first, last });
 };
 
 const errorMessage = (error: unknown): string =>
@@ -374,11 +349,8 @@ const startGameplan = async (
   }
 
   const projectName = projectNameForDirectory(options.cwd);
-  const server = createGameplanServer({
-    appHtml: options.appHtml,
-    filePath,
-    registryPath: options.registryPath,
-  });
+  const { appHtml, registryPath } = options;
+  const server = createGameplanServer({ appHtml, filePath, registryPath });
 
   const port = await listenWithFallback(server, parsed.port, parsed.portExplicit);
 
@@ -391,7 +363,7 @@ const startGameplan = async (
 
       // The list only bookmarks the board, which can be served without it.
       try {
-        await registerProject(filePath, options.registryPath);
+        await registerProject(filePath, registryPath);
       } catch (error) {
         stderr.write(`gameplan: could not update the project list: ${errorMessage(error)}\n`);
       }
@@ -416,12 +388,7 @@ const startGameplan = async (
   return { exitCode: 0, server };
 };
 
-/**
-@internal Exported for the unit tests; the shipped entry reaches it through runGameplanEntry.
-*/
-export const runGameplanCli = async (
-  options: RunGameplanCliOptions,
-): Promise<GameplanCliResult> => {
+const runGameplanCli = async (options: RunGameplanCliOptions): Promise<GameplanCliResult> => {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
 
@@ -447,7 +414,7 @@ export const runGameplanCli = async (
 What `bin/gameplan.js` and both single-file executables run: the command's exit code becomes the
 process's, and a failure to start is one line on stderr with exit 1 instead of a stack trace.
 */
-export const runGameplanEntry = async (options: RunGameplanCliOptions): Promise<void> => {
+const runGameplanEntry = async (options: RunGameplanCliOptions): Promise<void> => {
   try {
     const result = await runGameplanCli(options);
     process.exitCode = result.exitCode;
@@ -456,3 +423,24 @@ export const runGameplanEntry = async (options: RunGameplanCliOptions): Promise<
     process.exitCode = 1;
   }
 };
+
+export { runGameplanEntry };
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export {
+  currentBrowserPlatform,
+  detectBrowserOpener,
+  isWslProcVersion,
+  listenWithFallback,
+  openBrowser,
+  parseArguments,
+  PortUnavailableError,
+  runGameplanCli,
+  spawnDetached,
+  UsageError,
+};
+/**
+@internal Exported for the unit tests; the shipped entry reaches them through this module.
+*/
+export type { BrowserPlatform, GameplanCliResult, LaunchCommand, ParsedArguments };
