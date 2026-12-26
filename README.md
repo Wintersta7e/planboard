@@ -84,6 +84,9 @@ opens another tab of it and exits; the board goes on the list first. Each tab ke
 open, over a reload too, and saves only into that one. With `--port`, only a server on that port
 is joined. Start `gameplan --projects` from a shortcut to have one way in.
 
+A project opens on its first sheet. One with a sheet whose id is `tasks` and that has a column of
+choices opens on that sheet's board instead, from the overview and by its address.
+
 The overview switches between projects and shows for each one how many rows are open and how many are
 in a state named "needs you". The list of known boards lives outside any game project,
 in the only state `gameplan` keeps on your machine:

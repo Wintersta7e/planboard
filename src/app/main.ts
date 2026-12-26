@@ -3031,7 +3031,9 @@ async function retryLoad(): Promise<void> {
     // The server is away
     return;
   }
-  if (state.loadError !== loadError) render();
+  if (state.loadError === loadError) return;
+  openLanding();
+  render();
 }
 
 // What an idle look at the server does: get out of a failure first, and look for news otherwise.
@@ -3088,6 +3090,16 @@ function dropWork(): void {
   undoStack.length = 0;
 }
 
+// A project opens on the cards of its task list when it has one, and else on its first sheet.
+function openLanding(): void {
+  const tasks = state.board?.sheets.find(
+    (sheet) => sheet.id === "tasks" && stateCol(sheet) !== undefined,
+  );
+  if (!tasks) return;
+  state.sheetId = tasks.id;
+  state.view = "board";
+}
+
 async function openProject(id: string): Promise<void> {
   // Never carry an unsaved edit across a project switch, and never drop one unasked.
   await flush();
@@ -3110,6 +3122,7 @@ async function openProject(id: string): Promise<void> {
   state.view = "table";
   setStatus("");
   await Promise.all([loadData(), loadProjects()]);
+  openLanding();
   state.dash = false;
   render();
 }
@@ -3511,6 +3524,7 @@ void (async () => {
   // How the shortcut to all projects opens the page
   state.dash = address.has("projects");
   await Promise.all([loadData(), loadProjects()]);
+  openLanding();
   render();
   const look = (): void => {
     void refresh();

@@ -273,6 +273,14 @@ const writeSheets = async (board: Board, ...sheets: readonly Sheet[]): Promise<v
 };
 
 /**
+Opens the board in its table: one with a task list opens on that list's cards.
+*/
+const openTable = async (page: Page, board: Board): Promise<void> => {
+  await page.goto(board.url);
+  await page.locator("#views button", { hasText: "table" }).click();
+};
+
+/**
 Opens the board in a tab whose clock only the test runs. A refused request is logged by the browser,
 so tests that provoke one use a tab of their own rather than the fixture's page.
 */
@@ -333,6 +341,7 @@ export {
   link,
   number,
   openTab,
+  openTable,
   readJson,
   registerFolder,
   saved,

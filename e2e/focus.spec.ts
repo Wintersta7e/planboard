@@ -6,6 +6,7 @@ import {
   expect,
   field,
   number,
+  openTable,
   readJson,
   saved,
   select,
@@ -33,7 +34,7 @@ const open = async (page: Page, board: Board): Promise<void> => {
     ]),
     sheetOf("Other", COLUMNS),
   );
-  await page.goto(board.url);
+  await openTable(page, board);
   await field(page, "a", "task").click();
   await page.keyboard.type("X");
 };

@@ -5,6 +5,7 @@ import {
   expect,
   field,
   link,
+  openTable,
   readJson,
   saved,
   select,
@@ -28,7 +29,7 @@ const openTasks = async (page: Page, board: Board, rows: readonly Row[]): Promis
     sheetOf("Tasks", COLUMNS, rows),
     sheetOf("Extra", COLUMNS, [{ id: "a", task: "zebra" }]),
   );
-  await page.goto(board.url);
+  await openTable(page, board);
 };
 
 const show = async (page: Page, view: string): Promise<void> =>
@@ -91,7 +92,7 @@ test("a state saved as a number stands in the column of that name", async ({ boa
     board,
     sheetOf("Tasks", [text("Task"), select("State", "1", "2")], [{ id: "a", state: 2, task: "A" }]),
   );
-  await page.goto(board.url);
+  await openTable(page, board);
 
   await expect(field(page, "a", "state")).toHaveValue("2");
   await show(page, "board");
@@ -111,7 +112,7 @@ test("a filter does not find a row by the word its tick box is saved as", async 
       { id: "b", ready: "false", task: "a true story" },
     ]),
   );
-  await page.goto(board.url);
+  await openTable(page, board);
   await expect(field(page, "b", "ready")).not.toBeChecked();
 
   await page.getByRole("textbox", { name: "Filter Tasks" }).fill("true");
@@ -198,7 +199,7 @@ test("a new row asked for in the palette over the overview is shown", async ({ b
 test("renaming a column keeps an option that holds a comma", async ({ board, page }) => {
   const options = ["next", "waiting, external", "done"];
   await writeSheets(board, sheetOf("Tasks", [text("Task"), select("State", ...options)]));
-  await page.goto(board.url);
+  await openTable(page, board);
 
   await page.locator("thead th", { hasText: "State" }).locator(".pencil").click();
   await page.locator("#colName").fill("Stage");
@@ -225,7 +226,7 @@ test("pills take the colours of the theme the system changes to", async ({ board
   await page.emulateMedia({ colorScheme: "light" });
   await expect.poll(colour).not.toBe(dark);
   const light = await colour();
-  await page.reload();
+  await openTable(page, board);
 
   expect(await colour()).toBe(light);
 });
@@ -256,7 +257,7 @@ test("a low or narrow window still shows a row, and a long project name fits the
 test("a sheet that goes away takes its filter with it", async ({ board, page }) => {
   const tasks = sheetOf("Tasks", COLUMNS, [{ id: "a", task: "Alpha" }]);
   await writeSheets(board, tasks, sheetOf("Extra", COLUMNS, [{ id: "b", task: "zebra" }]));
-  await page.goto(board.url);
+  await openTable(page, board);
   await page.getByRole("tab", { name: "Extra" }).click();
   await page.locator("#filter input").fill("zebra");
   await page.locator("#sub h1").click();

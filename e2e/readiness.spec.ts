@@ -1,7 +1,17 @@
 import type { Locator, Page } from "@playwright/test";
 
 import type { Row, Sheet } from "../src/types.js";
-import { expect, link, readJson, select, sheetOf, test, text, writeSheets } from "./fixtures.js";
+import {
+  expect,
+  link,
+  openTable,
+  readJson,
+  select,
+  sheetOf,
+  test,
+  text,
+  writeSheets,
+} from "./fixtures.js";
 import type { Board } from "./fixtures.js";
 
 const TASK_COLUMNS = [
@@ -14,7 +24,7 @@ const taskSheet = (...rows: readonly Row[]): Sheet => sheetOf("Tasks", TASK_COLU
 
 const openSheets = async (board: Board, page: Page, ...sheets: readonly Sheet[]): Promise<void> => {
   await writeSheets(board, ...sheets);
-  await page.goto(board.url);
+  await openTable(page, board);
 };
 
 const overviewList = async (page: Page, title: string): Promise<Locator> => {

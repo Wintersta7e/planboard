@@ -134,6 +134,30 @@ test("the address of all projects opens the overview, whose counts keep up with 
   await expect(meta).toHaveText("3 items");
 });
 
+test("a project with a task list opens on its cards, from the overview and by its address", async ({
+  board,
+  page,
+}) => {
+  const jobs = [{ id: "t", state: "doing", task: "Draw the map" }];
+  const columns = [text("Task"), select("State", "doing", "done")];
+  await writeSheets(board, CAST, sheetOf("Tasks", columns, jobs));
+  await addProject(page, board, "second");
+  const card = page.locator(".bcol", { hasText: "doing" }).locator(".card");
+  await page.goto(board.url);
+  await expect(card).toContainText("Draw the map");
+  await expect(page.locator("#sub h1")).toHaveText("Tasks");
+
+  await overview(page);
+  await page.locator("#dash .pcard", { hasText: "second" }).click();
+  await expect(field(page, "m", "name")).toBeVisible();
+  await overview(page);
+  await own(page, board).click();
+  await expect(card).toBeVisible();
+  await expect(page).toHaveURL(/\?project=/v);
+  await page.reload();
+  await expect(card).toBeVisible();
+});
+
 test("an address whose project is not on the list says so and leads to the others", async ({
   board,
   page,
