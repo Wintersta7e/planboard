@@ -4,7 +4,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { createGameplanServer, readBrowseTarget, readProjectDirectory } from "../src/http.js";
+import { readBrowseTarget, readProjectDirectory } from "../src/browse.js";
+import { createGameplanServer } from "../src/http.js";
 import { registerProject } from "../src/projects.js";
 import { listenOnEphemeralPort, temporaryDirectory } from "./helpers.js";
 

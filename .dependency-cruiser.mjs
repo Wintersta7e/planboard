@@ -51,10 +51,10 @@ export default {
     {
       comment:
         "The modules both worlds load use neither DOM nor Node, so they import only each other.",
-      from: { path: "^src/app/(?:ids|intake|links|tree)[.]ts$" },
+      from: { path: "^src/app/(?:ids|intake|links|states|tree)[.]ts$" },
       name: "shared-modules-stay-pure",
       severity: "error",
-      to: { pathNot: ["^src/app/(?:ids|intake|links|tree)[.]ts$", "^src/types[.]ts$"] },
+      to: { pathNot: ["^src/app/(?:ids|intake|links|states|tree)[.]ts$", "^src/types[.]ts$"] },
     },
     {
       comment: "The server ships the browser app as a built page, never as a module.",

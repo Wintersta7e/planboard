@@ -288,8 +288,15 @@ const registerProject = async (
   });
 };
 
+/**
+Names the project list a server works with, without telling where it is. Two gameplans with the same
+list serve the same user, so one of them is enough.
+*/
+const listTag = (registryPath: string): string => projectIdForPath(registryPath);
+
 export {
   findProjectEntry,
+  listTag,
   openedPathTag,
   projectIdForPath,
   projectNameForDirectory,

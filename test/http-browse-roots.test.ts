@@ -2,7 +2,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { describe, expect, it } from "vitest";
 
-import { browseRootsFor } from "../src/http.js";
+import { browseRootsFor } from "../src/browse.js";
 import { isWindows } from "./helpers.js";
 
 describe(browseRootsFor, () => {

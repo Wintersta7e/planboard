@@ -3,12 +3,14 @@ import path from "node:path";
 
 import type { Locator, Page } from "@playwright/test";
 
+import type { Sheet } from "../src/types.js";
 import {
   activeId,
   expect,
   field,
   openTab,
   registerFolder,
+  select,
   sheetOf,
   test,
   text,
@@ -20,16 +22,27 @@ import type { Board } from "./fixtures.js";
 const REFRESH_DELAY = 2100;
 const CAST = sheetOf("Cast", [text("Name")], [{ id: "m", name: "Mira" }]);
 
+const writeProject = async (board: Board, name: string, sheet: Sheet): Promise<string> => {
+  const file = path.join(path.dirname(board.file), name, "gameplan.json");
+  await writeFile(file, JSON.stringify({ project: name, sheets: [sheet], version: 1 }));
+  return file;
+};
+
 /**
 Adds a project beside the board under test, the way another tab would.
 */
 const addProject = async (page: Page, board: Board, name: string): Promise<string> => {
-  const directory = path.join(path.dirname(board.file), name);
-  await mkdir(directory);
-  const file = path.join(directory, "gameplan.json");
-  await writeFile(file, JSON.stringify({ project: name, sheets: [CAST], version: 1 }));
-  return registerFolder(page, board, directory);
+  await mkdir(path.join(path.dirname(board.file), name));
+  const file = await writeProject(board, name, CAST);
+  return registerFolder(page, board, path.dirname(file));
 };
+
+const tasksIn = (...states: readonly string[]): Sheet =>
+  sheetOf(
+    "Tasks",
+    [select("State", "backlog", "needs you", "done")],
+    states.map((state, index) => ({ id: `t${String(index)}`, state })),
+  );
 
 const activate = async (page: Page, board: Board, id: string): Promise<void> => {
   await page.request.put(`${board.url}/api/projects/active`, { data: { id } });
@@ -51,16 +64,15 @@ test("a page waiting for its broken board does not take another project's", asyn
   await expect(tab.locator("#main [role=alert]")).toBeVisible();
 
   await activate(page, board, id);
-  const listed = tab.waitForResponse("**/api/projects");
+  const looked = tab.waitForResponse("**/api/data");
   await tab.clock.runFor(REFRESH_DELAY);
-  await listed;
+  await looked;
   await expect(tab.locator("#main [role=alert]")).toBeVisible();
   await expect(tab.getByRole("tab")).toHaveCount(0);
 
-  await writeSheets(board, CAST);
-  await overview(tab);
-  await own(tab, board).click();
-  await expect(field(tab, "m", "name")).toHaveValue("Mira");
+  await writeSheets(board, sheetOf("Places", [text("Name")], [{ id: "p", name: "Harbour" }]));
+  await tab.clock.runFor(REFRESH_DELAY);
+  await expect(field(tab, "p", "name")).toHaveValue("Harbour");
 });
 
 test("a board mended behind an open dialog is there once the dialog closes", async ({
@@ -83,22 +95,58 @@ test("a board mended behind an open dialog is there once the dialog closes", asy
   await expect(tab.locator("#dash")).toContainText("Cast");
 });
 
-test("a page can open its own project again after another tab opened a different one", async ({
+test("each tab keeps the project it has open, over a reload too", async ({ board, page }) => {
+  await writeSheets(board, sheetOf("Places", [text("Name")], [{ id: "p", name: "Harbour" }]));
+  await addProject(page, board, "second");
+  await page.goto(board.url);
+  await expect(field(page, "p", "name")).toBeVisible();
+  const tab = await page.context().newPage();
+  await tab.goto(board.url);
+  await overview(tab);
+  await tab.locator("#dash .pcard", { hasText: "second" }).click();
+  await expect(field(tab, "m", "name")).toBeVisible();
+
+  await page.reload();
+  await expect(field(page, "p", "name")).toHaveValue("Harbour");
+  await tab.reload();
+  await expect(field(tab, "m", "name")).toHaveValue("Mira");
+
+  await overview(page);
+  await expect(own(page, board)).toHaveClass(/\bon\b/v);
+  await expect(page.getByRole("button", { name: "Remove second from the list" })).toBeVisible();
+});
+
+test("the address of all projects opens the overview, whose counts keep up with the files", async ({
   board,
   page,
 }) => {
   await writeSheets(board, CAST);
-  const home = await activeId(page, board);
-  const id = await addProject(page, board, "second");
-  const tab = await openTab(page, board);
-  await expect(field(tab, "m", "name")).toBeVisible();
+  await addProject(page, board, "second");
+  await writeProject(board, "second", tasksIn("backlog", "needs you", "done"));
+  await page.clock.install();
+  await page.goto(`${board.url}/?projects`);
+  const meta = page.locator("#dash .pcard", { hasText: "second" }).locator(".meta");
+  await expect(meta).toHaveText("1 needs you · 2 open · 3 items");
+  await expect(own(page, board).locator(".meta")).toHaveText("1 items");
 
-  await activate(page, board, id);
+  await writeProject(board, "second", tasksIn("done", "done", "done"));
+  await page.clock.runFor(REFRESH_DELAY);
+  await expect(meta).toHaveText("3 items");
+});
+
+test("an address whose project is not on the list says so and leads to the others", async ({
+  board,
+  page,
+}) => {
+  await writeSheets(board, CAST);
+  // The browser logs the refused request, so not the fixture's page.
+  const tab = await page.context().newPage();
+  await tab.goto(`${board.url}/?project=0000`);
+  await expect(tab.locator("#main [role=alert]")).toContainText("no longer on the list");
+
   await overview(tab);
-  await expect(own(tab, board)).toHaveClass(/\bon\b/v);
   await own(tab, board).click();
-
-  await expect.poll(async () => activeId(page, board)).toBe(home);
+  await expect(field(tab, "m", "name")).toHaveValue("Mira");
 });
 
 test("the open project is marked once a list that failed at the start is there", async ({

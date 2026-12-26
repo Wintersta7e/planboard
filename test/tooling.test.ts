@@ -176,7 +176,7 @@ describe("tooling configuration", () => {
   );
 
   // Findings are fixed in code. The one exception: JSON has no undefined, so the browse reply keeps
-  // "parent": null at a root, and only that line in src/http.ts may silence unicorn/no-null.
+  // "parent": null at a root, and only that line in src/browse.ts may silence unicorn/no-null.
   // The scan covers every file the linter reads, found the way the linter finds them.
   it(
     "has no lint suppression comment in any linted file but the ruled one",
@@ -201,7 +201,7 @@ describe("tooling configuration", () => {
           .filter((line) => line.includes(directive))
           .map((line) => `${file}: ${line.trim()}`),
       );
-      const ruled = `src/http.ts: // ${directive}-next-line unicorn/no-null -- JSON wire value:`;
+      const ruled = `src/browse.ts: // ${directive}-next-line unicorn/no-null -- JSON wire value:`;
 
       expect(files.length, `${String(files.length)} files scanned`).toBeGreaterThan(0);
       expect(hits.map((hit) => hit.startsWith(ruled))).toStrictEqual([true]);

@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { listenWithFallback, PortUnavailableError } from "../src/cli-runtime.js";
+import { listenWithFallback, PortUnavailableError } from "../src/ports.js";
 import { listeningPorts, readWindowsPorts } from "../src/windows-ports.js";
 
 describe(listeningPorts, () => {

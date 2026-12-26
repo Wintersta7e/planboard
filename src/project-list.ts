@@ -1,8 +1,10 @@
 import { readFile } from "node:fs/promises";
 
+import { boardProblem } from "./app/intake.js";
+import { openWork } from "./app/states.js";
 import { findProjectEntry, readProjectRegistry } from "./projects.js";
 import { isRecord, parseBoard } from "./store.js";
-import type { ProjectEntry, ProjectOverview, ProjectSummary } from "./types.js";
+import type { ProjectEntry, ProjectOverview, ProjectSummary, Sheet } from "./types.js";
 
 /**
 The board the server has open.
@@ -46,18 +48,29 @@ const rowCount = (sheet: unknown): number => {
   return Array.isArray(rows) ? rows.length : 0;
 };
 
+interface HeldSheets {
+  readonly sheets: readonly Sheet[];
+}
+
+// The server takes any file with a list of sheets for a board; the page and the counts below need
+// whole ones.
+const isWhole = (board: { readonly sheets: readonly unknown[] }): board is HeldSheets =>
+  boardProblem(board) === undefined;
+
+const NOTHING = { items: 0, needsYou: 0, open: 0, sheets: 0 };
+
 // A file that cannot be read at all counts as missing; one that reads but holds no board, invalid.
 const readProjectSummary = async (filePath: string): Promise<ProjectSummary> => {
   let bytes: Buffer;
   try {
     bytes = await readFile(filePath);
   } catch {
-    return { invalid: false, items: 0, missing: true, sheets: 0 };
+    return { ...NOTHING, invalid: false, missing: true };
   }
 
   const board = parseBoard(bytes);
   if (board === undefined) {
-    return { invalid: true, items: 0, missing: false, sheets: 0 };
+    return { ...NOTHING, invalid: true, missing: false };
   }
 
   let rows = 0;
@@ -65,7 +78,8 @@ const readProjectSummary = async (filePath: string): Promise<ProjectSummary> => 
     rows += rowCount(sheet);
   }
 
-  return { invalid: false, items: rows, missing: false, sheets: board.sheets.length };
+  const work = isWhole(board) ? openWork(board.sheets) : { needsYou: 0, open: 0 };
+  return { ...work, invalid: false, items: rows, missing: false, sheets: board.sheets.length };
 };
 
 const readProjectOverviews = async (registryPath: string): Promise<ProjectOverview[]> => {
@@ -76,6 +90,14 @@ const readProjectOverviews = async (registryPath: string): Promise<ProjectOvervi
       ...(await readProjectSummary(project.path)),
     })),
   );
+};
+
+/**
+A board to start with when none was named: the first on the list whose file holds one.
+*/
+const firstReadableBoard = async (registryPath: string): Promise<string | undefined> => {
+  const projects = await readProjectOverviews(registryPath);
+  return projects.find(({ invalid, missing }) => !invalid && !missing)?.path;
 };
 
 /**
@@ -90,5 +112,12 @@ const listedActiveId = (projects: readonly ProjectEntry[], active: ActiveProject
   return listed?.id ?? active.id;
 };
 
-export { listedActiveId, ProjectListError, readProjectOverviews, readProjects, updateProjects };
+export {
+  firstReadableBoard,
+  listedActiveId,
+  ProjectListError,
+  readProjectOverviews,
+  readProjects,
+  updateProjects,
+};
 export type { ActiveProject };

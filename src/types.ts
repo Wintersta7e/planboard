@@ -46,6 +46,14 @@ interface ProjectSummary {
   readonly invalid: boolean;
   readonly items: number;
   readonly missing: boolean;
+  /**
+  Rows in the state "needs you".
+  */
+  readonly needsYou: number;
+  /**
+  Rows that can be done and are not.
+  */
+  readonly open: number;
   readonly sheets: number;
 }
 

@@ -8,6 +8,7 @@ gameplan
 gameplan --port 8080
 gameplan --file plan/story.json
 gameplan --no-open
+gameplan --projects          # the overview of all your projects, from anywhere
 ```
 
 The default data file is `./gameplan.json`. Commit it with the game project, diff it, or edit it by
@@ -65,6 +66,9 @@ The commands keep the rules the page keeps: a select takes only its options, a l
 exists, and a renamed row takes its links along. A save that comes in between is never written over.
 What cannot be done changes nothing, says what would work, and exits with 1.
 
+`gameplan track` puts the board of the current folder (or the one `--file` names) on the list of
+projects, also without a server.
+
 ## Requirements
 
 - Node.js 22 or newer.
@@ -75,7 +79,13 @@ What cannot be done changes nothing, says what would work, and exits with 1.
 
 ## Projects
 
-The overview can switch between projects. The list of known boards lives outside any game project,
+One server is enough for all of them. While one runs, `gameplan` started again, from any folder,
+opens another tab of it and exits; the board goes on the list first. Each tab keeps the project it has
+open, over a reload too, and saves only into that one. With `--port`, only a server on that port
+is joined. Start `gameplan --projects` from a shortcut to have one way in.
+
+The overview switches between projects and shows for each one how many rows are open and how many are
+in a state named "needs you". The list of known boards lives outside any game project,
 in the only state `gameplan` keeps on your machine:
 
 - `%APPDATA%\gameplan\projects.json` on Windows

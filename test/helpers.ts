@@ -119,7 +119,10 @@ const freePort = async (): Promise<number> => {
 A port that is already taken; released when the current test finishes.
 */
 const busyPort = async (): Promise<number> => {
-  const blocker = createServer();
+  // It hangs up on whoever asks; a connection left open would keep it from closing.
+  const blocker = createServer((socket) => {
+    socket.destroy();
+  });
   const port = await listen(blocker);
   onTestFinished(async () => {
     await closeNetServer(blocker);

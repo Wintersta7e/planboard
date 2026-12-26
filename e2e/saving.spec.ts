@@ -95,24 +95,23 @@ test("a tab whose board another tab saved stops saving and says to reload", asyn
   await warning.dismiss();
 });
 
-test("a save after another tab switched project does not land in that project", async ({
+test("a save after another tab opened a different project lands in the tab's own board", async ({
   board,
   page,
 }) => {
   await seedRows(board, { features: [{ f1: "Combat", id: "fe1" }] });
   const { errors, tab } = await openTab(page, board);
   const second = await addSecondProject(page, board);
-  const firstBytes = await board.readBoard();
   const secondBytes = await readFile(second.file, "utf8");
   await page.request.put(`${board.url}/api/projects/active`, { data: { id: second.id } });
 
   await featureName(tab, "fe1").fill("Combat edited");
   await featureName(tab, "fe1").blur();
   await tab.clock.runFor(SAVE_DELAY);
-  await expect(tab.locator("#saved")).toHaveText(STALE);
+  await expect(tab.locator("#saved")).toHaveText("saved");
   expect(await readFile(second.file, "utf8")).toBe(secondBytes);
-  expect(await board.readBoard()).toBe(firstBytes);
-  expect(errors).toEqual([expect.stringContaining("status of 412")]);
+  expect(await board.readBoard()).toContain("Combat edited");
+  expect(errors).toEqual([]);
 });
 
 interface SentSave {

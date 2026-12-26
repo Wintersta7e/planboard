@@ -7,9 +7,8 @@ import { describe, expect, it } from "vitest";
 
 import { collectRowFamilyIds, flattenTreeRows } from "../src/app/tree.js";
 import type { TreeRow } from "../src/app/tree.js";
+import { readBrowseTarget, readProjectDirectory } from "../src/browse.js";
 import { parseArguments, UsageError } from "../src/cli-runtime.js";
-import type { ParsedArguments } from "../src/cli-runtime.js";
-import { readBrowseTarget, readProjectDirectory } from "../src/http.js";
 import { isBoardShaped, readBoardText, writeBoardTextAtomic } from "../src/store.js";
 import { temporaryDirectory } from "./helpers.js";
 
@@ -86,13 +85,15 @@ describe(parseArguments, () => {
   type Option = typeof option extends fc.Arbitrary<infer T> ? T : never;
 
   // The parse the options describe, restated: defaults, then the last of each flag wins.
-  const expectedParse = (options: readonly Readonly<Option>[]): ParsedArguments => {
-    const parsed: ParsedArguments = {
+  type Parsed = ReturnType<typeof parseArguments>;
+  const expectedParse = (options: readonly Readonly<Option>[]): Parsed => {
+    const parsed: Parsed = {
       fileName: "gameplan.json",
       help: false,
       noOpen: false,
       port: 7777,
       portExplicit: false,
+      projects: false,
     };
     for (const entry of options) {
       if ("fileName" in entry) parsed.fileName = entry.fileName;

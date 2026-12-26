@@ -119,7 +119,7 @@ describe("server build and package", () => {
     const emitted = readdirSync(path.join(scratch, "build", "app"));
 
     expect(new Set(emitted.filter((file) => file.endsWith(".js")))).toStrictEqual(
-      new Set(["ids.js", "intake.js", "links.js", "tree.js"]),
+      new Set(["ids.js", "intake.js", "links.js", "states.js", "tree.js"]),
     );
   });
 
@@ -187,14 +187,21 @@ describe("server build and package", () => {
         "dist/app/ids.js",
         "dist/app/intake.js",
         "dist/app/links.js",
+        "dist/app/states.js",
         "dist/app/tree.js",
         "dist/board-commands.js",
+        "dist/browse.js",
+        "dist/browser.js",
         "dist/cli-runtime.js",
         "dist/cli.js",
         "dist/http-messages.js",
         "dist/http.js",
+        "dist/launch-board.js",
+        "dist/ports.js",
         "dist/project-list.js",
         "dist/projects.js",
+        "dist/running.js",
+        "dist/start.js",
         "dist/store.js",
         "dist/template.js",
         "dist/windows-ports.js",

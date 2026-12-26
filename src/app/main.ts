@@ -15,6 +15,7 @@ import { boardProblem, repairRowIds } from "./intake.js";
 import { isNamedElsewhere, linksTo, linkText, primaryText, settleRename } from "./links.js";
 import type { Cell, Rename } from "./links.js";
 import { makeColumn, makeSheet, starterColumns } from "./parts.js";
+import { canBeDone, isDone, NEEDS_USER, stateCol } from "./states.js";
 import { collectRowFamilyIds, flattenTreeRows } from "./tree.js";
 import type { VisibleTreeRow } from "./tree.js";
 
@@ -160,7 +161,6 @@ interface AppState {
   // The project that board file belongs to -- see refresh
   boardOf: string;
   // Its entry in REG; another tab can have the server on another
-  projectId: string | undefined;
   // The latest board asked for -- see loadData
   loads: number;
   // The latest project switch; the next one waits for it
@@ -201,7 +201,6 @@ const state: AppState = {
   pickParent: "",
   pickPath: "",
   pickRequest: 0,
-  projectId: undefined,
   promptDone: undefined,
   query: "",
   refreshing: false,
@@ -324,8 +323,7 @@ const FULL_CIRCLE = 360;
 const SATURATION = 64;
 const DARK_TEXT = { boost: 22, max: 85 };
 
-const DONE = new Set(["done", "live", "fixed", "playable", "wired"]);
-const BAD = new Set(["open", "broken", "crash", "dead", "blocked", "needs you"]);
+const BAD = new Set(["open", "broken", "crash", "dead", "blocked", NEEDS_USER]);
 
 const hueOf = (value: Cell): number => {
   const word = textOr(value, "").toLowerCase();
@@ -339,10 +337,6 @@ const hueOf = (value: Cell): number => {
     hue = (hue * HUE_STEP + present(ch.slice(0, 1).codePointAt(0))) % FULL_CIRCLE;
   return hue;
 };
-const isDone = (value: Cell): boolean => DONE.has(textOr(value, "").toLowerCase());
-// Whether a sheet with this state column has rows that can be done at all.
-const canBeDone = (sc: Column | undefined): boolean =>
-  (sc?.options ?? []).some((option) => isDone(option));
 const swatch = (value: Cell): Swatch => {
   if (!isSet(value)) return { bd: "transparent", bg: "transparent", fg: FAINT, mark: FAINT };
   const hue = String(hueOf(value));
@@ -369,15 +363,6 @@ const currentSheet = (): Sheet =>
   present(
     loadedBoard().sheets.find((sheet) => sheet.id === state.sheetId) ?? loadedBoard().sheets[0],
   );
-const stateCol = (sheet: Sheet): Column | undefined => {
-  const selects = sheet.columns.filter((column) => column.type === "select");
-  return (
-    selects.find((column) => /state/iv.test(column.name)) ??
-    selects.find((column) => /status/iv.test(column.name)) ??
-    selects.find((column) => /art|day|severity/iv.test(column.name)) ??
-    selects[0]
-  );
-};
 const referenceValues = (targetId: string | undefined): string[] => {
   const sheet = loadedBoard().sheets.find((source) => source.id === targetId);
   if (!sheet) return [];
@@ -548,7 +533,7 @@ async function putAfter(previous: Promise<void>): Promise<void> {
 }
 
 async function sendBoard(): Promise<Response> {
-  const headers = new Headers(JSON_HEADERS);
+  const headers = ownHeaders(JSON_HEADERS);
   // The server writes only while its file still holds the revision this page last saw.
   if (state.etag !== undefined) headers.set("If-Match", state.etag);
   return fetch("/api/data", { body: JSON.stringify(state.board), headers, method: "PUT" });
@@ -2085,7 +2070,13 @@ function renderGraph(shape: Caps, main: HTMLElement): void {
 const projectMeta = (project: Readonly<ProjectOverview>): string => {
   if (project.missing) return "file missing";
   if (project.invalid) return "invalid";
-  return `${String(project.items)} items · ${String(project.sheets)} sheets`;
+  const { items, needsYou, open } = project;
+  const counts = [
+    needsYou > 0 && `${String(needsYou)} need${needsYou === 1 ? "s" : ""} you`,
+    open > 0 && `${String(open)} open`,
+    `${String(items)} items`,
+  ];
+  return counts.filter(Boolean).join(" · ");
 };
 
 function projectCard(project: Readonly<ProjectOverview>, isActive: boolean): HTMLButtonElement {
@@ -2096,8 +2087,7 @@ function projectCard(project: Readonly<ProjectOverview>, isActive: boolean): HTM
   if (isActive) nm.append(element("i"));
   nm.append(project.name);
   button.append(nm, element("div", "meta", projectMeta(project)));
-  // Another tab can have moved the server on: the project shown here then has to be opened again.
-  if (!isActive || project.id !== state.registry.activeId) {
+  if (!isActive) {
     button.addEventListener("click", () => {
       void switchProject(project.id);
     });
@@ -2106,7 +2096,7 @@ function projectCard(project: Readonly<ProjectOverview>, isActive: boolean): HTM
 }
 
 function projectSlot(project: Readonly<ProjectOverview>): HTMLDivElement {
-  const isActive = project.id === state.projectId;
+  const isActive = project.id === state.registry.activeId;
   const slot = element("div", "pslot");
   slot.append(projectCard(project, isActive));
   // The open project has nowhere to switch back to if it removes itself, so it keeps no ✕.
@@ -2414,7 +2404,7 @@ const SURFACES: Readonly<Record<ViewId, (shape: Caps, main: HTMLElement) => void
 };
 
 function renderMain(shape: Caps): void {
-  const surface = JSON.stringify([state.projectId, state.sheetId, state.view, state.dash]);
+  const surface = JSON.stringify([state.boardOf, state.sheetId, state.view, state.dash]);
   const scroll =
     state.surface === surface
       ? {
@@ -2438,7 +2428,7 @@ function renderMain(shape: Caps): void {
 
 // The page without a board: the reason in the main area, and the overview's projects to move on.
 function renderLoadError(reason: string): void {
-  const active = state.registry.projects.find((project) => project.id === state.projectId);
+  const active = state.registry.projects.find((project) => project.id === state.registry.activeId);
   required("#proj", HTMLElement).textContent = active?.name ?? "";
   required("#overview", HTMLElement).classList.toggle("on", state.dash);
   for (const id of ["#views", "#tabs", "#sub"])
@@ -2910,11 +2900,27 @@ const replyJson = async (response: Response): Promise<unknown> => {
 
 const PROJECTS_URL = "/api/projects";
 
+/* Tabs of one server can have different projects open. Each names its own in every request about a
+   board, and in its address, so a reload stays with it. */
+const PROJECT_HEADER = "Gameplan-Project";
+
+function ownHeaders(more: Readonly<Record<string, string>> = {}): Headers {
+  const headers = new Headers(more);
+  if (state.boardOf !== "") headers.set(PROJECT_HEADER, state.boardOf);
+  return headers;
+}
+
+function keepProject(response: Response): void {
+  const tag = response.headers.get(PROJECT_HEADER);
+  if (tag === null) return;
+  state.boardOf = tag;
+  history.replaceState(undefined, "", `/?project=${tag}`);
+}
+
 async function loadProjects(): Promise<void> {
   try {
-    const response = await fetch(PROJECTS_URL);
+    const response = await fetch(PROJECTS_URL, { headers: ownHeaders() });
     if (response.ok) state.registry = fromJson("projects", await response.json());
-    state.projectId ??= state.registry.activeId;
   } catch {
     // The server is away: the list it gave last still stands.
   }
@@ -2938,9 +2944,10 @@ async function loadData(): Promise<void> {
   // Two switches can answer out of order; only the board asked for last may be taken in.
   state.loads += 1;
   const load = state.loads;
-  const response = await fetch("/api/data");
+  const response = await fetch("/api/data", { headers: ownHeaders() });
   const board = await readBoard(response);
   if (load !== state.loads) return;
+  keepProject(response);
   if (typeof board === "string") {
     // No board in memory means nothing can be edited, so nothing is ever saved over the file.
     state.board = undefined;
@@ -2951,13 +2958,11 @@ async function loadData(): Promise<void> {
   state.loadError = undefined;
   holdBoard(board);
   state.etag = response.headers.get("ETag") ?? undefined;
-  state.boardOf = response.headers.get(PROJECT_HEADER) ?? "";
 }
 
 /* ---- live refresh ----
    The board file is also written by other tabs, editors and scripts. An idle page looks for a
    newer revision and shows it; a page with work in hand waits until that is saved or put down. */
-const PROJECT_HEADER = "Gameplan-Project";
 const REFRESH_MS = 2000;
 
 // Fields a redraw cannot put back as they were: a number field does not tell where its caret is,
@@ -2981,7 +2986,7 @@ const isAtRevision = (etag: string): boolean => state.etag === etag;
 // just now, or when the server is away: the page keeps its board, and the next save tells.
 async function fetchNewer(etag: string): Promise<Response | undefined> {
   try {
-    const response = await fetch("/api/data", { headers: { "If-None-Match": etag } });
+    const response = await fetch("/api/data", { headers: ownHeaders({ "If-None-Match": etag }) });
     return response.ok ? response : undefined;
   } catch {
     return undefined;
@@ -2995,11 +3000,8 @@ async function takeNewerBoard(): Promise<void> {
   if (response?.headers.get(PROJECT_HEADER) !== boardOf) return;
   const board = await readBoard(response);
   // Not a board just now: the page keeps the one it has, as for a file that does not parse.
-  if (typeof board === "string") return;
-  // The overview shows the project's own counts beside these
-  if (state.dash) await loadProjects();
-  // Work may have begun, or a save finished, while the answer was on its way.
-  if (!isAtRevision(etag) || isBusy()) return;
+  // Nor when work has begun, or a save finished, while the answer was on its way.
+  if (typeof board === "string" || !isAtRevision(etag) || isBusy()) return;
   swapBoard(board, response.headers.get("ETag") ?? undefined);
 }
 
@@ -3023,8 +3025,6 @@ function swapBoard(board: GameplanFile, etag: string | undefined): void {
 async function retryLoad(): Promise<void> {
   const { loadError } = state;
   await loadProjects();
-  // Another tab moved the server on: its board is not the one this page is waiting for.
-  if (state.registry.activeId !== state.projectId) return;
   try {
     await loadData();
   } catch {
@@ -3038,7 +3038,20 @@ async function retryLoad(): Promise<void> {
 async function lookAgain(): Promise<void> {
   if (state.loadError !== undefined) await retryLoad();
   else if (state.hasFailed && state.dirty) await flush();
-  else await takeNewerBoard();
+  else {
+    await takeNewerBoard();
+    await renewOverview();
+  }
+}
+
+const isOverviewIdle = (): boolean => state.dash && !isBusy();
+
+// The overview counts the work of every project, and any of their boards can have changed.
+async function renewOverview(): Promise<void> {
+  if (!isOverviewIdle()) return;
+  const before = JSON.stringify(state.registry);
+  await loadProjects();
+  if (isOverviewIdle() && JSON.stringify(state.registry) !== before) render();
 }
 
 async function refresh(): Promise<void> {
@@ -3092,7 +3105,7 @@ async function openProject(id: string): Promise<void> {
     return;
   }
   dropWork();
-  state.projectId = id;
+  keepProject(response);
   openSheet(undefined);
   state.view = "table";
   setStatus("");
@@ -3115,7 +3128,7 @@ async function removeProject(project: Readonly<ProjectOverview>): Promise<void> 
 
   const response = await fetch(PROJECTS_URL, {
     body: JSON.stringify({ id: project.id }),
-    headers: JSON_HEADERS,
+    headers: ownHeaders(JSON_HEADERS),
     method: "DELETE",
   });
   const body = fromJson("removed", await replyJson(response));
@@ -3493,6 +3506,10 @@ addEventListener("keydown", (event) => {
 
 // ================= boot =================
 void (async () => {
+  const address = new URLSearchParams(location.search);
+  state.boardOf = address.get("project") ?? "";
+  // How the shortcut to all projects opens the page
+  state.dash = address.has("projects");
   await Promise.all([loadData(), loadProjects()]);
   render();
   const look = (): void => {

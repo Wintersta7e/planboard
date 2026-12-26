@@ -111,3 +111,4 @@ export {
   startServerWithBoard,
   startServerWithPlainFile,
 };
+export type { Harness };

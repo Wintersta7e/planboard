@@ -22,6 +22,8 @@ const isProjectOverview = shapeOf<ProjectOverview>({
   items: isNumber,
   missing: isBoolean,
   name: isString,
+  needsYou: isNumber,
+  open: isNumber,
   path: isString,
   sheets: isNumber,
 });

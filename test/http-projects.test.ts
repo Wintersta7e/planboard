@@ -96,6 +96,8 @@ describe("/api/projects via GET", () => {
       invalid: false,
       items: 0,
       missing: false,
+      needsYou: 0,
+      open: 0,
       sheets: 6,
     });
     expect(body.projects.find((project) => project.id === counted.id)).toStrictEqual({
@@ -103,6 +105,8 @@ describe("/api/projects via GET", () => {
       invalid: false,
       items: 3,
       missing: false,
+      needsYou: 0,
+      open: 0,
       sheets: 3,
     });
   });
@@ -117,6 +121,8 @@ describe("/api/projects via GET", () => {
       invalid: true,
       items: 0,
       missing: false,
+      needsYou: 0,
+      open: 0,
       sheets: 0,
     });
     expect(body.projects.find((project) => project.id === missing.id)).toStrictEqual({
@@ -124,6 +130,8 @@ describe("/api/projects via GET", () => {
       invalid: false,
       items: 0,
       missing: true,
+      needsYou: 0,
+      open: 0,
       sheets: 0,
     });
   });
@@ -167,6 +175,8 @@ describe("/api/projects via GET", () => {
       invalid: false,
       items: 1,
       missing: false,
+      needsYou: 0,
+      open: 0,
       sheets: 1,
     });
   });
@@ -197,6 +207,8 @@ describe("/api/projects via GET", () => {
       invalid: true,
       items: 0,
       missing: false,
+      needsYou: 0,
+      open: 0,
       sheets: 0,
     });
   });
@@ -237,6 +249,8 @@ describe("/api/projects via GET", () => {
       invalid: false,
       items: 2,
       missing: false,
+      needsYou: 0,
+      open: 0,
       sheets: 3,
     });
   });
@@ -274,6 +288,8 @@ describe("/api/projects via POST", () => {
       items: 0,
       missing: false,
       name: body.name,
+      needsYou: 0,
+      open: 0,
       path: body.path,
       sheets: 6,
     });
