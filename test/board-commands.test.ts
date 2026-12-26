@@ -190,6 +190,24 @@ describe("add", () => {
     );
   });
 
+  it.each([
+    ["Size=12", "size", 12],
+    ["Size= -0.25 ", "size", -0.25],
+    ["Seen=TRUE", "seen", true],
+    ["Seen=false", "seen", false],
+    ["Seen= no ", "seen", false],
+    ["note =  as typed ", "note", "  as typed "],
+    ["blocked= place the TOWNS ", "blocked", "Place the towns"],
+  ])("reads %j as the value it means", async (word, id, value) => {
+    expect.hasAssertions();
+
+    const { rows, run } = await openBoard();
+    await run("add", "Tasks", "Task=New", word);
+    const saved = await rows();
+
+    expect(saved.at(-1)?.[id]).toBe(value);
+  });
+
   it("nests a row after all that is under its parent already", async () => {
     expect.hasAssertions();
 
@@ -285,6 +303,8 @@ describe("a command that cannot be carried out", () => {
       'State cannot be "finished"; it takes one of: backlog, needs you, done',
     ],
     [["set", "Tasks", "t1", "Size=0x1f"], 'Size cannot be "0x1f"; it takes a number'],
+    [["set", "Tasks", "t1", "Size=a12"], 'Size cannot be "a12"; it takes a number'],
+    [["set", "Tasks", "t1", "Size=12px"], 'Size cannot be "12px"; it takes a number'],
     [["set", "Tasks", "t1", "Seen=maybe"], 'Seen cannot be "maybe"; it takes true or false'],
     [
       ["set", "Tasks", "t1", "Blocked by=t9"],
