@@ -34,6 +34,7 @@ over that, and each one appears only when the sheet's shape can support it:
 Cell types are `text`, `select`, `number`, `check` and `ref`. A `ref` cell is a **loose link**: it
 stores the target row's primary text, not a foreign key. Links render as chips you can jump through,
 show a health dot when the row they point at is not done, and produce backlink badges on the target.
+A done row waits for nothing, and a sheet whose state column has no done option holds nothing up.
 Renaming a row in the page renames the links to it, unless another row still has the old name. A name
 changed directly in the file leaves a visibly dangling link.
 

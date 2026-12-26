@@ -48,6 +48,8 @@ test("a card added under a filter clears the filter so the new card is drawn", a
 
   const idea = page.locator("#board .bcol", { has: page.locator(".label", { hasText: "idea" }) });
   await idea.getByRole("button", { name: "+" }).click();
+  await page.locator("#promptVal").fill("Dam");
+  await page.keyboard.press("Enter");
 
   await expect(filter).toHaveValue("");
   await expect(page.locator("#board .card")).toHaveCount(4);

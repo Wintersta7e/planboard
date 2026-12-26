@@ -45,6 +45,8 @@ interface Swatch {
   readonly bg: string;
   readonly fg: string;
   readonly bd: string;
+  // For dots, stripes and edges: brighter than the text may be in the light theme.
+  readonly mark: string;
 }
 
 interface Caps {
@@ -323,7 +325,7 @@ const SATURATION = 64;
 const DARK_TEXT = { boost: 22, max: 85 };
 
 const DONE = new Set(["done", "live", "fixed", "playable", "wired"]);
-const BAD = new Set(["open", "broken", "crash", "dead", "blocked"]);
+const BAD = new Set(["open", "broken", "crash", "dead", "blocked", "needs you"]);
 
 const hueOf = (value: Cell): number => {
   const word = textOr(value, "").toLowerCase();
@@ -338,16 +340,20 @@ const hueOf = (value: Cell): number => {
   return hue;
 };
 const isDone = (value: Cell): boolean => DONE.has(textOr(value, "").toLowerCase());
+// Whether a sheet with this state column has rows that can be done at all.
+const canBeDone = (sc: Column | undefined): boolean =>
+  (sc?.options ?? []).some((option) => isDone(option));
 const swatch = (value: Cell): Swatch => {
-  if (!isSet(value)) return { bd: "transparent", bg: "transparent", fg: FAINT };
+  if (!isSet(value)) return { bd: "transparent", bg: "transparent", fg: FAINT, mark: FAINT };
   const hue = String(hueOf(value));
   const sat = HUES[String(value).toLowerCase()] === 0 ? 0 : SATURATION;
+  const bright = `hsl(${hue} ${String(Math.min(DARK_TEXT.max, sat + DARK_TEXT.boost))}% 74%)`;
   return {
     bd: `hsl(${hue} ${String(sat)}% 50% / .38)`,
     bg: `hsl(${hue} ${String(sat)}% 50% / .16)`,
-    fg: state.isDark
-      ? `hsl(${hue} ${String(Math.min(DARK_TEXT.max, sat + DARK_TEXT.boost))}% 74%)`
-      : `hsl(${hue} ${String(sat)}% 40%)`,
+    // 25% keeps every hue at a contrast of 4.5 or more on its own tint; yellow needs it.
+    fg: state.isDark ? bright : `hsl(${hue} ${String(sat)}% 25%)`,
+    mark: state.isDark ? bright : `hsl(${hue} ${String(sat)}% 40%)`,
   };
 };
 const paint = (node: HTMLElement, value: Cell): Swatch => {
@@ -367,6 +373,7 @@ const stateCol = (sheet: Sheet): Column | undefined => {
   const selects = sheet.columns.filter((column) => column.type === "select");
   return (
     selects.find((column) => /state/iv.test(column.name)) ??
+    selects.find((column) => /status/iv.test(column.name)) ??
     selects.find((column) => /art|day|severity/iv.test(column.name)) ??
     selects[0]
   );
@@ -728,7 +735,9 @@ function sheetTitle(sheet: Sheet): HTMLDivElement {
 }
 
 const PERCENT = 100;
-const percentOf = (part: number, whole: number): number => Math.round((part / whole) * PERCENT);
+// Rounded, but never up to 100 while something is missing.
+const percentOf = (part: number, whole: number): number =>
+  Math.min(Math.round((part / whole) * PERCENT), part < whole ? PERCENT - 1 : PERCENT);
 
 function progressBar(sheet: Sheet, sc: Column): HTMLDivElement {
   const done = sheet.rows.filter((row) => isDone(row[sc.id])).length;
@@ -795,8 +804,7 @@ function renderSub(shape: Caps): void {
   const { sc, sheet } = shape;
   box.append(sheetTitle(sheet));
   // Progress + legend, both off the state column
-  const isCompletable = (sc?.options ?? []).some((option) => isDone(option));
-  if (sc && isCompletable && sheet.rows.length > 0) box.append(progressBar(sheet, sc));
+  if (sc && canBeDone(sc) && sheet.rows.length > 0) box.append(progressBar(sheet, sc));
   box.append(element("div", "grow"), filterField(sheet));
   if (sc) box.append(stateLegend(sheet, sc));
 }
@@ -944,14 +952,19 @@ function selectPicker(row: Row, column: Column): HTMLDivElement {
   return wrap;
 }
 
-// Health dot: the row a link points at exists but is not done, so the linking row is blocked.
-function blockerState(target: Sheet | undefined, value: Cell): Cell {
-  if (!target || !isSet(value)) return undefined;
-  const tp = primaryText(target);
-  const tsc = stateCol(target);
-  const trow = target.rows.find((other) => linkText(other[present(tp).id]) === linkText(value));
-  const st = trow && tsc ? trow[tsc.id] : undefined;
-  return isSet(st) && !isDone(st) ? st : undefined;
+// The state of the row that holds this one up through a link, "?" when it has none; undefined when
+// nothing does. A done row waits for nothing, nor does a link to a sheet whose rows are never done.
+// The one rule behind the health dot and the overview's "blocked" list.
+function blockerState(sheet: Sheet, row: Row, column: Column): Cell {
+  const target = loadedBoard().sheets.find((other) => other.id === column.ref);
+  const value = row[column.id];
+  const sc = stateCol(sheet);
+  const tsc = target && stateCol(target);
+  if (!target || !tsc || !isSet(value) || !canBeDone(tsc)) return undefined;
+  if (sc && isDone(row[sc.id])) return undefined;
+  const tp = present(primaryText(target));
+  const blocker = target.rows.find((other) => linkText(other[tp.id]) === linkText(value));
+  return !blocker || isDone(blocker[tsc.id]) ? undefined : or(blocker[tsc.id], "?");
 }
 
 // What a link cell shows: the name it holds, the sheet that name is looked up in, and whether it
@@ -965,12 +978,12 @@ interface Link {
   readonly warnState: Cell;
 }
 
-function linkIn(row: Row, column: Column): Link {
+function linkIn({ column, row, sheet }: CellAt): Link {
   const value = or(row[column.id], "");
   const names = referenceValues(column.ref);
   const target = loadedBoard().sheets.find((other) => other.id === column.ref);
   const isDangling = isSet(value) && !names.includes(linkText(value));
-  const warnState = isDangling ? undefined : blockerState(target, value);
+  const warnState = isDangling ? undefined : blockerState(sheet, row, column);
   return { column, isDangling, names, target, value, warnState };
 }
 
@@ -987,7 +1000,7 @@ function linkChip(link: Link): HTMLSpanElement {
   const chip = element("span", `refchip${isDangling ? " dangling" : emptyClass}`);
   if (isSet(warnState)) {
     const dot = element("i", "dot");
-    dot.style.background = swatch(warnState).fg;
+    dot.style.background = swatch(warnState).mark;
     dot.title = `blocker is “${String(warnState)}” — not done yet`;
     chip.append(dot);
   }
@@ -1027,8 +1040,8 @@ function linkPicker({ column, isNaming, row, sheet }: CellAt, link: Link): HTMLS
 }
 
 function referenceCell(at: CellAt): HTMLDivElement {
-  const { column, row } = at;
-  const link = linkIn(row, column);
+  const { column } = at;
+  const link = linkIn(at);
   const wrap = element("div", "picker");
   wrap.style.cssText = "flex:1;min-width:0";
   wrap.append(linkChip(link), linkPicker(at, link));
@@ -1533,8 +1546,16 @@ interface Lane {
 function laneHead({ pt, sc, sheet }: BoardAt, { cards, label, value }: Lane): HTMLDivElement {
   const colours = swatch(value);
   const dot = element("span", "dot");
-  dot.style.background = colours.fg;
+  dot.style.background = colours.mark;
   dot.style.boxShadow = `0 0 0 3px ${colours.bg}`;
+  const addCard = (name: string): void => {
+    // The new card may not match an active filter; clear it, as the table's "+ row" does.
+    state.query = "";
+    mutate(() => {
+      // The state last: a sheet without a text column is named by the state column itself.
+      sheet.rows.push({ id: uid(), [pt.id]: name, [sc.id]: value });
+    });
+  };
   const head = element("div", "bhead");
   head.append(
     dot,
@@ -1543,12 +1564,10 @@ function laneHead({ pt, sc, sheet }: BoardAt, { cards, label, value }: Lane): HT
     actionButton({
       cls: "add",
       run: () => {
-        // A blank card cannot match an active filter; clear it, as the table's "+ row" does.
-        state.query = "";
-        mutate(() => {
-          // The state last: a sheet without a text column is named by the state column itself.
-          sheet.rows.push({ id: uid(), [pt.id]: "", [sc.id]: value });
-        });
+        // Only a text column can hold a name typed here; any other is filled in the table.
+        if (pt.type === "text")
+          ask({ done: addCard, title: value === "" ? "New card" : `New card in ${label}` });
+        else addCard("");
       },
       text: "+",
       title: "add card",
@@ -1583,9 +1602,9 @@ function takeDrops(col: HTMLElement, { sc, sheet }: BoardAt, { cards, value }: L
 }
 
 function boardLane(at: BoardAt, lane: Lane): HTMLDivElement {
-  const { fg } = swatch(lane.value);
+  const { mark } = swatch(lane.value);
   const list = element("div", "bcards");
-  list.append(...lane.cards.map((row) => boardCard(row, at, fg)));
+  list.append(...lane.cards.map((row) => boardCard(row, at, mark)));
   if (lane.cards.length === 0) list.append(element("div", "drop", "drop here"));
   const col = element("div", "bcol");
   col.append(laneHead(at, lane), list);
@@ -1767,7 +1786,7 @@ function progressRing(pct: number, ringStyle: string, holeStyle: string): HTMLDi
 }
 
 function castHead(name: string, stateV: Cell, pct: number): HTMLDivElement {
-  const colour = isSet(stateV) ? swatch(stateV).fg : "var(--brand)";
+  const colour = isSet(stateV) ? swatch(stateV).mark : "var(--brand)";
   const who = element("div");
   who.style.cssText = "flex:1;min-width:0";
   who.append(element("div", "name", name));
@@ -1793,7 +1812,7 @@ function aspectLine(row: Row, col: Column): HTMLDivElement {
   const isNone = value === "none";
   const fill = element("i");
   fill.style.width = `${String(percentOf(score(value), 1))}%`;
-  fill.style.background = isNone ? "var(--line2)" : swatch(value).fg;
+  fill.style.background = isNone ? "var(--line2)" : swatch(value).mark;
   const bar = element("div", "bar");
   bar.append(fill);
   const tag = element("span", "val", value);
@@ -1896,6 +1915,7 @@ interface Edge {
   readonly from: Point;
   readonly to: Point;
   readonly blocker: Row;
+  readonly row: Row;
 }
 
 interface GraphLayout {
@@ -1954,7 +1974,7 @@ const graphEdges = (
     const blocker = blockerOf(row);
     const from = blocker && pos.get(blocker.id);
     const to = pos.get(row.id);
-    if (from && to && blocker !== row) edges.push({ blocker, from, to });
+    if (from && to && blocker !== row) edges.push({ blocker, from, row, to });
   }
   return edges;
 };
@@ -1970,7 +1990,7 @@ function graphNode({ pt, sc, sheet }: Caps, row: Row, point: Point): HTMLButtonE
   });
   node.style.left = `${String(point.x)}px`;
   node.style.top = `${String(point.y)}px`;
-  node.style.borderLeftColor = swatch(st).fg;
+  node.style.borderLeftColor = swatch(st).mark;
   node.append(element("span", "nm", textOr(row[nameCol.id], "—")));
   if (isSet(st)) {
     const pill = element("span", "st", st);
@@ -2003,7 +2023,8 @@ function blockerLookup({ pt, selfRef }: Caps, rows: readonly Row[]): FindBlocker
   const byName = new Map<string, Row>();
   for (const row of rows) {
     const title = textOr(row[nameCol.id], "");
-    if (title) byName.set(title, row);
+    // The first of two rows with one name, as everywhere else
+    if (title && !byName.has(title)) byName.set(title, row);
   }
   return (row) => {
     const link = row[linkCol.id];
@@ -2020,8 +2041,10 @@ function drawGraph(
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("width", String(width));
   svg.setAttribute("height", String(height));
-  // Without a state column no blocker can be done, so the edge counts as blocked.
-  svg.append(...edges.map((edge) => edgePath(edge, !(sc && isDone(edge.blocker[sc.id])))));
+  // Without a state column neither row can be done, so the edge counts as blocked.
+  const isBlocked = ({ blocker, row }: Edge): boolean =>
+    !sc || !(isDone(blocker[sc.id]) || isDone(row[sc.id]));
+  svg.append(...edges.map((edge) => edgePath(edge, isBlocked(edge))));
   const wrap = element("div");
   wrap.id = "graphwrap";
   wrap.style.width = `${String(width)}px`;
@@ -2131,7 +2154,7 @@ const sheetProgress = (sheet: Sheet): SheetProgress => {
   const options = sc?.options ?? [];
   return {
     done: sc ? sheet.rows.filter((row) => isDone(row[sc.id])).length : 0,
-    isCompletable: options.some((option) => isDone(option)),
+    isCompletable: canBeDone(sc),
     options,
     sc,
     sheet,
@@ -2148,26 +2171,14 @@ function overallShare(cards: readonly SheetProgress[]): number {
 
 // Rows whose link points at a row that is not done yet.
 function blockedBy(sheet: Sheet, column: Column): ListEntry[] {
-  const target = loadedBoard().sheets.find((other) => other.id === column.ref);
-  const tsc = target && stateCol(target);
-  if (!target || !tsc) return [];
-  const tp = primaryText(target);
-  const sp = primaryText(sheet);
-  const blocked: ListEntry[] = [];
+  const entries: ListEntry[] = [];
+  const pt = present(primaryText(sheet));
   for (const row of sheet.rows) {
-    const value = row[column.id];
-    const blocker = isSet(value)
-      ? target.rows.find((other) => linkText(other[present(tp).id]) === linkText(value))
-      : undefined;
-    if (!blocker || isDone(blocker[tsc.id])) continue;
-    blocked.push({
-      name: row[present(sp).id],
-      sheet,
-      state: or(blocker[tsc.id], "?"),
-      tail: `→ ${String(value)}`,
-    });
+    const waitsFor = blockerState(sheet, row, column);
+    const tail = `→ ${String(row[column.id])}`;
+    if (isSet(waitsFor)) entries.push({ name: row[pt.id], sheet, state: waitsFor, tail });
   }
-  return blocked;
+  return entries;
 }
 
 const attentionEntries = (): ListEntry[] =>
@@ -2234,7 +2245,7 @@ function stateStripes({ options, sheet }: SheetProgress, sc: Column): HTMLDivEle
     if (count === 0) continue;
     const width = (count / sheet.rows.length) * PERCENT;
     const seg = element("div");
-    seg.style.cssText = `height:100%;width:${String(width)}%;background:${swatch(option).fg}`;
+    seg.style.cssText = `height:100%;width:${String(width)}%;background:${swatch(option).mark}`;
     seg.title = `${option} · ${String(count)}`;
     segs.append(seg);
   }
