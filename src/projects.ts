@@ -1,10 +1,16 @@
-import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
 
-import { parseJsonText, serializeByFile, writeJsonAtomic } from "./store.js";
+import {
+  isNoSuchPath,
+  parseJsonText,
+  retryWhileHeld,
+  serializeByFile,
+  writeJsonAtomic,
+} from "./store.js";
 import type { ProjectEntry } from "./types.js";
 
 export interface ProjectRegistry {
@@ -73,33 +79,68 @@ const projectKeyForPath = (filePath: string, platform: NodeJS.Platform): string 
   return platform === "win32" ? key.toLowerCase() : key;
 };
 
+const shortHash = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 export const projectIdForPath = (
   filePath: string,
   platform: NodeJS.Platform = process.platform,
-): string =>
-  createHash("sha256").update(projectKeyForPath(filePath, platform)).digest("hex").slice(0, 16);
+): string => shortHash(projectKeyForPath(filePath, platform));
 
 /**
-The entry for a board however its path is spelled. An entry keeps the id it was stored with, which
-may predate the normalized key, so the paths are compared as well as the ids.
+Names a board by its path as opened, not by the file that path leads to: an editor that saves by
+replacing the file turns a symlinked board into a plain one, and it is still the same project.
+*/
+export const openedPathTag = (filePath: string): string => shortHash(path.resolve(filePath));
+
+// The file itself, whatever path leads to it. A Windows folder seen from WSL ignores case although
+// the platform does not, so its spellings differ in path and agree only here. Undefined when there
+// is no file, or when its file system numbers none (0).
+const fileIdentity = (filePath: string): string | undefined => {
+  try {
+    const { dev, ino } = statSync(filePath, { bigint: true });
+    return ino === 0n ? undefined : `${String(dev)}:${String(ino)}`;
+  } catch {
+    return;
+  }
+};
+
+/**
+The entry for a board however its path is spelled: the one whose path leads to the same place, else
+the one that is the same file. An entry keeps the id it was stored with, and its path may lead to
+another board by now, so the id decides only for an entry whose own path is gone.
 */
 export const findProjectEntry = <T extends ProjectEntry>(
   projects: readonly T[],
   filePath: string,
   platform: NodeJS.Platform = process.platform,
 ): T | undefined => {
-  const id = projectIdForPath(filePath, platform);
   const key = projectKeyForPath(filePath, platform);
-  return projects.find(
-    (project) => project.id === id || projectKeyForPath(project.path, platform) === key,
+  const byPath = projects.find((project) => projectKeyForPath(project.path, platform) === key);
+  if (byPath !== undefined) {
+    return byPath;
+  }
+
+  const identity = fileIdentity(filePath);
+  const byFile = projects.find(
+    (project) => identity !== undefined && fileIdentity(project.path) === identity,
   );
+  const id = shortHash(key);
+  return byFile ?? projects.find((project) => project.id === id && !existsSync(project.path));
 };
+
+/**
+What a project in this folder is called: the folder's name, or its path at the root of a drive,
+which has no name.
+*/
+export const projectNameForDirectory = (directory: string): string =>
+  path.basename(directory) || directory;
 
 /**
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export const projectNameForPath = (filePath: string): string =>
-  path.basename(path.dirname(path.resolve(filePath)));
+  projectNameForDirectory(path.dirname(path.resolve(filePath)));
 
 const parseRegistry = (text: string): ProjectRegistry | undefined => {
   try {
@@ -116,11 +157,12 @@ The bookmarks in it may still be worth recovering by hand.
 */
 const keepUnreadableRegistry = async (registryPath: string): Promise<void> => {
   const stamp = new Date().toISOString().replaceAll(/[-:]|\.\d+/gu, "");
-  const keptPath = `${registryPath}.corrupt-${stamp}`;
+  // Unique, since two can be kept within one second and a rename replaces what has the name.
+  const keptPath = `${registryPath}.corrupt-${stamp}-${randomUUID()}`;
   try {
     await rename(registryPath, keptPath);
   } catch (error) {
-    // Another request moved it first; anything else must not end in the file being written over.
+    // Another process moved it first; anything else must not end in the file being written over.
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return;
     }
@@ -133,14 +175,19 @@ const keepUnreadableRegistry = async (registryPath: string): Promise<void> => {
   );
 };
 
-export const readProjectRegistry = async (
-  registryPath = resolveProjectRegistryPath(),
-): Promise<ProjectRegistry> => {
+// Only a list that does not exist is an empty one. A list that cannot be read must stop the caller:
+// taken for empty, the next change would write it over with nothing but itself.
+// For a task already queued on the registry; anything else goes through readProjectRegistry.
+const loadRegistry = async (registryPath: string): Promise<ProjectRegistry> => {
   let text: string;
   try {
-    text = await readFile(registryPath, "utf8");
-  } catch {
-    return emptyRegistry();
+    text = await retryWhileHeld(async () => readFile(registryPath, "utf8"));
+  } catch (error) {
+    if (isNoSuchPath(error)) {
+      return emptyRegistry();
+    }
+
+    throw error;
   }
 
   const registry = parseRegistry(text);
@@ -151,6 +198,15 @@ export const readProjectRegistry = async (
   await keepUnreadableRegistry(registryPath);
   return emptyRegistry();
 };
+
+/**
+The project list, or an error when there is one that cannot be read. Queued like the changes to it:
+a read may move an unreadable list aside, and must not take a list just written for that one.
+*/
+export const readProjectRegistry = async (
+  registryPath = resolveProjectRegistryPath(),
+): Promise<ProjectRegistry> =>
+  serializeByFile(registryPath, async () => loadRegistry(registryPath));
 
 /**
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
@@ -179,7 +235,7 @@ export const unregisterProject = async (
   registryPath = resolveProjectRegistryPath(),
 ): Promise<ProjectEntry | undefined> =>
   serializeByFile(registryPath, async () => {
-    const registry = await readProjectRegistry(registryPath);
+    const registry = await loadRegistry(registryPath);
     const removed = registry.projects.find((project) => project.id === id);
     if (removed === undefined) {
       return;
@@ -191,7 +247,8 @@ export const unregisterProject = async (
   });
 
 /**
-Bookmark a board, or return its entry when it already has one under any spelling of its path.
+Bookmark a board, or return its entry when it already has one under any spelling of its path. An
+entry whose own path is gone takes the path given, or the board could not be opened from it.
 Queued like unregisterProject.
 */
 export const registerProject = async (
@@ -200,21 +257,25 @@ export const registerProject = async (
   platform: NodeJS.Platform = process.platform,
 ): Promise<ProjectEntry> => {
   const absolutePath = path.resolve(filePath);
-  const entry = {
-    id: projectIdForPath(absolutePath, platform),
-    name: projectNameForPath(absolutePath),
-    path: absolutePath,
-  };
+  const name = projectNameForPath(absolutePath);
   return serializeByFile(registryPath, async () => {
-    const registry = await readProjectRegistry(registryPath);
-    const existing = findProjectEntry(registry.projects, absolutePath, platform);
-
-    if (existing !== undefined) {
+    const { projects } = await loadRegistry(registryPath);
+    const existing = findProjectEntry(projects, absolutePath, platform);
+    if (existing !== undefined && (existsSync(existing.path) || !existsSync(absolutePath))) {
       return existing;
     }
 
+    // Projects are opened and removed by id, and an entry whose path leads elsewhere by now may
+    // still hold the one this path would get.
+    const pathId = projectIdForPath(absolutePath, platform);
+    const isTaken = projects.some((project) => project.id === pathId);
+    const id = existing?.id ?? (isTaken ? randomBytes(8).toString("hex") : pathId);
+    const entry = { id, name, path: absolutePath };
     await writeProjectRegistry(registryPath, {
-      projects: [...registry.projects, entry],
+      projects:
+        existing === undefined
+          ? [...projects, entry]
+          : projects.map((project) => (project === existing ? entry : project)),
       version: 1,
     });
     return entry;

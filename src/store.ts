@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -87,19 +87,21 @@ export const isBoardShaped = (data: unknown): data is { sheets: unknown[] } =>
   "sheets" in data &&
   Array.isArray(data.sheets);
 
-// Windows refuses to replace a file that another process -- an editor, a virus scanner, or this
-// server reading the board for the overview -- has open. The hold is brief, so the rename is
+// Windows refuses to read or replace a file that another process -- an editor, a virus scanner, or
+// this server reading the board for the overview -- has open. The hold is brief, so the call is
 // tried again: eight tries, 635 ms of waiting at most.
-const RENAME_RETRY_DELAYS_MS = [5, 10, 20, 40, 80, 160, 320];
-const RETRYABLE_RENAME_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
+const RETRY_DELAYS_MS = [5, 10, 20, 40, 80, 160, 320];
+const RETRYABLE_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
 
-const renameWithRetry = async (from: string, to: string): Promise<void> => {
-  for (const wait of RENAME_RETRY_DELAYS_MS) {
+/**
+Run `attempt` until the file it needs is free, or throw its last error once waiting has not helped.
+*/
+export const retryWhileHeld = async <T>(attempt: () => Promise<T>): Promise<T> => {
+  for (const wait of RETRY_DELAYS_MS) {
     try {
-      await rename(from, to);
-      return;
+      return await attempt();
     } catch (error) {
-      if (!RETRYABLE_RENAME_CODES.has(String((error as NodeJS.ErrnoException).code))) {
+      if (!RETRYABLE_CODES.has(String((error as NodeJS.ErrnoException).code))) {
         throw error;
       }
     }
@@ -107,10 +109,13 @@ const renameWithRetry = async (from: string, to: string): Promise<void> => {
     await delay(wait);
   }
 
-  await rename(from, to);
+  return attempt();
 };
 
-const isNoSuchPath = (error: unknown): boolean => {
+/**
+Whether a failed call says there is no such file, rather than that it could not be reached.
+*/
+export const isNoSuchPath = (error: unknown): boolean => {
   const { code } = error as NodeJS.ErrnoException;
   return code === "ENOENT" || code === "ENOTDIR";
 };
@@ -129,26 +134,70 @@ const resolveWriteTarget = async (filePath: string): Promise<string> => {
   }
 };
 
-const writeTextAtomic = async (filePath: string, text: string): Promise<void> => {
+// The permissions a new version of the file must keep, or undefined when there is no file yet.
+const permissionsOf = async (filePath: string): Promise<number | undefined> => {
+  try {
+    const { mode } = await stat(filePath);
+    return mode & 0o777;
+  } catch (error) {
+    if (isNoSuchPath(error)) {
+      return;
+    }
+
+    throw error;
+  }
+};
+
+// The umask narrows the mode a file is created with, so a group-writable board needs this too. A
+// file system without permissions may refuse it; the file is then narrower, never wider, than the
+// one it replaces, which is no reason to lose the save.
+const widenTo = async (filePath: string, permissions: number): Promise<void> => {
+  try {
+    await chmod(filePath, permissions);
+  } catch {
+    // Kept as created.
+  }
+};
+
+// `beforeReplace` runs right before every try to replace the file, and stops the write by throwing.
+const writeTextAtomic = async (
+  filePath: string,
+  text: string,
+  beforeReplace?: () => Promise<void>,
+): Promise<void> => {
   const target = await resolveWriteTarget(filePath);
   await mkdir(path.dirname(target), { recursive: true });
+  const permissions = await permissionsOf(target);
   const temporaryPath = `${target}.${String(process.pid)}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx" });
-    await renameWithRetry(temporaryPath, target);
+    await writeFile(temporaryPath, text, { encoding: "utf8", flag: "wx", mode: permissions });
+    if (permissions !== undefined) {
+      await widenTo(temporaryPath, permissions);
+    }
+
+    await retryWhileHeld(async () => {
+      await beforeReplace?.();
+      await rename(temporaryPath, target);
+    });
   } catch (error) {
     await rm(temporaryPath, { force: true });
     throw error;
   }
 };
 
+// Bytes that are not UTF-8 -- a board saved in an older Windows encoding -- must not decode to
+// replacement characters: the next save would write those over the user's text. The byte-order mark
+// stays in the text, so a board is served with the bytes it has on disk.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 /**
-The board a file's text holds, or undefined when it holds anything else.
+The board a file's bytes hold and the text they spell, or undefined when they hold anything else.
 */
-export const parseBoard = (text: string): { sheets: unknown[] } | undefined => {
+export const parseBoard = (bytes: Uint8Array): { sheets: unknown[]; text: string } | undefined => {
   try {
+    const text = utf8.decode(bytes);
     const data = parseJsonText(text);
-    return isBoardShaped(data) ? data : undefined;
+    return isBoardShaped(data) ? { sheets: data.sheets, text } : undefined;
   } catch {
     return;
   }
@@ -172,35 +221,25 @@ export const ensureBoardFile = async (store: BoardStore): Promise<BoardFileState
   return "created";
 };
 
-export const readBoardText = async (filePath: string): Promise<BoardRead> => {
-  let realFile: string;
-  let bytes: Buffer;
+// The board file's bytes and their revision now.
+const readRevision = async (filePath: string): Promise<{ bytes: Buffer; etag: string }> => {
   try {
-    realFile = await realpath(filePath);
-    bytes = await readFile(realFile);
+    const realFile = await realpath(filePath);
+    const bytes = await readFile(realFile);
+    return { bytes, etag: etagOf(realFile, bytes) };
   } catch (error) {
     throw isNoSuchPath(error) ? new MissingBoardError() : error;
   }
+};
 
-  const text = bytes.toString("utf8");
-  if (parseBoard(text) === undefined) {
+export const readBoardText = async (filePath: string): Promise<BoardRead> => {
+  const { bytes, etag } = await retryWhileHeld(async () => readRevision(filePath));
+  const board = parseBoard(bytes);
+  if (board === undefined) {
     throw new InvalidBoardError();
   }
 
-  return { etag: etagOf(realFile, bytes), text };
-};
-
-// The revision on disk now, or undefined when there is no file to have one. `filePath` is resolved.
-const currentEtag = async (filePath: string): Promise<string | undefined> => {
-  try {
-    return etagOf(filePath, await readFile(filePath));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return;
-    }
-
-    throw error;
-  }
+  return { etag, text: board.text };
 };
 
 // One queue per file: a save's revision check and its write run with no other save in between.
@@ -234,8 +273,8 @@ Write via a temp file + rename, so a crash mid-save cannot leave a truncated boa
 file is the only copy of the plan.
 
 With `ifMatch`, the write happens only while the file still holds that revision; otherwise it
-throws StaleBoardError and touches nothing. Any filesystem failure throws SaveFailedError.
-Returns the revision of the bytes written.
+throws StaleBoardError, or MissingBoardError when the file is gone, and touches nothing. Any
+filesystem failure throws SaveFailedError. Returns the revision of the bytes written.
 */
 export const writeBoardTextAtomic = async (
   filePath: string,
@@ -252,16 +291,27 @@ export const writeBoardTextAtomic = async (
     // Queued by the file itself, so a save through a symlink waits behind one to its target.
     const target = await resolveWriteTarget(filePath);
     return await serializeByFile(target, async () => {
-      if (ifMatch !== undefined && (await currentEtag(target)) !== ifMatch) {
-        throw new StaleBoardError();
-      }
+      const checkRevision = async (): Promise<void> => {
+        if (ifMatch === undefined) {
+          return;
+        }
 
-      await writeTextAtomic(target, formatted);
+        const { etag } = await readRevision(target);
+        if (etag !== ifMatch) {
+          throw new StaleBoardError();
+        }
+      };
+
+      // Asked before anything is written, so a deleted folder is not made again, and once more at
+      // every try to replace the file: whoever holds it open may be about to change it.
+      await retryWhileHeld(checkRevision);
+      await writeTextAtomic(target, formatted, checkRevision);
       // A board written for the first time resolves only now that it exists.
       return etagOf(await realpath(target), formatted);
     });
   } catch (error) {
-    throw error instanceof StaleBoardError ? error : new SaveFailedError(error);
+    const isAnswer = error instanceof StaleBoardError || error instanceof MissingBoardError;
+    throw isAnswer ? error : new SaveFailedError(error);
   }
 };
 

@@ -1,13 +1,25 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { lstat, mkdir, readdir, readFile, readlink, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
+import * as process from "node:process";
 
 import { describe, expect, it } from "vitest";
 
 import {
   ensureBoardFile,
   formatJson,
+  InvalidBoardError,
   isBoardShaped,
   MissingBoardError,
   readBoardText,
@@ -200,15 +212,19 @@ describe("board revisions", () => {
     await expect(readFile(filePath, "utf8")).resolves.toBe(original);
   });
 
-  it("refuses any revision once the board file is gone", async () => {
+  // Gone is not changed: a page told to reload would drop the last copy of the plan, its own.
+  it.each<[string, string]>([
+    ["file", "gameplan.json"],
+    ["folder", path.join("gone", "gameplan.json")],
+  ])("calls the board missing once its %s is gone, and writes nothing", async (_what, name) => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
+    const filePath = path.join(directory, name);
 
     await expect(
       writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard), '"any revision"'),
-    ).rejects.toThrow(StaleBoardError);
+    ).rejects.toThrow(MissingBoardError);
     await expect(readdir(directory)).resolves.toStrictEqual([]);
   });
 
@@ -328,5 +344,47 @@ describe("a symlinked board", () => {
     await expect(save).rejects.toBeInstanceOf(SaveFailedError);
     await expect(save).rejects.toMatchObject({ cause: { code: "ELOOP" } });
     await expect(readlink(link)).resolves.toBe(link);
+  });
+});
+
+// "Café" as an older Windows editor saves it: one byte for the last letter, which UTF-8 never uses
+// alone. Read leniently it becomes a replacement character, and the next save writes that instead.
+describe("a board that is not UTF-8", () => {
+  it("is refused instead of read with its letters replaced", async () => {
+    expect.hasAssertions();
+
+    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    await writeFile(filePath, Buffer.from('{"project":"Caf\u{E9}","sheets":[]}', "latin1"));
+
+    await expect(readBoardText(filePath)).rejects.toThrow(InvalidBoardError);
+  });
+
+  it("is told apart from one with a byte-order mark, which keeps every byte", async () => {
+    expect.hasAssertions();
+
+    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const text = '\u{FEFF}{"project":"Caf\u{E9}","sheets":[]}\r\n';
+    await writeFile(filePath, text, "utf8");
+
+    await expect(readBoardText(filePath)).resolves.toMatchObject({ text });
+  });
+});
+
+// Windows has no such permissions to keep.
+describe.skipIf(process.platform === "win32")("a saved board's permissions", () => {
+  // 664 is wider than the usual umask allows a new file to be.
+  it.each(["600", "664", "640"])("stay as they were (%s)", async (permissions) => {
+    expect.hasAssertions();
+
+    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    await writeFile(filePath, formatJson(emptyBoard), "utf8");
+    await chmod(filePath, permissions);
+
+    await writeBoardTextAtomic(filePath, JSON.stringify({ ...emptyBoard, project: "Edited" }));
+
+    const { mode } = await stat(filePath);
+
+    expect((mode % 0o1000).toString(8)).toBe(permissions);
+    await expect(readFile(filePath, "utf8")).resolves.toContain("Edited");
   });
 });

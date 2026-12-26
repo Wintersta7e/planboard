@@ -1,15 +1,14 @@
-import { execFile } from "node:child_process";
-import type { ChildProcess, ExecFileException } from "node:child_process";
+import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import type * as http from "node:http";
-import path from "node:path";
 // The default export is the live process object; a namespace import's properties are read-only,
 // and the entry sets process.exitCode.
 import process from "node:process";
 
 import { createGameplanServer } from "./http.js";
-import { registerProject } from "./projects.js";
+import { projectNameForDirectory, registerProject } from "./projects.js";
 import { ensureBoardFile, resolveBoardPath } from "./store.js";
 
 /**
@@ -73,7 +72,7 @@ export interface BrowserPlatform {
 export type LaunchCommand = (
   command: string,
   commandArguments: readonly string[],
-  onError: (error: ExecFileException) => void,
+  onError: (error: NodeJS.ErrnoException) => void,
 ) => void;
 
 /**
@@ -214,17 +213,25 @@ export const currentBrowserPlatform = (): BrowserPlatform => ({
 });
 
 /**
-Starts the command without waiting on it; a failure goes to `onError`, never a throw.
+Starts the command without waiting on it; a failure to start goes to `onError`, never a throw.
+On some Linux desktops the opener stays on as the browser itself, so it must outlive this process
+and write as much as it likes: it gets its own process group and no pipe to this one.
 @internal Exported for the unit tests; the shipped entry reaches it through this module.
 */
 export const spawnDetached = (
   command: string,
   commandArguments: readonly string[],
-  onError: (error: ExecFileException) => void,
-): ChildProcess =>
-  execFile(command, commandArguments, (error) => {
-    if (error) onError(error);
+  onError: (error: NodeJS.ErrnoException) => void,
+): ChildProcess => {
+  const child = spawn(command, commandArguments, {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
   });
+  child.on("error", onError);
+  child.unref();
+  return child;
+};
 
 const ignoreLaunchError = (): void => {
   // best effort; the URL is printed regardless
@@ -268,11 +275,8 @@ const errorToStopOn = (
   port: number,
   last: number,
 ): Error | undefined => {
-  if (error.code === "EACCES") {
-    return new PortUnavailableError(`port ${String(port)} is not permitted`);
-  }
-
-  if (error.code !== "EADDRINUSE") {
+  const isRefused = error.code === "EACCES";
+  if (!isRefused && error.code !== "EADDRINUSE") {
     return error;
   }
 
@@ -280,15 +284,18 @@ const errorToStopOn = (
     return;
   }
 
-  return new PortUnavailableError(
-    port === first
-      ? `port ${String(port)} is already in use`
-      : `ports ${String(first)}-${String(port)} are all in use`,
-  );
+  if (port === first) {
+    const reason = isRefused ? "not permitted" : "already in use";
+    return new PortUnavailableError(`port ${String(port)} is ${reason}`);
+  }
+
+  const reason = isRefused ? "in use or not permitted" : "in use";
+  return new PortUnavailableError(`ports ${String(first)}-${String(port)} are all ${reason}`);
 };
 
 /**
-Bind a port, walking forward when the default one is taken.
+Bind a port, walking forward when the default one is taken or refused. Windows refuses whole blocks
+of ports it has set aside for virtual machines, and 7777 can fall in one.
 
 A second board -- or anything else already sitting on 7777 -- should not stop the tool from
 opening, and least of all for the double-clicked executable, where the console window carrying
@@ -320,6 +327,9 @@ export const listenWithFallback = async (
   }
 };
 
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 // A path that is missing or cannot be looked at is left to the board code, as before.
 const isFolder = async (target: string): Promise<boolean> => {
   try {
@@ -330,9 +340,19 @@ const isFolder = async (target: string): Promise<boolean> => {
   }
 };
 
+const isLink = async (target: string): Promise<boolean> => {
+  try {
+    const found = await lstat(target);
+    return found.isSymbolicLink();
+  } catch {
+    return false;
+  }
+};
+
 const startGameplan = async (
   options: RunGameplanCliOptions,
   stdout: NodeJS.WritableStream,
+  stderr: NodeJS.WritableStream,
 ): Promise<GameplanCliResult> => {
   const parsed = parseArguments(options.argv);
 
@@ -347,7 +367,13 @@ const startGameplan = async (
     throw new StartupError("--file must name a file, not a folder");
   }
 
-  const projectName = path.basename(options.cwd);
+  // The plan is on a drive or share that is not there right now. A new board would replace the
+  // link, and the plan would be left behind once the drive is back.
+  if (!existsSync(filePath) && (await isLink(filePath))) {
+    throw new StartupError(`${filePath} is a link to a file that cannot be found`);
+  }
+
+  const projectName = projectNameForDirectory(options.cwd);
   const server = createGameplanServer({
     appHtml: options.appHtml,
     filePath,
@@ -363,7 +389,12 @@ const startGameplan = async (
         stdout.write(`created ${filePath}\n`);
       }
 
-      await registerProject(filePath, options.registryPath);
+      // The list only bookmarks the board, which can be served without it.
+      try {
+        await registerProject(filePath, options.registryPath);
+      } catch (error) {
+        stderr.write(`gameplan: could not update the project list: ${errorMessage(error)}\n`);
+      }
 
       const url = `http://127.0.0.1:${String(port)}`;
       stdout.write(`gameplan  ${url}\n`);
@@ -395,7 +426,7 @@ export const runGameplanCli = async (
   const stderr = options.stderr ?? process.stderr;
 
   try {
-    return await startGameplan(options, stdout);
+    return await startGameplan(options, stdout, stderr);
   } catch (error) {
     if (error instanceof StartupError) {
       stderr.write(`gameplan: ${error.message}\n`);
@@ -421,8 +452,7 @@ export const runGameplanEntry = async (options: RunGameplanCliOptions): Promise<
     const result = await runGameplanCli(options);
     process.exitCode = result.exitCode;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    (options.stderr ?? process.stderr).write(`gameplan: ${message}\n`);
+    (options.stderr ?? process.stderr).write(`gameplan: ${errorMessage(error)}\n`);
     process.exitCode = 1;
   }
 };

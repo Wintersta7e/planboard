@@ -1,7 +1,8 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createGameplanServer, readBrowseTarget, readProjectDirectory } from "../src/http.js";
 import { registerProject } from "../src/projects.js";
@@ -155,5 +156,83 @@ describe("a board save the filesystem keeps refusing", () => {
     await expect(response.json()).resolves.toStrictEqual({ error: "could not save the board" });
     await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
     await expect(fs.readdir(directory)).resolves.toStrictEqual(["gameplan.json"]);
+  });
+});
+
+describe("the folder picker when even the open board's drive is gone", () => {
+  it("starts at home", async () => {
+    expect.hasAssertions();
+
+    onTestFinished(() => {
+      vi.mocked(fs.stat).mockReset();
+    });
+    // The board's folder, then the root above it.
+    failWith("ENOENT");
+    failWith("ENOENT");
+
+    await expect(readBrowseTarget("/api/browse", active)).resolves.toBe(os.homedir());
+  });
+});
+
+const startAndRefuseReads = async (): Promise<{ directory: string; url: string }> => {
+  const directory = await temporaryDirectory();
+  const filePath = path.join(directory, "gameplan.json");
+  const registryPath = path.join(directory, "registry", "projects.json");
+  await fs.writeFile(filePath, '{"sheets":[]}', "utf8");
+  await registerProject(filePath, registryPath);
+  const server = createGameplanServer({ appHtml: "<!doctype html>", filePath, registryPath });
+  const { url } = await listenOnEphemeralPort(server);
+  const error = Object.assign(new Error(`EBUSY: system message, open '${filePath}'`), {
+    code: "EBUSY",
+  });
+  vi.mocked(fs.readFile).mockRejectedValue(error);
+  return { directory, url };
+};
+
+// Files another program holds open for longer than the server waits.
+describe("reads the filesystem keeps refusing", () => {
+  afterEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+  });
+
+  it("answers a named 500 for the board", async () => {
+    expect.hasAssertions();
+
+    const { url } = await startAndRefuseReads();
+    const response = await fetch(`${url}/api/data`);
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({ error: "could not read the board" });
+  });
+
+  it("answers a named 500 for the project list, not an empty list", async () => {
+    expect.hasAssertions();
+
+    const { url } = await startAndRefuseReads();
+    const response = await fetch(`${url}/api/projects`);
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "could not read the project list",
+    });
+  });
+
+  it("refuses to add a project, and leaves no new board behind", async () => {
+    expect.hasAssertions();
+
+    const { directory, url } = await startAndRefuseReads();
+    const projectDirectory = path.join(directory, "New");
+    await fs.mkdir(projectDirectory);
+    const response = await fetch(`${url}/api/projects`, {
+      body: JSON.stringify({ dir: projectDirectory }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "could not read the project list",
+    });
+    await expect(fs.readdir(projectDirectory)).resolves.toStrictEqual([]);
   });
 });

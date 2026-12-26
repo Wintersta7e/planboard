@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import path from "node:path";
 import * as process from "node:process";
@@ -365,8 +365,7 @@ describe("/api/data via GET", () => {
     const response = await fetch(`${url}/api/data`);
 
     expect(response.status).toBe(500);
-    expect(response.headers.get("content-type")).toBe("text/plain");
-    await expect(response.text()).resolves.toContain("EISDIR");
+    await expect(response.json()).resolves.toStrictEqual({ error: "could not read the board" });
   });
 });
 
@@ -391,6 +390,23 @@ describe("/api/browse via GET", () => {
       name: "registry",
       path: path.join(dir, "registry"),
     });
+  });
+
+  // The picker is how a user finds a project whose folder was moved.
+  it("starts at the nearest folder that still exists when the open board's is gone", async () => {
+    expect.hasAssertions();
+
+    const { dir, registryPath, url } = await startServer();
+    const board = path.join(dir, "Moved", "plan", "gameplan.json");
+    const moved = await registerProject(board, registryPath);
+    await putActiveProject(url, moved.id);
+
+    const response = await browse(url, undefined);
+    const body = (await response.json()) as BrowseBody;
+
+    expect(response.status).toBe(200);
+    expect(body.path).toBe(dir);
+    expect(body.dirs.map((entry) => entry.name)).toStrictEqual(["registry"]);
   });
 
   it("lists only child directories, sorted by name, and marks direct boards", async () => {
@@ -1037,6 +1053,18 @@ describe("board revisions via ETag and If-Match", () => {
     expect(response.headers.get("etag")).toBe(etagOf(filePath, written));
   });
 
+  it("answers 404 to a save whose board file is gone, and leaves it gone", async () => {
+    expect.hasAssertions();
+
+    const { dir, filePath, url } = await startServerWithBoard();
+    const etag = await readEtag(url);
+    await rm(filePath);
+
+    await expectMissingBoard(await putBoardIfMatch(url, JSON.stringify(sampleBoard), etag));
+
+    await expect(readdir(dir)).resolves.toStrictEqual(["registry"]);
+  });
+
   it("lets only one of two concurrent saves against the same revision land", async () => {
     expect.hasAssertions();
 
@@ -1217,6 +1245,19 @@ describe("/api/projects via GET", () => {
     });
   });
 
+  it("marks a board that is not UTF-8 as invalid, as opening it does", async () => {
+    expect.hasAssertions();
+
+    const { filePath, url } = await startServer();
+    await writeFile(filePath, Buffer.from('{"project":"Caf\u{E9}","sheets":[]}', "latin1"));
+
+    const { projects } = (await fetchJson(`${url}/api/projects`)) as ProjectListBody;
+    const opened = await fetch(`${url}/api/data`);
+
+    expect(projects.map((project) => project.invalid)).toStrictEqual([true]);
+    expect(opened.status).toBe(422);
+  });
+
   it("counts only the sheets that actually carry rows", async () => {
     expect.hasAssertions();
 
@@ -1308,6 +1349,22 @@ describe("/api/projects via POST", () => {
       path: boardPath,
     });
     await expect(readFile(boardPath)).resolves.toStrictEqual(before);
+  });
+
+  // Its board could only ever answer that a directory cannot be read.
+  it("refuses a folder whose gameplan.json is a folder too, and registers nothing", async () => {
+    expect.hasAssertions();
+
+    const { dir, registryPath, url } = await startServer();
+    const projectDirectory = path.join(dir, "Odd");
+    await mkdir(path.join(projectDirectory, "gameplan.json"), { recursive: true });
+    const before = await readFile(registryPath, "utf8");
+
+    const response = await postProject(url, projectDirectory);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toStrictEqual({ error: "gameplan.json must be a file" });
+    await expect(readFile(registryPath, "utf8")).resolves.toBe(before);
   });
 
   it("rejects a nonexistent directory with 400", async () => {
@@ -2099,5 +2156,79 @@ describe("the open board under an entry stored with an older id", () => {
     await expect(response.json()).resolves.toStrictEqual({
       error: "cannot remove the project that is open",
     });
+  });
+});
+
+const projectHeader = async (url: string): Promise<string | null> => {
+  const response = await fetch(`${url}/api/data`);
+  await response.text();
+  return response.headers.get("gameplan-project");
+};
+
+// A page follows changes to its own project only, and knows that project by this header.
+describe("the project a board is served as", () => {
+  it("stays the same when an editor replaces a symlinked board with a plain file", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const filePath = path.join(directory, "gameplan.json");
+    const target = path.join(directory, "elsewhere.json");
+    await writeFile(target, formatJson(sampleBoard), "utf8");
+    await symlink(target, filePath);
+    const server = createGameplanServer({ appHtml: APP_HTML, filePath });
+    const { url } = await listenOnEphemeralPort(server);
+    const before = await projectHeader(url);
+    const saved = path.join(directory, "saved.tmp");
+    await writeFile(saved, formatJson(sampleBoard), "utf8");
+    await rename(saved, filePath);
+
+    await expect(projectHeader(url)).resolves.toBe(before);
+    expect(before).toMatch(/^[\da-f]{16}$/u);
+  });
+
+  it("stays the same when the open board is picked under its listed spelling", async () => {
+    expect.hasAssertions();
+
+    const { stored, url } = await startOnLinkedEntry();
+    const before = await projectHeader(url);
+    await putActiveProject(url, stored.id);
+
+    await expect(projectHeader(url)).resolves.toBe(before);
+    expect(before).not.toBeNull();
+  });
+
+  it("changes when another project is opened", async () => {
+    expect.hasAssertions();
+
+    const { dir, registryPath, url } = await startServer();
+    const second = await secondProject(dir, registryPath);
+    const before = await projectHeader(url);
+    await putActiveProject(url, second.id);
+
+    await expect(projectHeader(url)).resolves.not.toBe(before);
+  });
+});
+
+describe("the open board beside an entry that holds its id", () => {
+  it("is listed as open, and the other entry is not", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const filePath = path.join(directory, "Beta", "gameplan.json");
+    await ensureBoardFile({ filePath, projectName: "Beta" });
+    const alphaPath = path.join(directory, "Alpha", "gameplan.json");
+    await ensureBoardFile({ filePath: alphaPath, projectName: "Alpha" });
+    const alpha = { id: projectIdForPath(filePath), name: "Alpha", path: alphaPath };
+    await mkdir(path.dirname(registryPath));
+    await writeFile(registryPath, JSON.stringify({ projects: [alpha], version: 1 }), "utf8");
+    const beta = await registerProject(filePath, registryPath);
+    const server = createGameplanServer({ appHtml: APP_HTML, filePath, registryPath });
+    const { url } = await listenOnEphemeralPort(server);
+
+    const { activeId } = (await fetchJson(`${url}/api/projects`)) as ProjectListBody;
+
+    expect(activeId).toBe(beta.id);
+    expect(activeId).not.toBe(alpha.id);
   });
 });

@@ -1,5 +1,6 @@
 import { once } from "node:events";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, Server } from "node:http";
 import type * as http from "node:http";
 import path from "node:path";
@@ -56,7 +57,11 @@ interface CliRun {
   stdout: () => string;
 }
 
-const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => {
+const runCli = async (
+  argv: readonly string[],
+  cwd: string,
+  registryPath = path.join(cwd, ".gameplan-test-registry", "projects.json"),
+): Promise<CliRun> => {
   const out = collector();
   const error = collector();
   const opened: string[] = [];
@@ -68,7 +73,7 @@ const runCli = async (argv: readonly string[], cwd: string): Promise<CliRun> => 
     openBrowser: (url) => {
       opened.push(url);
     },
-    registryPath: path.join(cwd, ".gameplan-test-registry", "projects.json"),
+    registryPath,
     stderr: error.stream,
     stdout: out.stream,
   });
@@ -382,11 +387,49 @@ describe("browser opener", () => {
     const child = spawnDetached(process.execPath, ["-e", ""], (error) => {
       errors.push(error);
     });
-    // execFile reports on the same close event, registered before this listener.
     await once(child, "close");
 
     expect(errors).toStrictEqual([]);
   });
+
+  // On some desktops xdg-open stays on as the browser, which writes to its output for hours.
+  it("lets the command write as much as it likes", async () => {
+    expect.hasAssertions();
+
+    const marker = path.join(await temporaryDirectory(), "still-running");
+    const script = `
+      process.stdout.write("x".repeat(3 * 1024 * 1024));
+      setTimeout(() => require("node:fs").writeFileSync(process.argv[1], ""), 300);`;
+    const errors: unknown[] = [];
+    const child = spawnDetached(process.execPath, ["-e", script, marker], (error) => {
+      errors.push(error);
+    });
+    await once(child, "close");
+
+    expect(errors).toStrictEqual([]);
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  // Ctrl-C in the terminal goes to a whole process group, and must stop the server alone.
+  it.skipIf(process.platform === "win32")(
+    "starts the command in its own process group",
+    async () => {
+      expect.hasAssertions();
+
+      const child = spawnDetached(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], () => {
+        // Nothing to report: the command is there.
+      });
+      const closed = once(child, "close");
+
+      try {
+        // A negative id names a group; it throws when there is none.
+        expect(process.kill(-(child.pid ?? NaN), "SIGTERM")).toBe(true);
+      } finally {
+        child.kill();
+        await closed;
+      }
+    },
+  );
 });
 
 describe(runGameplanCli, () => {
@@ -616,20 +659,36 @@ describe(runGameplanCli, () => {
       expect(listen).toHaveBeenCalledTimes(21);
     });
 
-    // A port below 1024 needs privileges on most systems; walking on would not help.
-    it.each([true, false])(
-      "names a port it may not bind and stops there (explicit: %s)",
-      async (isExplicit) => {
-        expect.hasAssertions();
+    it("names a port that was asked for and may not be bound, and stops there", async () => {
+      expect.hasAssertions();
 
-        const { listen, server } = refusingServer("EACCES");
+      const { listen, server } = refusingServer("EACCES");
 
-        await expect(listenWithFallback(server, 80, isExplicit)).rejects.toThrow(
-          new PortUnavailableError("port 80 is not permitted"),
-        );
-        expect(listen).toHaveBeenCalledTimes(1);
-      },
-    );
+      await expect(listenWithFallback(server, 80, true)).rejects.toThrow(
+        new PortUnavailableError("port 80 is not permitted"),
+      );
+      expect(listen).toHaveBeenCalledTimes(1);
+    });
+
+    // Windows sets blocks of ports aside for virtual machines and refuses them with EACCES.
+    it("steps past a default port it may not bind", async () => {
+      expect.hasAssertions();
+
+      const { server } = scriptedServer("EACCES", "EADDRINUSE", "bound");
+
+      await expect(listenWithFallback(server, 7777, false)).resolves.toBe(7779);
+    });
+
+    it("names the whole range when none of it may be bound", async () => {
+      expect.hasAssertions();
+
+      const { listen, server } = refusingServer("EACCES");
+
+      await expect(listenWithFallback(server, 7777, false)).rejects.toThrow(
+        new PortUnavailableError("ports 7777-7797 are all in use or not permitted"),
+      );
+      expect(listen).toHaveBeenCalledTimes(21);
+    });
 
     it("passes any other listen failure through", async () => {
       expect.hasAssertions();
@@ -638,6 +697,55 @@ describe(runGameplanCli, () => {
         listenWithFallback(refusingServer("EADDRNOTAVAIL").server, 7777, false),
       ).rejects.toMatchObject({ code: "EADDRNOTAVAIL" });
     });
+  });
+
+  // The plan is on a drive that is not there right now. Replacing the link with a new board would
+  // leave the plan behind once the drive is back.
+  it("refuses a board that is a link to nothing, and keeps the link", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    const filePath = path.join(cwd, "gameplan.json");
+    const target = path.join(cwd, "unplugged", "gameplan.json");
+    await symlink(target, filePath);
+
+    const run = await runCli(["--no-open", "--port", String(await freePort())], cwd);
+
+    expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
+    expect(run.stderr()).toBe(`gameplan: ${filePath} is a link to a file that cannot be found\n`);
+    expect(run.stdout()).toBe("");
+    await expect(readlink(filePath)).resolves.toBe(target);
+    await expect(readdir(cwd)).resolves.toStrictEqual(["gameplan.json"]);
+  });
+
+  it("serves the board with a warning when the project list cannot be written", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    // A plain file where the list's folder has to go.
+    await writeFile(path.join(cwd, ".gameplan-test-registry"), "not a folder", "utf8");
+
+    const run = await runCliOnFreePort(cwd, "--no-open");
+    const response = await fetch(`http://127.0.0.1:${String(run.port)}/api/data`);
+
+    expect(run.result.exitCode).toBe(0);
+    expect(run.stderr()).toMatch(/^gameplan: could not update the project list: [^\n]+\n$/u);
+    expect(response.status).toBe(200);
+  });
+
+  it("names the project after the drive when it starts at the root of one", async () => {
+    expect.hasAssertions();
+
+    const { root } = path.parse(process.cwd());
+    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const registryPath = path.join(path.dirname(filePath), "registry", "projects.json");
+    await onFreePort(
+      async (port) =>
+        runCli(["--no-open", "--port", String(port), "--file", filePath], root, registryPath),
+      (run) => run.stderr(),
+    );
+
+    expect(parseJson(await readFile(filePath, "utf8"))).toMatchObject({ project: root });
   });
 
   it("fails loudly, and gives the port back, when the board cannot be created", async () => {

@@ -1,9 +1,10 @@
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import {
+  openedPathTag,
   projectIdForPath,
   projectNameForPath,
   readProjectRegistry,
@@ -17,7 +18,7 @@ import { captureStderr, temporaryDirectory } from "./helpers.js";
 // The copies an unreadable registry was kept as, beside it.
 const keptRegistries = async (registryPath: string): Promise<string[]> => {
   const names = await readdir(path.dirname(registryPath));
-  return names.filter((name) => /^projects\.json\.corrupt-\d{8}T\d{6}Z$/u.test(name));
+  return names.filter((name) => /^projects\.json\.corrupt-\d{8}T\d{6}Z-[\da-f-]{36}$/u.test(name));
 };
 
 describe("project registry path", () => {
@@ -76,6 +77,15 @@ describe("project registry", () => {
     expect(projectIdForPath(boardPath)).toMatch(/^[0-9a-f]{16}$/);
     expect(projectIdForPath(boardPath)).not.toContain(boardPath);
     expect(projectNameForPath(boardPath)).toBe("Demo");
+  });
+
+  // The folder of a board at the root of a drive has no name of its own.
+  it("names a board at the root of a drive after that root", () => {
+    expect.hasAssertions();
+
+    const { root } = path.parse(path.resolve("."));
+
+    expect(projectNameForPath(path.join(root, "gameplan.json"))).toBe(root);
   });
 
   it("degrades a missing registry to an empty list", async () => {
@@ -426,5 +436,96 @@ describe("one folder, one entry", () => {
       registerProject(path.join(directory, "GAME", "gameplan.json"), registryPath, "win32"),
     ).resolves.toStrictEqual(stored);
     await expect(readFile(registryPath, "utf8")).resolves.toBe(before);
+  });
+});
+
+// Two boards in folders of their own, and a registry whose entry for Alpha was stored while its
+// path was a link to Beta's board, so it carries the id Beta's path gets.
+const alphaStoredAsBeta = async (): Promise<{
+  alpha: { id: string; name: string; path: string };
+  beta: string;
+  registryPath: string;
+}> => {
+  const directory = await temporaryDirectory();
+  const registryPath = path.join(directory, "registry", "projects.json");
+  const alphaPath = path.join(directory, "Alpha", "gameplan.json");
+  const beta = path.join(directory, "Beta", "gameplan.json");
+  await mkdir(path.dirname(alphaPath));
+  await mkdir(path.dirname(beta));
+  await writeFile(beta, "{}", "utf8");
+  await symlink(beta, alphaPath);
+  const alpha = await registerProject(alphaPath, registryPath);
+  await rm(alphaPath);
+  return { alpha, beta, registryPath };
+};
+
+describe("an entry whose path was a link to another board", () => {
+  it("is not that board's entry once its path holds a board of its own", async () => {
+    expect.hasAssertions();
+
+    const { alpha, beta, registryPath } = await alphaStoredAsBeta();
+    await writeFile(alpha.path, "{}", "utf8");
+
+    const entry = await registerProject(beta, registryPath);
+
+    expect(entry).toMatchObject({ name: "Beta", path: beta });
+    // Projects are opened and removed by id.
+    expect(entry.id).toMatch(/^[\da-f]{16}$/u);
+    expect(entry.id).not.toBe(alpha.id);
+    await expect(registerProject(beta, registryPath)).resolves.toStrictEqual(entry);
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [alpha, entry],
+      version: 1,
+    });
+  });
+
+  it("becomes that board's entry once its path is gone, and leads there", async () => {
+    expect.hasAssertions();
+
+    const { alpha, beta, registryPath } = await alphaStoredAsBeta();
+    const other = await registerProject(path.join(beta, "..", "other.json"), registryPath);
+    const entry = { id: alpha.id, name: "Beta", path: beta };
+
+    await expect(registerProject(beta, registryPath)).resolves.toStrictEqual(entry);
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [entry, other],
+      version: 1,
+    });
+  });
+});
+
+describe("one file, two paths", () => {
+  // A hard link stands in for a Windows folder seen from WSL, where one file answers to several
+  // spellings that no path comparison can match.
+  it("registers a file reached by two unrelated paths as one board", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const board = path.join(directory, "gameplan.json");
+    const again = path.join(directory, "GAMEPLAN.json");
+    await writeFile(board, "{}", "utf8");
+    await link(board, again);
+
+    const first = await registerProject(board, registryPath);
+
+    await expect(registerProject(again, registryPath)).resolves.toStrictEqual(first);
+    await expect(registeredPaths(registryPath)).resolves.toStrictEqual([board]);
+  });
+});
+
+describe(openedPathTag, () => {
+  it("names the path as opened, not the file a link leads to", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const board = path.join(directory, "gameplan.json");
+    const real = path.join(directory, "real.json");
+    await writeFile(real, "{}", "utf8");
+    const before = openedPathTag(board);
+    await symlink(real, board);
+
+    expect(openedPathTag(board)).toBe(before);
+    expect(openedPathTag(real)).not.toBe(before);
   });
 });
