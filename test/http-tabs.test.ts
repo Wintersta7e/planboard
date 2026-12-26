@@ -166,6 +166,26 @@ describe("a request that names its project", () => {
   });
 });
 
+describe("the counts of a board written by hand", () => {
+  // One odd file must not take the whole list down, as the other projects are reached through it.
+  it.each([
+    ["options that are no list", { options: "done" }, "doing"],
+    ["a cell that holds an object", { options: ["done"] }, { toString: 1 }],
+  ])("stay at nothing for %s, and the list still answers", async (_label, options, state) => {
+    expect.hasAssertions();
+
+    const { second, url } = await startWithTwo();
+    const column = { id: "state", name: "State", type: "select", ...options };
+    const sheet = { columns: [column], id: "s", name: "Tasks", rows: [{ id: "r", state }] };
+    await writeFile(second.path, JSON.stringify({ project: "Odd", sheets: [sheet], version: 1 }));
+
+    const { projects } = await fetchProjects(url);
+
+    expect(projects).toHaveLength(2);
+    expect(projects.find((project) => project.id === second.id)).toMatchObject({ needsYou: 0 });
+  });
+});
+
 describe("/api/server", () => {
   it("names the project list without telling where it is", async () => {
     expect.hasAssertions();

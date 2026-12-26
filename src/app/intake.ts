@@ -17,6 +17,9 @@ const sheetProblem = (
   if (sheet["columns"].some((column) => typeof column["id"] !== "string")) {
     return `${name} has a column without an id`;
   }
+  if (sheet["columns"].some((column) => !Array.isArray(column["options"] ?? []))) {
+    return `${name} has a column whose options are not a list`;
+  }
 
   return isRecordList(sheet["rows"]) ? undefined : `${name} has no list of rows`;
 };

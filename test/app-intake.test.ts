@@ -30,6 +30,10 @@ describe(boardProblem, () => {
     [{ sheets: [{ columns: [], rows: [] }] }, "sheet 1 has no id"],
     [{ sheets: [{ id: "s", name: "S", rows: [] }] }, "sheet “S” has no list of columns"],
     [{ sheets: [{ columns: [{}], id: "s", rows: [] }] }, "sheet 1 has a column without an id"],
+    [
+      { sheets: [{ columns: [{ ...column, options: "done" }], id: "s", rows: [] }] },
+      "sheet 1 has a column whose options are not a list",
+    ],
     [{ sheets: [{ columns: [column], id: "s" }] }, "sheet 1 has no list of rows"],
     [{ sheets: [{ columns: [], id: "s", rows: [undefined] }] }, "sheet 1 has no list of rows"],
   ])("names what %j lacks", (data, problem) => {

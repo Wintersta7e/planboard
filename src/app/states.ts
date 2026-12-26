@@ -5,7 +5,9 @@ type Cell = Row[string];
 const DONE = new Set(["done", "live", "fixed", "playable", "wired"]);
 const NEEDS_USER = "needs you";
 
-const wordOf = (value: Cell): string => String(value ?? "").toLowerCase();
+// A file written by hand can hold an object in a cell, and not every object can be made a text.
+const wordOf = (value: Cell): string =>
+  value === undefined || typeof value === "object" ? "" : String(value).toLowerCase();
 
 const isDone = (value: Cell): boolean => DONE.has(wordOf(value));
 
