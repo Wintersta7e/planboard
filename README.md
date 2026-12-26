@@ -43,6 +43,27 @@ any depth, and the chevron beside a parent expands or hides its branch without r
 `⌘K` opens a command palette, `⌘Z` undoes, and the overview reads across every sheet for overall
 completion plus live "blocked" and "needs attention" lists.
 
+## From the command line
+
+A script or a coding agent can read and change a board without the page, and without a running
+server. A page that has the board open shows the change.
+
+```bash
+gameplan list                                # the sheets
+gameplan list Features                       # its columns, what each one takes, and its rows
+gameplan list Features State=building        # != keeps the rest
+gameplan add Features "Feature=Night market" State=idea "Blocked by=Day cycle"
+gameplan add Features "Feature=Stall prices" --under "Night market"
+gameplan set Features "Night market" State=live "Note="
+```
+
+Sheets, columns and options go by the names the page shows, in any case. A row goes by its id, which
+every command prints, or by its name while no other row has it. `Column=` empties a cell.
+
+The commands keep the rules the page keeps: a select takes only its options, a link only a row that
+exists, and a renamed row takes its links along. A save that comes in between is never written over.
+What cannot be done changes nothing, says what would work, and exits with 1.
+
 ## Requirements
 
 - Node.js 22 or newer.

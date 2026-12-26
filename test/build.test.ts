@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -110,10 +111,16 @@ describe("server build and package", () => {
     expect(build.status).toBe(0);
   });
 
-  // The browser modules are bundled into app.html; compiled copies of them are dead weight.
-  it("emits no browser modules", () => {
+  // The browser modules are bundled into app.html; a compiled copy is dead weight unless the
+  // program itself runs it, as it does these.
+  it("emits no browser modules but the ones the program shares", () => {
     expect.hasAssertions();
-    expect(existsSync(path.join(scratch, "build", "app"))).toBe(false);
+
+    const emitted = readdirSync(path.join(scratch, "build", "app"));
+
+    expect(new Set(emitted.filter((file) => file.endsWith(".js")))).toStrictEqual(
+      new Set(["ids.js", "intake.js", "links.js", "tree.js"]),
+    );
   });
 
   it("builds before it packs", () => {
@@ -138,7 +145,7 @@ describe("server build and package", () => {
     mkdirSync(path.join(packageDirectory, "dist", "sea"), { recursive: true });
     for (const stray of [
       "dist/app.html",
-      "dist/app/ids.js",
+      "dist/app/main.js",
       "dist/gameplan",
       "dist/gameplan.exe",
       "dist/sea/gameplan.blob",
@@ -177,6 +184,11 @@ describe("server build and package", () => {
         "README.md",
         "bin/gameplan.js",
         "dist/app.html",
+        "dist/app/ids.js",
+        "dist/app/intake.js",
+        "dist/app/links.js",
+        "dist/app/tree.js",
+        "dist/board-commands.js",
         "dist/cli-runtime.js",
         "dist/cli.js",
         "dist/http-messages.js",

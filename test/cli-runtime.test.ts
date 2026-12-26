@@ -23,7 +23,7 @@ import {
   UsageError,
 } from "../src/cli-runtime.js";
 import type { BrowserPlatform, GameplanCliResult, LaunchCommand } from "../src/cli-runtime.js";
-import { busyPort, closeHttpServer, freePort, temporaryDirectory } from "./helpers.js";
+import { BOARD_FILE, busyPort, closeHttpServer, freePort, temporaryDirectory } from "./helpers.js";
 
 const APP_HTML = "<!doctype html><title>gameplan</title>";
 const SERVED_URL = "http://127.0.0.1:7777";
@@ -797,6 +797,60 @@ const runEntry = async (
     process.exitCode = before;
   }
 };
+
+const writeSmallBoard = async (cwd: string, fileName: string): Promise<void> => {
+  const columns = [{ id: "task", name: "Task", type: "text" }];
+  const rows = [{ id: "t1", task: "First" }];
+  const board = { sheets: [{ columns, id: "tasks", name: "Tasks", rows }] };
+  await writeFile(path.join(cwd, fileName), JSON.stringify(board));
+};
+
+describe("board commands", () => {
+  it("changes the named board and starts no server", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    await writeSmallBoard(cwd, "plan.json");
+    const added = await runCli(
+      ["add", "Tasks", "--file", "plan.json", "Task=New", "--under", "t1"],
+      cwd,
+    );
+    const saved = await readFile(path.join(cwd, "plan.json"), "utf8");
+
+    expect(added.result).toStrictEqual({ exitCode: 0, server: undefined });
+    expect(added.opened).toStrictEqual([]);
+    expect(added.stdout()).toMatch(/^\S+ {2}New\n$/v);
+    expect(saved).toContain('"parentId": "t1"');
+  });
+
+  it.each([
+    [["list", "Nope"], 'gameplan: no sheet "Nope"; the sheets are: Tasks\n'],
+    [["list", "--port", "1"], "gameplan: unknown option: --port\ntry: gameplan --help\n"],
+    [["list", "--file"], "gameplan: missing value after --file\ntry: gameplan --help\n"],
+  ])("%j fails with the reason", async (argv, message) => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    await writeSmallBoard(cwd, BOARD_FILE);
+    const run = await runCli(argv, cwd);
+
+    expect(run.result.exitCode).toBe(1);
+    expect(run.stderr()).toBe(message);
+    expect(run.stdout()).toBe("");
+  });
+
+  it("creates no board where there is none, and explains itself with --help", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    const list = await runCli(["list"], cwd);
+    const help = await runCli(["add", "-h"], cwd);
+
+    expect(list.stderr()).toContain("gameplan: no board at ");
+    expect(existsSync(path.join(cwd, BOARD_FILE))).toBe(false);
+    expect(help.stdout()).toContain("gameplan add Tasks");
+  });
+});
 
 describe(runGameplanEntry, () => {
   it("exits 1 on a bad command line", async () => {

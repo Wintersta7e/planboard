@@ -9,6 +9,11 @@
   "files": [
     "bin/",
     "dist/app.html",
+    "dist/app/ids.js",
+    "dist/app/intake.js",
+    "dist/app/links.js",
+    "dist/app/tree.js",
+    "dist/board-commands.js",
     "dist/cli-runtime.js",
     "dist/cli.js",
     "dist/http-messages.js",

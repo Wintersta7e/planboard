@@ -7,6 +7,7 @@ import type { Server } from "node:http";
 // and the entry sets process.exitCode.
 import process from "node:process";
 
+import { BOARD_COMMANDS, CommandError, runBoardCommand } from "./board-commands.js";
 import { createGameplanServer } from "./http.js";
 import { projectNameForDirectory, registerProject } from "./projects.js";
 import { ensureBoardFile, isErrorCode, resolveBoardPath } from "./store.js";
@@ -100,6 +101,16 @@ one appears when a sheet's shape can support it.
   gameplan --port 8080
   gameplan --file plan/story.json
   gameplan --no-open
+
+Read and change the board without the page. An open page shows the change.
+
+  gameplan list                              the sheets
+  gameplan list Tasks State=doing Type!=bug  a sheet's columns and rows
+  gameplan add Tasks "Task=Draw the map" State=backlog --under <row>
+  gameplan set Tasks <row> State=done "Note=waits for the art"
+
+A <row> is its id, or its name while no other row has it. "Column=" empties the
+cell. --under nests the new row and can be left out. --file works here too.
 `;
 
 const valueFor = (argv: readonly string[], index: number, flag: string): string => {
@@ -324,6 +335,34 @@ const isLink = async (target: string): Promise<boolean> => {
   }
 };
 
+interface BoardLine {
+  readonly fileName: string;
+  readonly under: string | undefined;
+  readonly words: readonly string[];
+}
+
+const BOARD_FLAGS: ReadonlySet<string | undefined> = new Set(["--file", "--under"]);
+
+const flagValue = (argv: readonly string[], flag: string): string | undefined => {
+  const index = argv.lastIndexOf(flag);
+  return index === -1 ? undefined : valueFor(argv, index, flag);
+};
+
+// `add Tasks "Task=..." --file plan.json`: the flags may stand anywhere among the words.
+const readBoardLine = (argv: readonly string[]): BoardLine => {
+  const fileName = flagValue(argv, "--file") ?? DEFAULT_FILE;
+  const under = flagValue(argv, "--under");
+  const words = argv.filter(
+    (word, index) => !BOARD_FLAGS.has(word) && !BOARD_FLAGS.has(argv[index - 1]),
+  );
+  const unknown = words.find((word) => word.startsWith("--"));
+  if (unknown !== undefined) {
+    throw new UsageError(`unknown option: ${unknown}`);
+  }
+
+  return { fileName, under, words };
+};
+
 const startGameplan = async (
   options: RunGameplanCliOptions,
   stdout: NodeJS.WritableStream,
@@ -388,14 +427,29 @@ const startGameplan = async (
   return { exitCode: 0, server };
 };
 
+// What a board command prints, or undefined when the words are no board command.
+const runOnBoard = async ({ argv, cwd }: RunGameplanCliOptions): Promise<string | undefined> => {
+  const [name, ...rest] = argv;
+  if (name === undefined || !BOARD_COMMANDS.has(name)) return undefined;
+  if (rest.includes("--help") || rest.includes("-h")) return usage;
+  const { fileName, under, words } = readBoardLine(rest);
+  return runBoardCommand(resolveBoardPath(cwd, fileName), { name, under, words });
+};
+
 const runGameplanCli = async (options: RunGameplanCliOptions): Promise<GameplanCliResult> => {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
 
   try {
+    const report = await runOnBoard(options);
+    if (report !== undefined) {
+      stdout.write(report);
+      return { exitCode: 0, server: undefined };
+    }
+
     return await startGameplan(options, stdout, stderr);
   } catch (error) {
-    if (error instanceof StartupError) {
+    if (error instanceof StartupError || error instanceof CommandError) {
       stderr.write(`gameplan: ${error.message}\n`);
       return { exitCode: 1, server: undefined };
     }
