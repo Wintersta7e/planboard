@@ -10,13 +10,27 @@ updates:
       include: scope
     # Small updates come as one pull request. A major one comes alone, so that one that breaks
     # something does not hold up the rest.
+    # Vitest and its coverage need the same version, so they always come together.
     groups:
+      vitest:
+        patterns:
+          - vitest
+          - "@vitest/coverage-v8"
       npm:
         patterns:
           - "*"
         update-types:
           - minor
           - patch
+    ignore:
+      # typescript-eslint 8 allows only TypeScript below 6.1. Remove this once it allows 7.
+      - dependency-name: typescript
+        versions:
+          - ">=6.1.0"
+      # 4.2.3 reports "add some tests" for every file that is not a test.
+      - dependency-name: eslint-plugin-sonarjs
+        versions:
+          - 4.2.3
     # A release gets a week to be yanked or flagged before it is proposed here.
     cooldown:
       default-days: 7
