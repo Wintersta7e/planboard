@@ -68,10 +68,14 @@ const ignoreLaunchError = (): void => {
   // Best effort; the URL is printed regardless
 };
 
+interface OpenOptions {
+  readonly launch?: LaunchCommand;
+  readonly target?: BrowserPlatform;
+}
+
 const openBrowser = (
   url: string,
-  launch: LaunchCommand = spawnDetached,
-  target: BrowserPlatform = currentBrowserPlatform(),
+  { launch = spawnDetached, target = currentBrowserPlatform() }: OpenOptions = {},
 ): void => {
   const opener = detectBrowserOpener(url, target);
   launch(opener.command, opener.args, (error) => {

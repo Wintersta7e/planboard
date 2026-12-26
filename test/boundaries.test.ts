@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,7 @@ const TSC = path.join(ROOT, "node_modules", "typescript", "bin", "tsc");
 const typecheckFixture = (
   base: string,
   source: string,
-): { status: number | null; output: string } => {
+): { status: SpawnSyncReturns<string>["status"]; output: string } => {
   const directory = mkdtempSync(path.join(ROOT, "node_modules", ".boundary-"));
   try {
     writeFileSync(path.join(directory, "fixture.ts"), source);

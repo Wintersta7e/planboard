@@ -27,7 +27,7 @@ import {
   StaleBoardError,
   writeBoardTextAtomic,
 } from "../src/store.js";
-import { BOARD_FILE, temporaryDirectory } from "./helpers.js";
+import { BOARD_FILE, BYTE_ORDER_MARK, temporaryDirectory } from "./helpers.js";
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
@@ -331,7 +331,7 @@ describe("a board that is not UTF-8", () => {
     expect.hasAssertions();
 
     const filePath = path.join(await temporaryDirectory(), BOARD_FILE);
-    await writeFile(filePath, Buffer.from('{"project":"Caf\u{E9}","sheets":[]}', "latin1"));
+    await writeFile(filePath, Buffer.from('{"project":"Café","sheets":[]}', "latin1"));
 
     await expect(readBoardText(filePath)).rejects.toThrow(InvalidBoardError);
   });
@@ -340,7 +340,7 @@ describe("a board that is not UTF-8", () => {
     expect.hasAssertions();
 
     const filePath = path.join(await temporaryDirectory(), BOARD_FILE);
-    const text = '\u{FEFF}{"project":"Caf\u{E9}","sheets":[]}\r\n';
+    const text = `${BYTE_ORDER_MARK}{"project":"Café","sheets":[]}\r\n`;
     await writeFile(filePath, text, "utf8");
 
     await expect(readBoardText(filePath)).resolves.toMatchObject({ text });

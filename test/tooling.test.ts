@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -218,12 +219,14 @@ describe("tooling configuration", () => {
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
+type ExitStatus = SpawnSyncReturns<string>["status"];
+
 // Runs one of the repo's own tools the way its npm script does, from `cwd`.
 const runTool = (
   script: string,
   toolArguments: readonly string[],
   cwd = ROOT,
-): { output: string; status: number | null; stdout: string } => {
+): { output: string; status: ExitStatus; stdout: string } => {
   const result = spawnSync(process.execPath, [path.join(ROOT, script), ...toolArguments], {
     cwd,
     encoding: "utf8",
@@ -417,7 +420,7 @@ const CHECK_STEPS = [
 ];
 
 // Runs the real check script with a stand-in npm that records each step and fails the named one.
-const runCheck = async (failing: string): Promise<{ ran: string[]; status: number | null }> => {
+const runCheck = async (failing: string): Promise<{ ran: string[]; status: ExitStatus }> => {
   const scripts = readScripts();
   const directory = await temporaryDirectory();
   const log = path.join(directory, "steps.log");
@@ -488,7 +491,7 @@ describe("the one check command", () => {
     for (const metric of COVERAGE_METRICS) {
       expect(everywhere[metric]).toBeGreaterThanOrEqual(COVERAGE_FLOORS_AT_START.global[metric]);
 
-      for (const file of ["src/http.ts", "src/store.ts"] as const) {
+      for (const file of GUARDED_FILES) {
         expect(floorsOf(thresholds[file])[metric]).toBeGreaterThanOrEqual(
           COVERAGE_FLOORS_AT_START[file][metric],
         );
@@ -500,6 +503,8 @@ describe("the one check command", () => {
     expect(treeFloors.branches).toBeGreaterThanOrEqual(everywhere.branches);
   });
 });
+
+const GUARDED_FILES = ["src/http.ts", "src/store.ts"] as const;
 
 const COVERAGE_METRICS = ["branches", "functions", "lines", "statements"] as const;
 

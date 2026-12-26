@@ -9,6 +9,7 @@ import { ensureBoardFile, formatJson } from "../src/store.js";
 import {
   abortMidRequest,
   BOARD_FILE,
+  BYTE_ORDER_MARK,
   listenOnEphemeralPort,
   temporaryDirectory,
 } from "./helpers.js";
@@ -125,7 +126,7 @@ describe("/api/data via GET", () => {
     expect.hasAssertions();
 
     const { filePath, url } = await startServer();
-    const bytes = `\u{FEFF}${formatJson(sampleBoard)}`;
+    const bytes = `${BYTE_ORDER_MARK}${formatJson(sampleBoard)}`;
     await writeFile(filePath, bytes, "utf8");
 
     const response = await fetch(`${url}/api/data`);

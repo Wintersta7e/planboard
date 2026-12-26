@@ -19,8 +19,7 @@ const isRegistry = shapeOf<ProjectRegistry>({
 // the server, so that is read from the API.
 const readRegistry = async (board: Board): Promise<ProjectRegistry> => {
   const directory = path.dirname(board.file);
-  const base =
-    process.platform === "win32" ? path.join(directory, "appdata") : path.join(directory, "config");
+  const base = path.join(directory, process.platform === "win32" ? "appdata" : "config");
   const text = await readFile(path.join(base, "planboard", "projects.json"), "utf8");
   return parseChecked(text, isRegistry, "a project list");
 };

@@ -135,9 +135,10 @@ const undoStack: string[] = [];
 
 // Reads a value that is only ever missing in a broken state. It throws there, as reading a
 // property of null or undefined does, instead of carrying on with something else.
-const present = <T>(value: T | null | undefined): T => {
-  if (value === null || value === undefined) throw new TypeError("expected a value");
-  return value;
+const present = <T>(value: T): NonNullable<T> => {
+  const found = value ?? undefined;
+  if (found === undefined) throw new TypeError("expected a value");
+  return found;
 };
 // The board is loaded before anything renders; every reader goes through here.
 const loadedBoard = (): PlanboardFile => present(state.board);

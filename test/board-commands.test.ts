@@ -381,6 +381,17 @@ describe("a command that cannot be carried out", () => {
     await expect(run("set", "x", "a", "Link=b")).rejects.toThrow("Link has no sheet to link to");
   });
 
+  it("lists a column whose choices are null", async () => {
+    expect.hasAssertions();
+
+    const column = '{"id":"s","name":"Mood","type":"select","options":null}';
+    const { run } = await openBoard(
+      JSON.parse(`{"sheets":[{"id":"x","name":"X","columns":[${column}],"rows":[]}]}`),
+    );
+
+    await expect(run("list", "x")).resolves.toContain("columns: Mood ()");
+  });
+
   it.runIf(!isWindows)("reports a save the folder refuses, once", async () => {
     expect.hasAssertions();
 
@@ -398,7 +409,10 @@ describe("a command that cannot be carried out", () => {
   it("prints no control character a board brings along", async () => {
     expect.hasAssertions();
 
-    const bad = "\u{1B}[2J\u{9B}1m\u{7F}\nx";
+    const escapeKey = "\u{1B}";
+    const sequence = "\u{9B}";
+    const erase = "\u{7F}";
+    const bad = `${escapeKey}[2J${sequence}1m${erase}\nx`;
     const columns = [
       { id: "a", name: `A${bad}`, type: "text" },
       { id: "b", name: "B", options: [bad], type: "select" },

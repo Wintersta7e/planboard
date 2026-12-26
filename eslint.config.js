@@ -100,6 +100,11 @@ export default defineConfig(
     languageOptions: { globals: globals.browser },
   },
   {
+    // 2: the shapes of JSON, where null is a value. Everywhere else its type is reported.
+    files: ["src/types.ts"],
+    rules: { "unicorn/no-null": "off" },
+  },
+  {
     // A function handed to `page.evaluate` runs in the page, where the browser's globals exist.
     files: ["e2e/**/*.ts"],
     rules: { "unicorn/isolated-functions": ["error", { overrideGlobals: globals.browser }] },

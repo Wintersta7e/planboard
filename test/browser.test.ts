@@ -97,8 +97,10 @@ describe("browser opener", () => {
 
     const launched: { args: readonly string[]; command: string }[] = [];
 
-    openBrowser(SERVED_URL, (command, commandArguments) => {
-      launched.push({ args: commandArguments, command });
+    openBrowser(SERVED_URL, {
+      launch: (command, commandArguments) => {
+        launched.push({ args: commandArguments, command });
+      },
     });
 
     expect(launched).toStrictEqual([detectBrowserOpener(SERVED_URL, currentBrowserPlatform())]);
@@ -121,7 +123,7 @@ describe("browser opener", () => {
     expect.hasAssertions();
 
     const { launch, tried } = failingLauncher(["ENOENT"]);
-    openBrowser(SERVED_URL, launch, { isWsl: true, platform: "linux" });
+    openBrowser(SERVED_URL, { launch, target: { isWsl: true, platform: "linux" } });
 
     expect(tried).toStrictEqual([
       ["wslview", SERVED_URL],
@@ -135,7 +137,7 @@ describe("browser opener", () => {
     const { launch, tried } = failingLauncher(["ENOENT", "ENOENT"]);
 
     expect(() => {
-      openBrowser(SERVED_URL, launch, { isWsl: true, platform: "linux" });
+      openBrowser(SERVED_URL, { launch, target: { isWsl: true, platform: "linux" } });
     }).not.toThrow();
     expect(tried).toHaveLength(2);
   });
@@ -148,7 +150,7 @@ describe("browser opener", () => {
     expect.hasAssertions();
 
     const { launch, tried } = failingLauncher([code]);
-    openBrowser(SERVED_URL, launch, target);
+    openBrowser(SERVED_URL, { launch, target });
 
     expect(tried).toHaveLength(1);
   });

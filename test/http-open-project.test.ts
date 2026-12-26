@@ -64,7 +64,7 @@ describe("the open board under an entry stored with an older id", () => {
   });
 });
 
-const projectHeader = async (url: string): Promise<string | null> => {
+const projectHeader = async (url: string): Promise<ReturnType<Headers["get"]>> => {
   const response = await fetch(`${url}/api/data`);
   await response.text();
   return response.headers.get("planboard-project");
