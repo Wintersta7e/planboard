@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     coverage: {
-      // The browser app is DOM code; the end-to-end suite covers it, not this one.
+      // The browser app is DOM code; the browser tests cover it (scripts/page-coverage.mjs).
       exclude: ["src/app/main.ts", "src/app/page/**"],
       include: ["src/**/*.ts"],
       provider: "v8",

@@ -40,12 +40,17 @@ const bundled = await build({
   format: "iife",
   legalComments: "none",
   logLevel: "silent",
+  outfile: path.join(destinationDirectory, "app.js"),
   platform: "browser",
+  // Written beside the page, not into it: the coverage report reads it, a user never does.
+  sourcemap: "external",
   target: ["es2022"],
   write: false,
 });
-const appJs = bundled.outputFiles[0]?.text;
-if (appJs === undefined) throw new Error("browser bundle produced no JavaScript output");
+const appJs = bundled.outputFiles.find((file) => file.path.endsWith(".js"))?.text;
+const sourceMap = bundled.outputFiles.find((file) => file.path.endsWith(".map"))?.text;
+if (appJs === undefined || sourceMap === undefined)
+  throw new Error("browser bundle produced no JavaScript output");
 
 const STYLE_MARKER = "/* @inline app.css */";
 const SCRIPT_MARKER = "/* @inline app.js */";
@@ -71,3 +76,4 @@ builtHtml = replaceOnce(builtHtml, {
 
 await mkdir(destinationDirectory, { recursive: true });
 await writeFile(path.join(destinationDirectory, "app.html"), builtHtml, "utf8");
+await writeFile(path.join(destinationDirectory, "app.js.map"), sourceMap, "utf8");

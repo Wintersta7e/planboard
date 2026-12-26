@@ -5,7 +5,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { test as base, expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
@@ -21,6 +20,7 @@ import {
   parseChecked,
   shapeOf,
 } from "../test/shapes.js";
+import { countPageRuns } from "./page-counts.js";
 
 /**
 One test's own server: its address, the board file it serves, and that file's bytes.
@@ -31,7 +31,7 @@ interface Board {
   readonly readBoard: () => Promise<string>;
 }
 
-const BIN = fileURLToPath(new URL("../bin/planboard.js", import.meta.url));
+const BIN = path.join(import.meta.dirname, "..", "bin", "planboard.js");
 const READY_TIMEOUT_MS = 15_000;
 // The port the user's own planboard runs on. A test server there would block it.
 const RESERVED_PORT = 7777;
@@ -175,6 +175,14 @@ const test = base.extend<{ board: Board }>({
     } finally {
       await rm(directory, { force: true, recursive: true });
     }
+  },
+  context: async ({ context }, use) => {
+    const tabs: (() => Promise<void>)[] = [];
+    context.on("page", (page) => {
+      tabs.push(countPageRuns(page));
+    });
+    await use(context);
+    await Promise.all(tabs.map(async (leaveCounts) => leaveCounts()));
   },
 });
 

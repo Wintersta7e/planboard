@@ -152,7 +152,7 @@ npm run depcruise    # import boundaries and cycles
 npm run jscpd        # copy-pasted code
 npm test             # unit tests with coverage, in a shuffled order
 npm run build
-npm run e2e          # browser tests against the built dist/app.html
+npm run e2e          # browser tests against the built dist/app.html, with coverage of the page
 ```
 
 Outside `check`:

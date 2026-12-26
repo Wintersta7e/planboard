@@ -67,6 +67,11 @@ export default {
   options: {
     // Build output is cruised from its sources, never followed as code of its own.
     doNotFollow: { path: ["^dist/", "node_modules"] },
+    // A package may name its entry only under "exports", which is not read by default.
+    enhancedResolveOptions: {
+      conditionNames: ["import", "types", "default"],
+      exportsFields: ["exports"],
+    },
     tsConfig: { fileName: "tsconfig.json" },
     tsPreCompilationDeps: true,
   },
