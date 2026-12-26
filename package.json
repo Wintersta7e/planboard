@@ -74,7 +74,7 @@
     "@stryker-mutator/typescript-checker": "10.1.1",
     "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "22.20.1",
-    "@vitest/coverage-v8": "4.1.12",
+    "@vitest/coverage-v8": "5.1.2",
     "@vitest/eslint-plugin": "1.6.28",
     "acorn": "8.19.0",
     "ast-v8-to-istanbul": "1.0.4",
