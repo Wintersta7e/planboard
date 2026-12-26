@@ -24,7 +24,7 @@ describe("browser build", () => {
   let result: SpawnSyncReturns<string>;
 
   beforeAll(() => {
-    result = spawnSync(process.execPath, [path.join(ROOT, "scripts", "copy-gameplan-app.mjs")], {
+    result = spawnSync(process.execPath, [path.join(ROOT, "scripts", "copy-planboard-app.mjs")], {
       cwd: ROOT,
       encoding: "utf8",
     });
@@ -87,7 +87,7 @@ describe("server build and package", () => {
 
   // A clean build into a fresh folder: leftovers in the working dist/ cannot hide what it emits.
   beforeAll(() => {
-    scratch = mkdtempSync(path.join(os.tmpdir(), "gameplan-build-"));
+    scratch = mkdtempSync(path.join(os.tmpdir(), "planboard-build-"));
     build = spawnSync(
       process.execPath,
       [
@@ -146,10 +146,10 @@ describe("server build and package", () => {
     for (const stray of [
       "dist/app.html",
       "dist/app/main.js",
-      "dist/gameplan",
-      "dist/gameplan.exe",
-      "dist/sea/gameplan.blob",
-      "gameplan.json",
+      "dist/planboard",
+      "dist/planboard.exe",
+      "dist/sea/planboard.blob",
+      "planboard.json",
     ]) {
       writeFileSync(path.join(packageDirectory, stray), "");
     }
@@ -182,7 +182,7 @@ describe("server build and package", () => {
     expect(new Set(shipped)).toStrictEqual(
       new Set([
         "README.md",
-        "bin/gameplan.js",
+        "bin/planboard.js",
         "dist/app.html",
         "dist/app/ids.js",
         "dist/app/intake.js",
@@ -232,6 +232,6 @@ describe("executable build", () => {
     expect(spawned.length).toBeGreaterThan(0);
     expect(spawned.filter((command) => command !== "process.execPath")).toStrictEqual([]);
     expect(script).toContain('"typescript", "bin", "tsc"');
-    expect(script).toContain('"copy-gameplan-app.mjs"');
+    expect(script).toContain('"copy-planboard-app.mjs"');
   });
 });

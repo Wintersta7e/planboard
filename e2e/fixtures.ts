@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { test as base, expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
-import type { CellType, Column, GameplanFile, Row, Sheet } from "../src/types.js";
+import type { CellType, Column, PlanboardFile, Row, Sheet } from "../src/types.js";
 import {
   checked,
   isNumber,
@@ -31,9 +31,9 @@ interface Board {
   readonly readBoard: () => Promise<string>;
 }
 
-const BIN = fileURLToPath(new URL("../bin/gameplan.js", import.meta.url));
+const BIN = fileURLToPath(new URL("../bin/planboard.js", import.meta.url));
 const READY_TIMEOUT_MS = 15_000;
-// The port the user's own gameplan runs on. A test server there would block it.
+// The port the user's own planboard runs on. A test server there would block it.
 const RESERVED_PORT = 7777;
 // How many starts may lose their port to another process before the failure is reported.
 const MAX_START_ATTEMPTS = 5;
@@ -66,11 +66,11 @@ const waitUntilReady = async (child: ChildProcess, url: string): Promise<void> =
     let stdout = "";
     let stderr = "";
     const timer = setTimeout(() => {
-      reject(new Error(`gameplan did not start within ${String(READY_TIMEOUT_MS)} ms: ${stderr}`));
+      reject(new Error(`planboard did not start within ${String(READY_TIMEOUT_MS)} ms: ${stderr}`));
     }, READY_TIMEOUT_MS);
     child.stdout?.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
-      if (!stdout.includes(`gameplan  ${url}\n`)) {
+      if (!stdout.includes(`planboard  ${url}\n`)) {
         return;
       }
 
@@ -83,7 +83,7 @@ const waitUntilReady = async (child: ChildProcess, url: string): Promise<void> =
     // "close", not "exit": it fires once stderr is drained, so the reason is in the message.
     child.once("close", (code) => {
       clearTimeout(timer);
-      reject(new Error(`gameplan exited with ${String(code)} before it was ready: ${stderr}`));
+      reject(new Error(`planboard exited with ${String(code)} before it was ready: ${stderr}`));
     });
   });
 
@@ -95,14 +95,14 @@ const stop = async (child: ChildProcess): Promise<void> => {
 };
 
 /**
-A running gameplan and the address it serves.
+A running planboard and the address it serves.
 */
 interface Started {
   child: ChildProcess;
   url: string;
 }
 
-const spawnGameplan = (directory: string, file: string, port: number): ChildProcess =>
+const spawnPlanboard = (directory: string, file: string, port: number): ChildProcess =>
   // The registry lives under these; pointing all three into the temp dir keeps the user's
   // real project list out of reach on every platform.
   spawn(process.execPath, [BIN, "--no-open", "--port", String(port), "--file", file], {
@@ -117,13 +117,13 @@ const spawnGameplan = (directory: string, file: string, port: number): ChildProc
   });
 
 /**
-Starts a gameplan serving `file`, on a port taken from `nextPort`.
+Starts a planboard serving `file`, on a port taken from `nextPort`.
 
 A picked port is free only until the probe closes; another process can bind it before the server
 does. The CLI cannot bind port 0 and report the port it got, so a start that loses that race is
 retried on a fresh port, a bounded number of times.
 */
-const startGameplan = async (
+const startPlanboard = async (
   directory: string,
   file: string,
   nextPort: () => Promise<number> = freePort,
@@ -131,7 +131,7 @@ const startGameplan = async (
   for (let attempt = 1; ; attempt += 1) {
     const port = await nextPort();
     const url = `http://127.0.0.1:${String(port)}`;
-    const child = spawnGameplan(directory, file, port);
+    const child = spawnPlanboard(directory, file, port);
     try {
       await waitUntilReady(child, url);
       return { child, url };
@@ -161,10 +161,10 @@ const watchPageErrors = (page: Page): string[] => {
 const test = base.extend<{ board: Board }>({
   board: async ({ page }, use) => {
     const errors = watchPageErrors(page);
-    const directory = await mkdtemp(path.join(tmpdir(), "gameplan-e2e-"));
-    const file = path.join(directory, "gameplan.json");
+    const directory = await mkdtemp(path.join(tmpdir(), "planboard-e2e-"));
+    const file = path.join(directory, "planboard.json");
     try {
-      const { child, url } = await startGameplan(directory, file);
+      const { child, url } = await startPlanboard(directory, file);
       try {
         const readBoard = async (): Promise<string> => readFile(file, "utf8");
         await use({ file, readBoard, url });
@@ -210,7 +210,7 @@ const isSheet = shapeOf<Sheet>({
   rows: listOf(isRow),
 });
 
-const isBoard = shapeOf<GameplanFile>({
+const isBoard = shapeOf<PlanboardFile>({
   project: isString,
   sheets: listOf(isSheet),
   version: (value) => value === 1,
@@ -219,7 +219,7 @@ const isBoard = shapeOf<GameplanFile>({
 /**
 The served board, parsed.
 */
-const readJson = async (board: Board): Promise<GameplanFile> =>
+const readJson = async (board: Board): Promise<PlanboardFile> =>
   parseChecked(await board.readBoard(), isBoard, "a board");
 
 /**
@@ -268,7 +268,7 @@ const sheetOf = (
 Replaces the whole board file with these sheets, as another program would.
 */
 const writeSheets = async (board: Board, ...sheets: readonly Sheet[]): Promise<void> => {
-  const data: GameplanFile = { project: "test", sheets: [...sheets], version: 1 };
+  const data: PlanboardFile = { project: "test", sheets: [...sheets], version: 1 };
   await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
 };
 
@@ -358,7 +358,7 @@ export {
   select,
   settled,
   sheetOf,
-  startGameplan,
+  startPlanboard,
   stop,
   test,
   text,

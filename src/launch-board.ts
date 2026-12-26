@@ -40,7 +40,7 @@ const boardToStart = async ({ cwd, fileName, projects, registryPath }: Launch): 
   if (!projects) return resolveBoardPath(cwd, fileName);
   const listed = await firstReadableBoard(registryPath);
   if (listed === undefined) {
-    throw new StartupError("no projects on the list yet; start gameplan in a project's folder");
+    throw new StartupError("no projects on the list yet; start planboard in a project's folder");
   }
 
   return listed;

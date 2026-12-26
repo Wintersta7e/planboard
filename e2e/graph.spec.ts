@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 
 import type { Locator, Page } from "@playwright/test";
 
-import type { GameplanFile, Row } from "../src/types.js";
+import type { PlanboardFile, Row } from "../src/types.js";
 import { expect, readJson, seedRows, test } from "./fixtures.js";
 import type { Board } from "./fixtures.js";
 
@@ -18,7 +18,7 @@ const openGraph = async (board: Board, page: Page, features: readonly Row[]): Pr
 
 // A sheet that links to itself but has no select column, so it has no state to read. Its note
 // column's id is the text a missing column id turns into when used as a key.
-const STATELESS: GameplanFile["sheets"][number] = {
+const STATELESS: PlanboardFile["sheets"][number] = {
   columns: [
     { id: "g1", name: "Task", type: "text" },
     { id: "g2", name: "After", ref: "tasks", type: "ref" },

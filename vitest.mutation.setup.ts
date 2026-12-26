@@ -9,6 +9,6 @@ fc.configureGlobal({ seed: 1 });
 
 // A mutant can lose the list a test names and take the user's own instead: that one once filled up
 // with boards of long gone test folders. Both places it can be in point elsewhere here.
-const nowhere = path.join(tmpdir(), "gameplan-mutation-lists");
+const nowhere = path.join(tmpdir(), "planboard-mutation-lists");
 process.env["XDG_CONFIG_HOME"] = nowhere;
 process.env["APPDATA"] = nowhere;

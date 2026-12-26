@@ -32,7 +32,7 @@ describe("project registry path", () => {
         homedir: "C:\\Users\\Ada",
         platform: "win32",
       }),
-    ).toBe("C:\\Users\\Ada\\AppData\\Roaming\\gameplan\\projects.json");
+    ).toBe("C:\\Users\\Ada\\AppData\\Roaming\\planboard\\projects.json");
   });
 
   it("falls back to the Windows home roaming config when APPDATA is absent", () => {
@@ -43,7 +43,7 @@ describe("project registry path", () => {
         homedir: "C:\\Users\\Ada",
         platform: "win32",
       }),
-    ).toBe("C:\\Users\\Ada\\AppData\\Roaming\\gameplan\\projects.json");
+    ).toBe("C:\\Users\\Ada\\AppData\\Roaming\\planboard\\projects.json");
   });
 
   it("uses XDG_CONFIG_HOME on non-Windows platforms", () => {
@@ -54,7 +54,7 @@ describe("project registry path", () => {
         homedir: "/home/ada",
         platform: "linux",
       }),
-    ).toBe("/home/ada/custom-config/gameplan/projects.json");
+    ).toBe("/home/ada/custom-config/planboard/projects.json");
   });
 
   it("falls back to ~/.config on non-Windows platforms", () => {
@@ -65,7 +65,7 @@ describe("project registry path", () => {
         homedir: "/home/ada",
         platform: "freebsd",
       }),
-    ).toBe("/home/ada/.config/gameplan/projects.json");
+    ).toBe("/home/ada/.config/planboard/projects.json");
   });
 });
 
@@ -125,7 +125,7 @@ describe("project registry", () => {
     expect(kept).toHaveLength(1);
     await expect(readFile(keptPath, "utf8")).resolves.toBe(text);
     expect(stderr).toStrictEqual([
-      `gameplan: could not read the project list; kept it as ${keptPath} and started a new one\n`,
+      `planboard: could not read the project list; kept it as ${keptPath} and started a new one\n`,
     ]);
   });
 
@@ -494,7 +494,7 @@ describe("one file, two paths", () => {
     const directory = await temporaryDirectory();
     const registryPath = path.join(directory, "registry", REGISTRY_FILE);
     const board = path.join(directory, BOARD_FILE);
-    const again = path.join(directory, "GAMEPLAN.json");
+    const again = path.join(directory, "PLANBOARD.json");
     await writeFile(board, "{}", "utf8");
     await link(board, again);
 
@@ -539,7 +539,7 @@ describe(openedPathTag, () => {
 
     const directory = await temporaryDirectory();
     const lower = path.join(directory, BOARD_FILE);
-    const upper = path.join(directory, "GAMEPLAN.json");
+    const upper = path.join(directory, "PLANBOARD.json");
 
     expect(openedPathTag(upper, "win32")).toBe(openedPathTag(lower, "win32"));
     expect(openedPathTag(upper, "linux")).not.toBe(openedPathTag(lower, "linux"));

@@ -11,7 +11,7 @@ import {
   writeBoardTextAtomic,
 } from "./store.js";
 import type { BoardRead } from "./store.js";
-import type { CellType, Column, GameplanFile, Row, Sheet } from "./types.js";
+import type { CellType, Column, PlanboardFile, Row, Sheet } from "./types.js";
 
 const HEX = 16;
 const ESCAPE_DIGITS = 4;
@@ -41,7 +41,7 @@ const refusal = (message: string, options?: Readonly<ErrorOptions>): CommandErro
 What to do with the open board: the text to print. A command that changes the board edits it in
 place, and may run again on a newer one.
 */
-type Command = (board: GameplanFile) => string;
+type Command = (board: PlanboardFile) => string;
 
 interface CommandLine {
   readonly name: string;
@@ -53,7 +53,7 @@ interface CommandLine {
 }
 
 interface Target {
-  readonly board: GameplanFile;
+  readonly board: PlanboardFile;
   readonly sheet: Sheet;
 }
 
@@ -75,7 +75,7 @@ const showValue = (value: Cell): string => {
 
 const listed = (names: readonly Cell[]): string => names.map((name) => showValue(name)).join(", ");
 
-const sheetNamed = ({ sheets }: GameplanFile, word: string): Sheet => {
+const sheetNamed = ({ sheets }: PlanboardFile, word: string): Sheet => {
   const found =
     sheets.find((sheet) => sheet.id === word) ??
     sheets.find((sheet) => isSameWord(sheet.name, word));
@@ -141,7 +141,7 @@ const refuse = ({ name }: Column, word: string, wanted: string): never => {
 
 // What each kind of cell holds for the text given, as the page would store it.
 const CELL_READERS: Readonly<
-  Record<CellType, (word: string, column: Column, board: GameplanFile) => Cell>
+  Record<CellType, (word: string, column: Column, board: PlanboardFile) => Cell>
 > = {
   check: (word, column) =>
     CHECKS.get(word.trim().toLowerCase()) ?? refuse(column, word, "true or false"),
@@ -205,7 +205,7 @@ const showRow = (sheet: Sheet, row: Row, depth = 0): string => {
   return cells.length === 0 ? head : `${head}${indent}    ${cells.join("  ")}\n`;
 };
 
-const showColumn = ({ sheets }: GameplanFile, { name, options, ref, type }: Column): string => {
+const showColumn = ({ sheets }: PlanboardFile, { name, options, ref, type }: Column): string => {
   const title = showValue(name);
   if (type === "select") {
     return `${title} (${(options ?? []).map((option) => showValue(option)).join(" | ")})`;
@@ -221,7 +221,7 @@ const isMatch = (row: Row, { column, isNegated, value }: Assignment): boolean =>
   return isSameWord(held, linkText(value)) !== isNegated;
 };
 
-const listSheets = ({ sheets }: GameplanFile): string =>
+const listSheets = ({ sheets }: PlanboardFile): string =>
   sheets
     .map(
       ({ id, name, rows }) =>
@@ -306,7 +306,7 @@ const set =
     return left === 0 ? showRow(sheet, row) : `${showRow(sheet, row)}${note}`;
   };
 
-function assertBoard(data: unknown): asserts data is GameplanFile {
+function assertBoard(data: unknown): asserts data is PlanboardFile {
   const problem = boardProblem(data);
   if (problem !== undefined) throw refusal(`board file is not valid: ${problem}`);
 }
@@ -317,13 +317,13 @@ const readText = async (filePath: string): Promise<BoardRead> => {
   } catch (error) {
     if (!(error instanceof MissingBoardError)) throw error;
     throw refusal(
-      `no board at ${filePath}; name one with --file, or start gameplan there to create it`,
+      `no board at ${filePath}; name one with --file, or start planboard there to create it`,
       { cause: error },
     );
   }
 };
 
-const readBoard = async (filePath: string): Promise<{ board: GameplanFile; etag: string }> => {
+const readBoard = async (filePath: string): Promise<{ board: PlanboardFile; etag: string }> => {
   const { etag, text } = await readText(filePath);
   const board = parseJsonText(text);
   assertBoard(board);

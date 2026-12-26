@@ -47,7 +47,7 @@ const addSecondProject = async (
   const directory = path.join(path.dirname(board.file), "second");
   await mkdir(directory);
   const id = await registerFolder(page, board, directory);
-  return { file: path.join(directory, "gameplan.json"), id };
+  return { file: path.join(directory, "planboard.json"), id };
 };
 
 const featureName = (page: Page, rowId: string): Locator =>

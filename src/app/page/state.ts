@@ -1,5 +1,5 @@
 import type { Rename } from "../links.js";
-import type { CellType, Column, GameplanFile, ProjectListResponse, Sheet } from "../../types.js";
+import type { CellType, Column, PlanboardFile, ProjectListResponse, Sheet } from "../../types.js";
 
 type ViewId = "table" | "board" | "day" | "cast" | "graph";
 // The overview starts from an empty list, before the server has named the open project.
@@ -24,8 +24,8 @@ interface ColDraft {
 // Everything the page changes as it runs lives on this one object, so a function updates a field
 // instead of rebinding a module variable.
 interface AppState {
-  // The whole gameplan.json
-  board: GameplanFile | undefined;
+  // The whole planboard.json
+  board: PlanboardFile | undefined;
   // Why the server would not serve the board; DB is then unset
   loadError: string | undefined;
   // Project registry
@@ -131,7 +131,7 @@ const present = <T>(value: T | null | undefined): T => {
   return value;
 };
 // The board is loaded before anything renders; every reader goes through here.
-const loadedBoard = (): GameplanFile => present(state.board);
+const loadedBoard = (): PlanboardFile => present(state.board);
 const isSelected = (rowId: string): boolean => state.selection?.has(rowId) === true;
 // An empty selection is stored as none, so every reader asks one question.
 const storeSel = (next: Selection): void => {

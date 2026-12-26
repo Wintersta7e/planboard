@@ -4,7 +4,7 @@ import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { expect, freePort, startGameplan, stop, test } from "./fixtures.js";
+import { expect, freePort, startPlanboard, stop, test } from "./fixtures.js";
 
 const holdAnyPort = async (): Promise<{ port: number; server: Server }> =>
   new Promise((resolve, reject) => {
@@ -19,13 +19,13 @@ const holdAnyPort = async (): Promise<{ port: number; server: Server }> =>
 // A port is free when the fixture picks it and bound by the server a moment later; another
 // process can take it in between. Holding the picked port reproduces that window every time.
 test("a port taken between its pick and the server's bind does not fail the start", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "gameplan-e2e-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "planboard-e2e-"));
   const held = await holdAnyPort();
   const heldPorts = [held.port].values();
   try {
-    const started = await startGameplan(
+    const started = await startPlanboard(
       directory,
-      path.join(directory, "gameplan.json"),
+      path.join(directory, "planboard.json"),
       async () => heldPorts.next().value ?? freePort(),
     );
     try {

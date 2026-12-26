@@ -83,7 +83,7 @@ const readBrowseTarget = async (requestUrl: string, active: ActiveProject): Prom
 
 const hasBoardFile = async (directory: string): Promise<boolean> => {
   try {
-    const board = await stat(path.join(directory, "gameplan.json"));
+    const board = await stat(path.join(directory, "planboard.json"));
     return board.isFile();
   } catch {
     return false;

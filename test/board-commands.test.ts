@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { runBoardCommand } from "../src/board-commands.js";
-import type { GameplanFile, Row } from "../src/types.js";
+import type { PlanboardFile, Row } from "../src/types.js";
 import { BOARD_FILE, isWindows, temporaryDirectory } from "./helpers.js";
 import { isRecord, isString, listOf, optional, parseChecked, shapeOf } from "./shapes.js";
 
@@ -21,7 +21,7 @@ const isSheet = shapeOf<{ rows: Row[] }>({ rows: listOf(isRow) });
 
 const hasSheets = shapeOf<{ sheets: { rows: Row[] }[] }>({ sheets: listOf(isSheet) });
 
-const makeBoard = (parent: Partial<Row> = {}): GameplanFile => ({
+const makeBoard = (parent: Partial<Row> = {}): PlanboardFile => ({
   project: "demo",
   sheets: [
     {

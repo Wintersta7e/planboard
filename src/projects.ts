@@ -51,7 +51,7 @@ const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): s
       typeof appData === "string" && appData.length > 0
         ? appData
         : path.win32.join(homedir, "AppData", "Roaming");
-    return path.win32.join(base, "gameplan", "projects.json");
+    return path.win32.join(base, "planboard", "projects.json");
   }
 
   const xdgConfigHome = environment["XDG_CONFIG_HOME"];
@@ -59,7 +59,7 @@ const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): s
     typeof xdgConfigHome === "string" && xdgConfigHome.length > 0
       ? xdgConfigHome
       : path.join(homedir, ".config");
-  return path.join(base, "gameplan", "projects.json");
+  return path.join(base, "planboard", "projects.json");
 };
 
 /**
@@ -179,7 +179,7 @@ const keepUnreadableRegistry = async (registryPath: string): Promise<void> => {
   }
 
   process.stderr.write(
-    `gameplan: could not read the project list; kept it as ${keptPath} and started a new one\n`,
+    `planboard: could not read the project list; kept it as ${keptPath} and started a new one\n`,
   );
 };
 
@@ -226,7 +226,7 @@ const writeProjectRegistry = async (
 /**
 Forget a board.
 
-Only the registry entry goes. The gameplan.json it points at is the plan itself -- this list is a
+Only the registry entry goes. The planboard.json it points at is the plan itself -- this list is a
 bookmark, not an owner, and nothing here is allowed to delete somebody's work. An entry whose
 file is already gone is removable too; clearing those out is most of the reason this exists.
 
@@ -289,7 +289,7 @@ const registerProject = async (
 };
 
 /**
-Names the project list a server works with, without telling where it is. Two gameplans with the same
+Names the project list a server works with, without telling where it is. Two planboards with the same
 list serve the same user, so one of them is enough.
 */
 const listTag = (registryPath: string): string => projectIdForPath(registryPath);

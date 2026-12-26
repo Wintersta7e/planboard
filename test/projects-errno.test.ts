@@ -67,7 +67,7 @@ const holdRegistry = (code: string): void => {
 const listOfOne = async (): Promise<{ directory: string; registryPath: string }> => {
   const directory = await temporaryDirectory();
   const registryPath = path.join(directory, "registry", "projects.json");
-  await registerProject(path.join(directory, "One", "gameplan.json"), registryPath);
+  await registerProject(path.join(directory, "One", "planboard.json"), registryPath);
   return { directory, registryPath };
 };
 
@@ -104,7 +104,7 @@ describe("a project list another program holds open", () => {
     holdRegistry("EBUSY");
 
     await expect(
-      registerProject(path.join(directory, "Two", "gameplan.json"), registryPath),
+      registerProject(path.join(directory, "Two", "planboard.json"), registryPath),
     ).rejects.toMatchObject({ code: "EBUSY" });
     await expect(unregisterProject("any", registryPath)).rejects.toMatchObject({ code: "EBUSY" });
     expect(readFileSync(registryPath, "utf8")).toBe(before);
@@ -147,7 +147,7 @@ describe("keeping two unreadable registries aside", () => {
       await delay(100);
       return "{ nope";
     });
-    const boardPath = path.join(path.dirname(registryPath), "Added", "gameplan.json");
+    const boardPath = path.join(path.dirname(registryPath), "Added", "planboard.json");
 
     const [, entry] = await Promise.all([
       readProjectRegistry(registryPath),

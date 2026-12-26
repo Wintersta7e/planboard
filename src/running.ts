@@ -27,7 +27,7 @@ const isListening = async (port: number): Promise<boolean> =>
   });
 
 // Whatever else listens there may answer with anything, or never.
-const isGameplan = async (port: number, tag: string): Promise<boolean> => {
+const isPlanboard = async (port: number, tag: string): Promise<boolean> => {
   if (!(await isListening(port))) return false;
   try {
     const response = await fetch(`http://127.0.0.1:${String(port)}/api/server`, {
@@ -41,7 +41,7 @@ const isGameplan = async (port: number, tag: string): Promise<boolean> => {
 };
 
 /**
-The first of these ports on which a gameplan with this project list runs.
+The first of these ports on which a planboard with this project list runs.
 */
 const findRunning = async (
   { first, last }: PortRange,
@@ -49,7 +49,7 @@ const findRunning = async (
 ): Promise<number | undefined> => {
   const tag = listTag(registryPath);
   const ports = Array.from({ length: last - first + 1 }, (_, index) => first + index);
-  const answers = await Promise.all(ports.map(async (port) => isGameplan(port, tag)));
+  const answers = await Promise.all(ports.map(async (port) => isPlanboard(port, tag)));
   return ports.find((_, index) => answers[index] === true);
 };
 

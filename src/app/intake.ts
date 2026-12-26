@@ -1,4 +1,4 @@
-import type { GameplanFile } from "../types.js";
+import type { PlanboardFile } from "../types.js";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -51,7 +51,7 @@ drawn and deleted by id, so two sharing one would show as one and be deleted tog
 holder keeps the id: its sub-rows name it. The new id goes by the row's place, not by chance, so a
 page that reads the file again finds the row it had.
 */
-const repairRowIds = (board: GameplanFile): void => {
+const repairRowIds = (board: PlanboardFile): void => {
   for (const { rows } of board.sheets) {
     const taken = new Set<unknown>(rows.map((row) => row.id));
     const used = new Set<unknown>();

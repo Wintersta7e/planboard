@@ -3,11 +3,11 @@ import { Writable } from "node:stream";
 
 import { onTestFinished } from "vitest";
 
-import { runGameplanCli } from "../src/cli-runtime.js";
-import type { GameplanCliResult } from "../src/start.js";
+import { runPlanboardCli } from "../src/cli-runtime.js";
+import type { PlanboardCliResult } from "../src/start.js";
 import { closeHttpServer, freePort } from "./helpers.js";
 
-const APP_HTML = "<!doctype html><title>gameplan</title>";
+const APP_HTML = "<!doctype html><title>planboard</title>";
 
 interface Collector {
   stream: Writable;
@@ -31,7 +31,7 @@ const noPorts = (): ReadonlySet<number> => new Set();
 
 interface CliRun {
   opened: string[];
-  result: GameplanCliResult;
+  result: PlanboardCliResult;
   /**
   Live, so output written after start-up is visible too.
   */
@@ -42,7 +42,7 @@ interface CliRun {
 const runCli = async (
   argv: readonly string[],
   cwd: string,
-  registryPath = path.join(cwd, ".gameplan-test-registry", "projects.json"),
+  registryPath = path.join(cwd, ".planboard-test-registry", "projects.json"),
 ): Promise<CliRun> => {
   const out = collector();
   const error = collector();
@@ -57,7 +57,7 @@ const runCli = async (
     windowsPorts: noPorts,
   };
   const appHtml = APP_HTML;
-  const result = await runGameplanCli({ ...recorded, appHtml, argv, cwd, registryPath });
+  const result = await runPlanboardCli({ ...recorded, appHtml, argv, cwd, registryPath });
 
   const { server } = result;
   if (server !== undefined) {
@@ -82,7 +82,8 @@ const onFreePort = async <T>(
 ): Promise<{ outcome: T; port: number }> => {
   const port = await freePort();
   const outcome = await start(port);
-  const hasLostThePort = stderrOf(outcome) === `gameplan: port ${String(port)} is already in use\n`;
+  const hasLostThePort =
+    stderrOf(outcome) === `planboard: port ${String(port)} is already in use\n`;
   return hasLostThePort && attemptsLeft > 1
     ? onFreePort(start, stderrOf, attemptsLeft - 1)
     : { outcome, port };

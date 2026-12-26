@@ -1,18 +1,18 @@
-# gameplan
+# planboard
 
-`gameplan` is a local planning board for game projects. It serves a vanilla-JS UI and reads/writes
+`planboard` is a local planning board for your projects. It serves a vanilla-JS UI and reads/writes
 one JSON file in the directory where you launch it.
 
 ```bash
-gameplan
-gameplan --port 8080
-gameplan --file plan/story.json
-gameplan --no-open
-gameplan --projects          # the overview of all your projects, from anywhere
+planboard
+planboard --port 8080
+planboard --file plan/story.json
+planboard --no-open
+planboard --projects          # the overview of all your projects, from anywhere
 ```
 
-The default data file is `./gameplan.json`. Commit it with the game project, diff it, or edit it by
-hand. The data file belongs to the user's game project, not this repository.
+The default data file is `./planboard.json`. Commit it with the project, diff it, or edit it by
+hand. The data file belongs to the user's project, not this repository.
 
 An open page follows the file: a change another tab, an editor or a script writes to it shows up within
 a couple of seconds. An unsaved edit, an open dialog, a drag or the caret in a number cell holds that
@@ -51,12 +51,12 @@ A script or a coding agent can read and change a board without the page, and wit
 server. A page that has the board open shows the change.
 
 ```bash
-gameplan list                                # the sheets
-gameplan list Features                       # its columns, what each one takes, and its rows
-gameplan list Features State=building        # != keeps the rest
-gameplan add Features "Feature=Night market" State=idea "Blocked by=Day cycle"
-gameplan add Features "Feature=Stall prices" --under "Night market"
-gameplan set Features "Night market" State=live "Note="
+planboard list                                # the sheets
+planboard list Features                       # its columns, what each one takes, and its rows
+planboard list Features State=building        # != keeps the rest
+planboard add Features "Feature=Night market" State=idea "Blocked by=Day cycle"
+planboard add Features "Feature=Stall prices" --under "Night market"
+planboard set Features "Night market" State=live "Note="
 ```
 
 Sheets, columns and options go by the names the page shows, in any case. A row goes by its id, which
@@ -66,7 +66,7 @@ The commands keep the rules the page keeps: a select takes only its options, a l
 exists, and a renamed row takes its links along. A save that comes in between is never written over.
 What cannot be done changes nothing, says what would work, and exits with 1.
 
-`gameplan track` puts the board of the current folder (or the one `--file` names) on the list of
+`planboard track` puts the board of the current folder (or the one `--file` names) on the list of
 projects, also without a server.
 
 ## Requirements
@@ -79,31 +79,31 @@ projects, also without a server.
 
 ## Projects
 
-One server is enough for all of them. While one runs, `gameplan` started again, from any folder,
+One server is enough for all of them. While one runs, `planboard` started again, from any folder,
 opens another tab of it and exits; the board goes on the list first. Each tab keeps the project it has
 open, over a reload too, and saves only into that one. With `--port`, only a server on that port
-is joined. Start `gameplan --projects` from a shortcut to have one way in.
+is joined. Start `planboard --projects` from a shortcut to have one way in.
 
 A project opens on its first sheet. One with a sheet whose id is `tasks` and that has a column of
 choices opens on that sheet's board instead, from the overview and by its address.
 
 The overview switches between projects and shows for each one how many rows are open and how many are
-in a state named "needs you". The list of known boards lives outside any game project,
-in the only state `gameplan` keeps on your machine:
+in a state named "needs you". The list of known boards lives outside any project,
+in the only state `planboard` keeps on your machine:
 
-- `%APPDATA%\gameplan\projects.json` on Windows
-- `$XDG_CONFIG_HOME/gameplan/projects.json`, else `~/.config/gameplan/projects.json`, elsewhere
+- `%APPDATA%\planboard\projects.json` on Windows
+- `$XDG_CONFIG_HOME/planboard/projects.json`, else `~/.config/planboard/projects.json`, elsewhere
 
 It is a bookmark list of paths, nothing more — deleting it loses no plan.
 
-Removing a project from the switcher forgets the bookmark and nothing else: its `gameplan.json`
+Removing a project from the switcher forgets the bookmark and nothing else: its `planboard.json`
 stays exactly where it is, and you can add it back by picking that folder again, or, for a board with
 another file name, by starting with `--file`. Nothing in the UI deletes a board. The project you currently have open cannot be removed — switch away from it first.
 
 **New project** opens a folder picker. A browser is not allowed to tell a page where a folder
 actually lives (both `showDirectoryPicker()` and `webkitdirectory` withhold the real path), so the
 server lists folders and the picker walks them; folders that already hold a board are marked. You
-can still type a path into the box if you would rather. Choosing a folder creates `gameplan.json`
+can still type a path into the box if you would rather. Choosing a folder creates `planboard.json`
 there, and opens an existing one rather than ever overwriting it.
 
 ## WSL / Windows Mount Setup
@@ -158,7 +158,7 @@ Run the local server from this checkout:
 
 ```bash
 npm run build
-node bin/gameplan.js --no-open
+node bin/planboard.js --no-open
 ```
 
 For local global-link development:
@@ -166,7 +166,7 @@ For local global-link development:
 ```bash
 npm link
 cd /path/to/your/game
-gameplan --no-open
+planboard --no-open
 ```
 
 ## SEA Build
@@ -178,7 +178,7 @@ npm run build:sea
 ```
 
 The script uses Node 22's SEA support plus the dev-only `postject` injector. It writes
-`dist/gameplan` on Linux/macOS and `dist/gameplan.exe` when run under Windows Node. Running it from
+`dist/planboard` on Linux/macOS and `dist/planboard.exe` when run under Windows Node. Running it from
 WSL produces a Linux executable; run the same command under Windows Node to produce the `.exe`.
 
 ## CI

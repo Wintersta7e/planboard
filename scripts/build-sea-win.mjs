@@ -1,4 +1,4 @@
-// Build a Windows gameplan.exe from a Linux/WSL shell.
+// Build a Windows planboard.exe from a Linux/WSL shell.
 //
 // `npm run build:sea` bakes the tool into a copy of whatever Node runs it, so under WSL it yields a
 // Linux ELF, not an .exe. Simply re-running that script with Windows Node does not work either: it
@@ -25,9 +25,9 @@ const root = path.resolve(import.meta.dirname, "..");
 const outputDirectory = path.join(root, "dist");
 const seaDirectory = path.join(outputDirectory, "sea");
 const entryPath = path.join(seaDirectory, "sea-entry.mjs");
-const bundlePath = path.join(seaDirectory, "gameplan-sea.cjs");
-const blobPath = path.join(seaDirectory, "gameplan.blob");
-const executablePath = path.join(outputDirectory, "gameplan.exe");
+const bundlePath = path.join(seaDirectory, "planboard-sea.cjs");
+const blobPath = path.join(seaDirectory, "planboard.blob");
+const executablePath = path.join(outputDirectory, "planboard.exe");
 const EXECUTABLE_MODE = 0o755;
 
 const winNode = process.env.WIN_NODE ?? "node.exe";
@@ -50,11 +50,11 @@ const writeEntry = () => {
   const appHtml = readFileSync(path.join(outputDirectory, "app.html"), "utf8");
   writeFileSync(
     entryPath,
-    `import { runGameplanEntry } from "../cli-runtime.js";
+    `import { runPlanboardEntry } from "../cli-runtime.js";
 
 const appHtml = ${JSON.stringify(appHtml)};
 
-void runGameplanEntry({
+void runPlanboardEntry({
   appHtml,
   argv: process.argv.slice(2),
   cwd: process.cwd(),
@@ -92,7 +92,7 @@ const copyWindowsNode = () => {
     // Windows keeps a running executable locked, which surfaces over the mount as EIO.
     process.stderr.write(
       `Cannot replace ${executablePath}.\n` +
-        "It is most likely still running -- close it (taskkill /IM gameplan.exe) and try again.\n",
+        "It is most likely still running -- close it (taskkill /IM planboard.exe) and try again.\n",
     );
     throw error;
   }

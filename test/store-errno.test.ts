@@ -25,7 +25,7 @@ const renameError = (code: string): NodeJS.ErrnoException =>
 
 const boardFile = async (): Promise<{ directory: string; filePath: string }> => {
   const directory = await temporaryDirectory();
-  const filePath = path.join(directory, "gameplan.json");
+  const filePath = path.join(directory, "planboard.json");
   await writeFile(filePath, original, "utf8");
   return { directory, filePath };
 };

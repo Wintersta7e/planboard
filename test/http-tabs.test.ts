@@ -15,7 +15,7 @@ import {
 import type { Harness } from "./http-harness.js";
 import { fetchProjects, readFolder, readProjects } from "./http-replies.js";
 
-const HEADER = "Gameplan-Project";
+const HEADER = "Planboard-Project";
 const NOT_LISTED = { error: "this project is no longer on the list; pick one in the overview" };
 
 const naming = (tag: string): Record<string, string> => ({ [HEADER]: tag });

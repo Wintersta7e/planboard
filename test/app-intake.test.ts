@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { boardProblem, repairRowIds } from "../src/app/intake.js";
-import type { GameplanFile, Row } from "../src/types.js";
+import type { PlanboardFile, Row } from "../src/types.js";
 import { isRecord, listOf, parseChecked } from "./shapes.js";
 
 const column = { id: "a", name: "A", type: "text" };
@@ -9,7 +9,7 @@ const column = { id: "a", name: "A", type: "text" };
 // What the repair is given: the type promises each row an id, and a file may still lack it.
 const isRowList = listOf((value): value is Row => isRecord(value));
 
-const isUnrepairedBoard = (value: unknown): value is GameplanFile =>
+const isUnrepairedBoard = (value: unknown): value is PlanboardFile =>
   isRecord(value) &&
   Array.isArray(value["sheets"]) &&
   value["sheets"].every((sheet) => isRecord(sheet) && isRowList(sheet["rows"]));
@@ -59,7 +59,7 @@ describe(repairRowIds, () => {
 
     const text = '[{"id":"a"},{"id":"a","parentId":"a"},{"n":1},{"id":""},{"id":null},{"id":7}]';
     const rows = parseChecked(text, isRowList, "a list of rows");
-    const board: GameplanFile = {
+    const board: PlanboardFile = {
       project: "p",
       sheets: [
         { columns: [], id: "one", name: "One", rows },

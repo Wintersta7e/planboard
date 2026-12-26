@@ -5,13 +5,13 @@ import path from "node:path";
 
 import { expect } from "vitest";
 
-import { createGameplanServer } from "../src/http.js";
+import { createPlanboardServer } from "../src/http.js";
 import { registerProject } from "../src/projects.js";
 import { ensureBoardFile, formatJson } from "../src/store.js";
 import type { ProjectEntry } from "../src/types.js";
 import { BOARD_FILE, listenOnEphemeralPort, temporaryDirectory } from "./helpers.js";
 
-const APP_HTML = "<!doctype html><title>gameplan</title><main>board</main>";
+const APP_HTML = "<!doctype html><title>planboard</title><main>board</main>";
 
 interface Harness {
   dir: string;
@@ -29,7 +29,7 @@ const startServer = async (): Promise<Harness> => {
   const registryPath = path.join(directory, "registry", "projects.json");
   await ensureBoardFile({ filePath, projectName: "DemoGame" });
   await registerProject(filePath, registryPath);
-  const server = createGameplanServer({ appHtml: APP_HTML, filePath, registryPath });
+  const server = createPlanboardServer({ appHtml: APP_HTML, filePath, registryPath });
 
   const running = await listenOnEphemeralPort(server);
   return { dir: directory, filePath, registryPath, ...running };

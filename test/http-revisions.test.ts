@@ -58,7 +58,7 @@ describe("board revisions via ETag and If-Match", () => {
 
     expect(same.status).toBe(304);
     expect(same.headers.get("etag")).toBe(etag);
-    expect(same.headers.get("gameplan-project")).toBe(projectIdForPath(filePath));
+    expect(same.headers.get("planboard-project")).toBe(projectIdForPath(filePath));
     await expect(same.text()).resolves.toBe("");
   });
 
@@ -74,7 +74,7 @@ describe("board revisions via ETag and If-Match", () => {
 
     expect(newer.status).toBe(200);
     expect(newer.headers.get("etag")).toBe(etagOf(filePath, edited));
-    expect(newer.headers.get("gameplan-project")).toBe(projectIdForPath(filePath));
+    expect(newer.headers.get("planboard-project")).toBe(projectIdForPath(filePath));
     await expect(newer.text()).resolves.toBe(edited);
   });
 

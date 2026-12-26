@@ -157,7 +157,7 @@ describe("browser opener", () => {
     expect.hasAssertions();
 
     const code = await new Promise<unknown>((resolve) => {
-      spawnDetached("gameplan-no-such-opener", [SERVED_URL], (error) => {
+      spawnDetached("planboard-no-such-opener", [SERVED_URL], (error) => {
         resolve(error.code);
       });
     });

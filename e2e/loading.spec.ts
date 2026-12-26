@@ -83,7 +83,7 @@ test("switching to a project whose board is not valid shows why and saves nothin
   await seedRows(board, { features: [{ f1: "Combat", id: "fe1" }] });
   const directory = path.join(path.dirname(board.file), "second");
   await mkdir(directory);
-  const secondFile = path.join(directory, "gameplan.json");
+  const secondFile = path.join(directory, "planboard.json");
   await writeFile(secondFile, NOT_A_BOARD);
   await page.request.post(`${board.url}/api/projects`, { data: { dir: directory } });
   const firstBytes = await board.readBoard();

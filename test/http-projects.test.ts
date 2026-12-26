@@ -257,7 +257,7 @@ describe("/api/projects via GET", () => {
 });
 
 describe("/api/projects via POST", () => {
-  it("creates gameplan.json inside an existing directory and registers it", async () => {
+  it("creates planboard.json inside an existing directory and registers it", async () => {
     expect.hasAssertions();
 
     const { dir, url } = await startServer();
@@ -295,7 +295,7 @@ describe("/api/projects via POST", () => {
     });
   });
 
-  it("registers an existing gameplan.json without overwriting it", async () => {
+  it("registers an existing planboard.json without overwriting it", async () => {
     expect.hasAssertions();
 
     const { dir, url } = await startServer();
@@ -324,7 +324,7 @@ describe("/api/projects via POST", () => {
   });
 
   // Its board could only ever answer that a directory cannot be read.
-  it("refuses a folder whose gameplan.json is a folder too, and registers nothing", async () => {
+  it("refuses a folder whose planboard.json is a folder too, and registers nothing", async () => {
     expect.hasAssertions();
 
     const { dir, registryPath, url } = await startServer();
@@ -335,7 +335,9 @@ describe("/api/projects via POST", () => {
     const response = await postProject(url, projectDirectory);
 
     expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toStrictEqual({ error: "gameplan.json must be a file" });
+    await expect(response.json()).resolves.toStrictEqual({
+      error: "planboard.json must be a file",
+    });
     await expect(readFile(registryPath, "utf8")).resolves.toBe(before);
   });
 
@@ -451,7 +453,7 @@ describe("/api/projects via POST", () => {
   // A planted symlink is the one way the exclusive create loses to a file stat() cannot see:
   // stat() follows the dangling link and reports ENOENT, but O_EXCL still refuses it. The board
   // must be registered as-is, and the link's target must never be written through.
-  it.skipIf(isWindows)("does not write through a symlink planted at gameplan.json", async () => {
+  it.skipIf(isWindows)("does not write through a symlink planted at planboard.json", async () => {
     expect.hasAssertions();
 
     const { dir, url } = await startServer();

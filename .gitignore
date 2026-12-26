@@ -13,13 +13,16 @@ playwright-report/
 reports/
 .stryker-tmp/
 
-# gameplan creates project-local data files in whatever directory it is launched from.
+# planboard creates project-local data files in whatever directory it is launched from.
+planboard.json
+planboard.json.*
+# The name before
 gameplan.json
 gameplan.json.*
 
 # Single-file executables produced by the SEA build.
 *.exe
-dist/gameplan
+dist/planboard
 
 # Local working material. NEVER commit these: CLAUDE.md is local project instruction, and docs/
 # holds the design brief and handoff -- working material, not source, and not for a public repo.

@@ -17,7 +17,7 @@ describe("cli entry point", () => {
       written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
       return true;
     });
-    process.argv = ["node", "gameplan", "--help"];
+    process.argv = ["node", "planboard", "--help"];
 
     try {
       // The entry point runs on import; --help keeps it off the network and off the disk.
@@ -26,7 +26,7 @@ describe("cli entry point", () => {
       process.argv = argv;
     }
 
-    expect(written.join("")).toContain("gameplan -- a local planning board for game projects.");
+    expect(written.join("")).toContain("planboard -- a local planning board for your projects.");
     expect(process.exitCode).toBe(0);
 
     process.exitCode = exitCode;
@@ -34,7 +34,7 @@ describe("cli entry point", () => {
 });
 
 // The executables are too slow to build in the unit suite, so this pins what they bundle: the
-// same entry as bin/gameplan.js, which sets the exit code (unit-tested in cli-runtime.test.ts).
+// same entry as bin/planboard.js, which sets the exit code (unit-tested in cli-runtime.test.ts).
 describe("single-file executable entries", () => {
   it.each(["build-sea.mjs", "build-sea-win.mjs"])(
     "%s runs the shared entry, not the bare command",
@@ -43,9 +43,9 @@ describe("single-file executable entries", () => {
 
       const source = readFileSync(new URL(`../scripts/${script}`, import.meta.url), "utf8");
 
-      expect(source).toContain('import { runGameplanEntry } from "../cli-runtime.js";');
-      expect(source).toContain("void runGameplanEntry({");
-      expect(source).not.toContain("runGameplanCli");
+      expect(source).toContain('import { runPlanboardEntry } from "../cli-runtime.js";');
+      expect(source).toContain("void runPlanboardEntry({");
+      expect(source).not.toContain("runPlanboardCli");
     },
   );
 });

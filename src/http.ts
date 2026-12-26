@@ -47,7 +47,7 @@ import {
 import type { BoardFileState, BoardRead } from "./store.js";
 import type { ErrorResponse, ProjectCreateResponse, ProjectListResponse } from "./types.js";
 
-interface GameplanServerOptions {
+interface PlanboardServerOptions {
   readonly appHtml: string;
   /**
   The board open at start. Launching the tool creates it; the server only ever reads it.
@@ -58,7 +58,7 @@ interface GameplanServerOptions {
   readonly registryPath?: string | undefined;
 }
 
-interface GameplanServerState {
+interface PlanboardServerState {
   /**
   The board for a caller that names none: the one opened last. Any request may switch it.
   */
@@ -122,7 +122,7 @@ const createBoardIfMissing = async (
   const existing = await statIfExists(filePath);
   if (existing !== undefined) {
     if (!existing.isFile()) {
-      throw new Error("gameplan.json must be a file");
+      throw new Error("planboard.json must be a file");
     }
 
     return "existing";
@@ -144,7 +144,7 @@ const createBoardIfMissing = async (
       throw new Error("dir is not writable", { cause: error });
     }
 
-    throw new Error("could not create gameplan.json", { cause: error });
+    throw new Error("could not create planboard.json", { cause: error });
   }
 };
 
@@ -152,7 +152,7 @@ interface RouteContext {
   readonly request: IncomingMessage;
   readonly requestUrl: string;
   readonly response: ServerResponse;
-  readonly state: GameplanServerState;
+  readonly state: PlanboardServerState;
 }
 
 type RouteHandler = (context: RouteContext) => Promise<void> | void;
@@ -208,7 +208,7 @@ const readBodyId = ({ body: text, response }: BodyRouteContext): string | undefi
   return typeof bodyId === "string" ? bodyId : "";
 };
 
-const PROJECT_HEADER = "Gameplan-Project";
+const PROJECT_HEADER = "Planboard-Project";
 
 // The project a request is about. Each tab names its own, by the tag its board came with, so tabs
 // of one server can have different boards open. Only listed boards and ones opened before are
@@ -333,7 +333,7 @@ const browse: RouteHandler = async (context) => {
 const addProject: BodyRouteHandler = async ({ body, response, state }) => {
   try {
     const directory = await readProjectDirectory(parseJsonBody(body));
-    const filePath = path.join(directory, "gameplan.json");
+    const filePath = path.join(directory, "planboard.json");
     // Read first, so that a list which cannot be read leaves no new board behind. One that cannot be
     // written does; adding the folder again then takes that board as it is.
     await readProjects(state.registryPath);
@@ -461,11 +461,11 @@ const handleRequest = async (context: RouteContext): Promise<void> => {
   }
 };
 
-const createGameplanServer = (options: GameplanServerOptions): Server => {
+const createPlanboardServer = (options: PlanboardServerOptions): Server => {
   const filePath = path.resolve(options.filePath);
   let active: ActiveProject = { filePath, id: projectIdForPath(filePath) };
   const opened = new Map([[openedPathTag(filePath), active]]);
-  const state: GameplanServerState = {
+  const state: PlanboardServerState = {
     active: () => active,
     appHtml: options.appHtml,
     launchPath: filePath,
@@ -483,4 +483,4 @@ const createGameplanServer = (options: GameplanServerOptions): Server => {
   });
 };
 
-export { createGameplanServer };
+export { createPlanboardServer };

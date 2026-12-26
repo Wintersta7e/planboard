@@ -6,8 +6,8 @@ import { findRunning } from "../src/running.js";
 import { startServer } from "./http-harness.js";
 
 describe(findRunning, () => {
-  // The first port of the range was taken by another program when that gameplan started.
-  it("finds a gameplan further on in the range", async () => {
+  // The first port of the range was taken by another program when that planboard started.
+  it("finds a planboard further on in the range", async () => {
     expect.hasAssertions();
 
     const { port, registryPath } = await startServer();
@@ -18,7 +18,7 @@ describe(findRunning, () => {
     ).resolves.toBeUndefined();
   });
 
-  it("passes over a gameplan with another project list", async () => {
+  it("passes over a planboard with another project list", async () => {
     expect.hasAssertions();
 
     const { dir, port } = await startServer();

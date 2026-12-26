@@ -1,5 +1,5 @@
 import { boardProblem, repairRowIds } from "../intake.js";
-import type { GameplanFile, ProjectOverview } from "../../types.js";
+import type { PlanboardFile, ProjectOverview } from "../../types.js";
 import { isSure, tell } from "./ask.js";
 import { holdBoard } from "./history.js";
 import { or } from "./model.js";
@@ -26,7 +26,7 @@ async function loadProjects(): Promise<void> {
 }
 
 // The board a reply carries, with its rows told apart, or why it cannot be shown.
-async function readBoard(response: Response): Promise<GameplanFile | string> {
+async function readBoard(response: Response): Promise<PlanboardFile | string> {
   if (!response.ok) {
     const body = fromJson("failed", await replyJson(response));
     return or(body.error, `the board could not be read (${String(response.status)})`);
@@ -119,10 +119,10 @@ async function openProject(id: string): Promise<void> {
 // Removes the bookmark, not the board. Saying so plainly matters: this list is the only place
 // the tool looks like it owns your projects, and it does not.
 async function removeProject(project: Readonly<ProjectOverview>): Promise<void> {
-  // The picker opens the gameplan.json of a folder; a board of another name needs the command.
-  const back = /[\/\\]gameplan\.json$/iv.test(project.path)
+  // The picker opens the planboard.json of a folder; a board of another name needs the command.
+  const back = /[\/\\]planboard\.json$/iv.test(project.path)
     ? "by picking that folder again"
-    : "by starting gameplan with --file and that path";
+    : "by starting planboard with --file and that path";
   const text = project.missing
     ? `Remove “${project.name}” from the list?\n\nIts board file is already missing.`
     : `Remove “${project.name}” from the list?\n\nThe board file stays where it is:\n${project.path}\n\nYou can add it back any time ${back}.`;

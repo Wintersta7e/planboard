@@ -24,7 +24,7 @@ interface Sheet {
   rows: Row[];
 }
 
-interface GameplanFile {
+interface PlanboardFile {
   version: 1;
   project: string;
   sheets: Sheet[];
@@ -98,7 +98,7 @@ export type {
   CellType,
   Column,
   ErrorResponse,
-  GameplanFile,
+  PlanboardFile,
   ProjectCreateResponse,
   ProjectEntry,
   ProjectListResponse,

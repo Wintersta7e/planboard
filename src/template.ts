@@ -1,8 +1,8 @@
-import type { GameplanFile } from "./types.js";
+import type { PlanboardFile } from "./types.js";
 
 // The sheets a game project actually needs. Every column is technical -- there is
 // nowhere here to write an essay, on purpose.
-export const defaultTemplate = (projectName: string): GameplanFile => ({
+export const defaultTemplate = (projectName: string): PlanboardFile => ({
   version: 1,
   project: projectName,
   sheets: [

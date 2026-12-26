@@ -88,7 +88,7 @@ describe(parseArguments, () => {
   type Parsed = ReturnType<typeof parseArguments>;
   const expectedParse = (options: readonly Readonly<Option>[]): Parsed => {
     const parsed: Parsed = {
-      fileName: "gameplan.json",
+      fileName: "planboard.json",
       help: false,
       noOpen: false,
       port: 7777,
@@ -150,7 +150,7 @@ describe(writeBoardTextAtomic, () => {
   it("stores a board byte-identically, and saving what it read changes nothing", async () => {
     expect.hasAssertions();
 
-    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const filePath = path.join(await temporaryDirectory(), "planboard.json");
 
     await fc.assert(
       fc.asyncProperty(board, fc.boolean(), async (data, isCompact) => {
@@ -172,7 +172,7 @@ describe(writeBoardTextAtomic, () => {
   it("refuses anything that is not a board and keeps the file as it was", async () => {
     expect.hasAssertions();
 
-    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const filePath = path.join(await temporaryDirectory(), "planboard.json");
     const kept = '{\n  "sheets": []\n}\n';
     await writeFile(filePath, kept);
     const notBoard = anyValue.filter((data) => !isBoardLike(data));
@@ -348,7 +348,7 @@ describe(collectRowFamilyIds, () => {
 const pathText = (fixture: string): fc.Arbitrary<string> => {
   const piece = fc.oneof(
     { arbitrary: fc.constantFrom("..", ".", "/", "\\", "\0", "~", "sub", "unicodé ✓"), weight: 4 },
-    { arbitrary: fc.constantFrom("file.txt", "locked", "gameplan.json"), weight: 2 },
+    { arbitrary: fc.constantFrom("file.txt", "locked", "planboard.json"), weight: 2 },
     { arbitrary: fc.constant(fixture), weight: 3 },
     { arbitrary: fc.string({ maxLength: 4, unit: "grapheme" }), weight: 2 },
   );
@@ -370,7 +370,7 @@ const pathText = (fixture: string): fc.Arbitrary<string> => {
 };
 
 describe(readBrowseTarget, () => {
-  const active = { filePath: path.join(tmpdir(), "gameplan.json"), id: "p" };
+  const active = { filePath: path.join(tmpdir(), "planboard.json"), id: "p" };
   const named = new Set([
     "dir must be a non-empty string",
     "dir must not contain NUL bytes",

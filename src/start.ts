@@ -2,7 +2,7 @@ import type { Server } from "node:http";
 import process from "node:process";
 
 import { currentBrowserPlatform, openBrowser } from "./browser.js";
-import { createGameplanServer } from "./http.js";
+import { createPlanboardServer } from "./http.js";
 import { launchBoard } from "./launch-board.js";
 import { listenWithFallback, noWindowsPorts, portRange } from "./ports.js";
 import {
@@ -31,7 +31,7 @@ interface ParsedArguments {
   projects: boolean;
 }
 
-interface RunGameplanCliOptions {
+interface RunPlanboardCliOptions {
   readonly appHtml: string;
   readonly argv: readonly string[];
   readonly cwd: string;
@@ -42,7 +42,7 @@ interface RunGameplanCliOptions {
   readonly windowsPorts?: WindowsPortsReader;
 }
 
-interface GameplanCliResult {
+interface PlanboardCliResult {
   /**
   0 when the server started, a running one took over or --help was printed, 1 when the command
   line was rejected or the port could not be had.
@@ -60,7 +60,7 @@ const errorMessage = (error: unknown): string =>
 
 interface Start {
   readonly filePath: string;
-  readonly options: RunGameplanCliOptions;
+  readonly options: RunPlanboardCliOptions;
   readonly parsed: Readonly<ParsedArguments>;
   readonly registryPath: string;
   readonly stderr: NodeJS.WritableStream;
@@ -83,22 +83,22 @@ const OVERVIEW = "/?projects";
 
 // Hands the board to the server that runs already. It finds the board on the list it shares with
 // this start, so here a list that cannot be written is a failure.
-const joinRunning = async (start: Start, port: number): Promise<GameplanCliResult> => {
+const joinRunning = async (start: Start, port: number): Promise<PlanboardCliResult> => {
   const { filePath, parsed, registryPath, stdout } = start;
   await createBoard(start);
   const project = await registerProject(filePath, registryPath);
   const page = parsed.projects ? OVERVIEW : `/?project=${openedPathTag(project.path)}`;
   const url = `http://127.0.0.1:${String(port)}${page}`;
-  stdout.write(`gameplan  ${url}\n`);
+  stdout.write(`planboard  ${url}\n`);
   stdout.write(`  file    ${filePath}\n`);
   stdout.write("  runs already; this opens another tab of it\n");
   open(start, url);
   return { exitCode: 0, server: undefined };
 };
 
-const serve = async (start: Start): Promise<GameplanCliResult> => {
+const serve = async (start: Start): Promise<PlanboardCliResult> => {
   const { filePath, options, parsed, registryPath, stderr, stdout } = start;
-  const server = createGameplanServer({ appHtml: options.appHtml, filePath, registryPath });
+  const server = createPlanboardServer({ appHtml: options.appHtml, filePath, registryPath });
   const askWindows = currentBrowserPlatform().isWsl ? readWindowsPorts : noWindowsPorts;
   const port = await listenWithFallback(server, parsed.port, {
     isExplicit: parsed.portExplicit,
@@ -117,11 +117,11 @@ const serve = async (start: Start): Promise<GameplanCliResult> => {
   try {
     await registerProject(filePath, registryPath);
   } catch (error) {
-    stderr.write(`gameplan: could not update the project list: ${errorMessage(error)}\n`);
+    stderr.write(`planboard: could not update the project list: ${errorMessage(error)}\n`);
   }
 
   const url = `http://127.0.0.1:${String(port)}`;
-  stdout.write(`gameplan  ${url}\n`);
+  stdout.write(`planboard  ${url}\n`);
   stdout.write(`  file    ${filePath}\n`);
   stdout.write("  stop    Ctrl-C\n");
   open(start, parsed.projects ? `${url}${OVERVIEW}` : url);
@@ -129,12 +129,12 @@ const serve = async (start: Start): Promise<GameplanCliResult> => {
 };
 
 /**
-Opens the board: in a tab of the gameplan that already runs, or else on a new server.
+Opens the board: in a tab of the planboard that already runs, or else on a new server.
 */
-const startGameplan = async (
-  options: RunGameplanCliOptions,
+const startPlanboard = async (
+  options: RunPlanboardCliOptions,
   parsed: Readonly<ParsedArguments>,
-): Promise<GameplanCliResult> => {
+): Promise<PlanboardCliResult> => {
   const { cwd, stderr = process.stderr, stdout = process.stdout } = options;
   const registryPath = options.registryPath ?? resolveProjectRegistryPath();
   const { fileName, projects } = parsed;
@@ -144,5 +144,5 @@ const startGameplan = async (
   return running === undefined ? serve(start) : joinRunning(start, running);
 };
 
-export { errorMessage, startGameplan };
-export type { GameplanCliResult, ParsedArguments, RunGameplanCliOptions };
+export { errorMessage, startPlanboard };
+export type { PlanboardCliResult, ParsedArguments, RunPlanboardCliOptions };

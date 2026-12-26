@@ -16,7 +16,7 @@ const TESTS = ["e2e/**/*.ts", "test/**/*.ts"];
 // the page and its tests edit in place.
 const MUTABLE = [
   "Column",
-  "GameplanFile",
+  "PlanboardFile",
   "Row",
   "Sheet",
   "Buffer",
@@ -126,7 +126,7 @@ export default defineConfig(
         "always",
         {
           ignoreConsecutiveComments: true,
-          ignorePattern: String.raw`\w+(?:[/.(]|[A-Z])|wslview|gameplan|stat\b`,
+          ignorePattern: String.raw`\w+(?:[/.(]|[A-Z])|wslview|planboard|stat\b`,
         },
       ],
       // Default: 145, every function declaration. They hoist, and the page is ordered by that.

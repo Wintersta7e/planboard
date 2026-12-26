@@ -58,24 +58,24 @@ await run(process.execPath, [
   "-p",
   "tsconfig.build.json",
 ]);
-await run(process.execPath, [path.join(root, "scripts", "copy-gameplan-app.mjs")]);
+await run(process.execPath, [path.join(root, "scripts", "copy-planboard-app.mjs")]);
 await mkdir(seaDirectory, { recursive: true });
 
 const appHtml = await readFile(path.join(outputDirectory, "app.html"), "utf8");
 const entryPath = path.join(seaDirectory, "sea-entry.mjs");
-const bundlePath = path.join(seaDirectory, "gameplan-sea.cjs");
-const blobPath = path.join(seaDirectory, "gameplan.blob");
+const bundlePath = path.join(seaDirectory, "planboard-sea.cjs");
+const blobPath = path.join(seaDirectory, "planboard.blob");
 const configPath = path.join(seaDirectory, "sea-config.json");
-const executableName = process.platform === "win32" ? "gameplan.exe" : "gameplan";
+const executableName = process.platform === "win32" ? "planboard.exe" : "planboard";
 const executablePath = path.join(outputDirectory, executableName);
 
 await writeFile(
   entryPath,
-  `import { runGameplanEntry } from "../cli-runtime.js";
+  `import { runPlanboardEntry } from "../cli-runtime.js";
 
 const appHtml = ${JSON.stringify(appHtml)};
 
-void runGameplanEntry({
+void runPlanboardEntry({
   appHtml,
   argv: process.argv.slice(2),
   cwd: process.cwd(),

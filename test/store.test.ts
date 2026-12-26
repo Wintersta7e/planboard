@@ -263,7 +263,7 @@ describe("board revisions", () => {
 describe(resolveBoardPath, () => {
   it("resolves a bare file name against the working directory", () => {
     expect.hasAssertions();
-    expect(resolveBoardPath("/work/game", BOARD_FILE)).toBe("/work/game/gameplan.json");
+    expect(resolveBoardPath("/work/game", BOARD_FILE)).toBe("/work/game/planboard.json");
   });
 
   it("resolves a nested file name against the working directory", () => {

@@ -8,7 +8,7 @@ import { platform, stderr } from "node:process";
 
 import { onTestFinished, vi } from "vitest";
 
-const BOARD_FILE = "gameplan.json";
+const BOARD_FILE = "planboard.json";
 
 /**
 Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them.
@@ -48,7 +48,7 @@ const captureStderr = (): string[] => {
 A temp dir, removed when the current test finishes. Tests never write into the repo.
 */
 const temporaryDirectory = async (): Promise<string> => {
-  const directory = await mkdtemp(path.join(tmpdir(), "gameplan-test-"));
+  const directory = await mkdtemp(path.join(tmpdir(), "planboard-test-"));
   onTestFinished(async () => {
     await rm(directory, { force: true, recursive: true });
   });

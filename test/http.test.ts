@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { createGameplanServer } from "../src/http.js";
+import { createPlanboardServer } from "../src/http.js";
 import { registerProject } from "../src/projects.js";
 import { ensureBoardFile, formatJson } from "../src/store.js";
 import {
@@ -82,7 +82,7 @@ describe("/api/data via GET", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const server = createGameplanServer({
+    const server = createPlanboardServer({
       appHtml: APP_HTML,
       filePath: path.join(directory, "gone", "sub", BOARD_FILE),
       registryPath: path.join(directory, "projects.json"),
@@ -167,7 +167,7 @@ describe("/api/data via GET", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const server = createGameplanServer({
+    const server = createPlanboardServer({
       appHtml: APP_HTML,
       // A directory: readFile fails with EISDIR.
       filePath: directory,

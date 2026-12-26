@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { readBrowseTarget, readProjectDirectory } from "../src/browse.js";
-import { createGameplanServer } from "../src/http.js";
+import { createPlanboardServer } from "../src/http.js";
 import { registerProject } from "../src/projects.js";
 import { listenOnEphemeralPort, temporaryDirectory } from "./helpers.js";
 
@@ -18,7 +18,7 @@ const failWith = (code: string): void => {
   vi.mocked(stat).mockRejectedValueOnce(error);
 };
 
-const active = { filePath: "/board/gameplan.json", id: "p" };
+const active = { filePath: "/board/planboard.json", id: "p" };
 
 describe("a stat() refused with EPERM", () => {
   it("answers the project route's unreadable error, not the system's message", async () => {
@@ -66,10 +66,10 @@ interface RefusedCreate {
 const postProjectWhenCreateFails = async (code: string): Promise<RefusedCreate> => {
   const directory = await temporaryDirectory();
   const registryPath = path.join(directory, "registry", "projects.json");
-  const filePath = path.join(directory, "gameplan.json");
+  const filePath = path.join(directory, "planboard.json");
   await registerProject(filePath, registryPath);
-  const server = createGameplanServer({
-    appHtml: "<!doctype html><title>gameplan</title>",
+  const server = createPlanboardServer({
+    appHtml: "<!doctype html><title>planboard</title>",
     filePath,
     registryPath,
   });
@@ -78,7 +78,7 @@ const postProjectWhenCreateFails = async (code: string): Promise<RefusedCreate> 
   await mkdir(projectDirectory);
   const registryBefore = await readFile(registryPath, "utf8");
   const error = Object.assign(
-    new Error(`${code}: system message, open '${projectDirectory}/gameplan.json'`),
+    new Error(`${code}: system message, open '${projectDirectory}/planboard.json'`),
     { code },
   );
   vi.mocked(writeFile).mockRejectedValueOnce(error);
@@ -113,7 +113,7 @@ describe("a board create refused by the filesystem", () => {
     const result = await postProjectWhenCreateFails("ENOSPC");
 
     expect(result.status).toBe(400);
-    expect(result.body).toStrictEqual({ error: "could not create gameplan.json" });
+    expect(result.body).toStrictEqual({ error: "could not create planboard.json" });
     expect(result.registryAfter).toBe(result.registryBefore);
     await expect(readdir(result.projectDirectory)).resolves.toStrictEqual([]);
   });
@@ -125,12 +125,12 @@ describe("a board save the filesystem keeps refusing", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
+    const filePath = path.join(directory, "planboard.json");
     const original = '{\n  "sheets": []\n}\n';
     await writeFile(filePath, original, "utf8");
-    const appHtml = "<!doctype html><title>gameplan</title>";
+    const appHtml = "<!doctype html><title>planboard</title>";
     const registryPath = path.join(directory, "registry", "projects.json");
-    const server = createGameplanServer({ appHtml, filePath, registryPath });
+    const server = createPlanboardServer({ appHtml, filePath, registryPath });
     const { url } = await listenOnEphemeralPort(server);
     const error = Object.assign(new Error(`EPERM: system message, rename '${filePath}'`), {
       code: "EPERM",
@@ -151,7 +151,7 @@ describe("a board save the filesystem keeps refusing", () => {
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toStrictEqual({ error: "could not save the board" });
     await expect(readFile(filePath, "utf8")).resolves.toBe(original);
-    await expect(readdir(directory)).resolves.toStrictEqual(["gameplan.json"]);
+    await expect(readdir(directory)).resolves.toStrictEqual(["planboard.json"]);
   });
 });
 
@@ -172,11 +172,11 @@ describe("the folder picker when even the open board's drive is gone", () => {
 
 const startAndRefuseReads = async (): Promise<{ directory: string; url: string }> => {
   const directory = await temporaryDirectory();
-  const filePath = path.join(directory, "gameplan.json");
+  const filePath = path.join(directory, "planboard.json");
   const registryPath = path.join(directory, "registry", "projects.json");
   await writeFile(filePath, '{"sheets":[]}', "utf8");
   await registerProject(filePath, registryPath);
-  const server = createGameplanServer({ appHtml: "<!doctype html>", filePath, registryPath });
+  const server = createPlanboardServer({ appHtml: "<!doctype html>", filePath, registryPath });
   const { url } = await listenOnEphemeralPort(server);
   const error = Object.assign(new Error(`EBUSY: system message, open '${filePath}'`), {
     code: "EBUSY",
@@ -243,7 +243,7 @@ describe("a project list the filesystem refuses to replace", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
+    const filePath = path.join(directory, "planboard.json");
     const registryPath = path.join(directory, "registry", "projects.json");
     await writeFile(filePath, '{"sheets":[]}', "utf8");
     await registerProject(filePath, registryPath);
@@ -251,7 +251,7 @@ describe("a project list the filesystem refuses to replace", () => {
     const before = await readFile(registryPath, "utf8");
     const projectDirectory = path.join(directory, "New");
     await mkdir(projectDirectory);
-    const server = createGameplanServer({ appHtml: "<!doctype html>", filePath, registryPath });
+    const server = createPlanboardServer({ appHtml: "<!doctype html>", filePath, registryPath });
     const { url } = await listenOnEphemeralPort(server);
     const refused = Object.assign(new Error(`EROFS: system message, rename '${registryPath}'`), {
       code: "EROFS",

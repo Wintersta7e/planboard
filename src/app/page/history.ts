@@ -1,4 +1,4 @@
-import type { GameplanFile } from "../../types.js";
+import type { PlanboardFile } from "../../types.js";
 import { openSheet } from "./navigate.js";
 import { render } from "./redraw.js";
 import { fromJson } from "./replies.js";
@@ -6,7 +6,7 @@ import { save } from "./saving.js";
 import { present, state, undoStack } from "./state.js";
 
 // Makes this the board in memory. The open sheet stays open if the board still has it.
-function holdBoard(board: GameplanFile): void {
+function holdBoard(board: PlanboardFile): void {
   // Its row was one of the board before
   state.rename = undefined;
   if (board.sheets.every((sheet) => sheet.id !== state.sheetId)) {

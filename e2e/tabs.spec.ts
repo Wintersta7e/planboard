@@ -23,7 +23,7 @@ const REFRESH_DELAY = 2100;
 const CAST = sheetOf("Cast", [text("Name")], [{ id: "m", name: "Mira" }]);
 
 const writeProject = async (board: Board, name: string, sheet: Sheet): Promise<string> => {
-  const file = path.join(path.dirname(board.file), name, "gameplan.json");
+  const file = path.join(path.dirname(board.file), name, "planboard.json");
   await writeFile(file, JSON.stringify({ project: name, sheets: [sheet], version: 1 }));
   return file;
 };

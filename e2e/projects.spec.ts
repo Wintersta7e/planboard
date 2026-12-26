@@ -21,7 +21,7 @@ const readRegistry = async (board: Board): Promise<ProjectRegistry> => {
   const directory = path.dirname(board.file);
   const base =
     process.platform === "win32" ? path.join(directory, "appdata") : path.join(directory, "config");
-  const text = await readFile(path.join(base, "gameplan", "projects.json"), "utf8");
+  const text = await readFile(path.join(base, "planboard", "projects.json"), "utf8");
   return parseChecked(text, isRegistry, "a project list");
 };
 
@@ -46,7 +46,7 @@ test("a project is added through the picker, switched to and back, and removed",
   await expect(picker).toBeHidden();
   await expect(chip).toHaveText("second");
   await expect(page.getByRole("tab")).toHaveCount(6);
-  await access(path.join(second, "gameplan.json"));
+  await access(path.join(second, "planboard.json"));
   let registry = await readRegistry(board);
   expect(registry.projects.map((project) => project.name)).toEqual([home, "second"]);
   expect(await activeId(page, board)).toBe(registry.projects[1]?.id);
@@ -62,7 +62,7 @@ test("a project is added through the picker, switched to and back, and removed",
   await expect(page.locator("#dash .pcard")).toHaveCount(1);
   registry = await readRegistry(board);
   expect(registry.projects.map((project) => project.name)).toEqual([home]);
-  await access(path.join(second, "gameplan.json"));
+  await access(path.join(second, "planboard.json"));
 });
 
 test("the picker's up button goes to the folder above the one it shows", async ({

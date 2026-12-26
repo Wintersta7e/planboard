@@ -1,4 +1,4 @@
-import type { GameplanFile } from "../../types.js";
+import type { PlanboardFile } from "../../types.js";
 import { resumeTyping, typingAt } from "./focus.js";
 import { holdBoard } from "./history.js";
 import { openLanding } from "./navigate.js";
@@ -47,7 +47,7 @@ async function takeNewerBoard(): Promise<void> {
   swapBoard(board, response.headers.get("ETag") ?? undefined);
 }
 
-function swapBoard(board: GameplanFile, etag: string | undefined): void {
+function swapBoard(board: PlanboardFile, etag: string | undefined): void {
   const typing = typingAt();
   // Leaving the field commits it to the board it was typed into, which can itself start a save.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();

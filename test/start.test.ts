@@ -22,19 +22,19 @@ interface Joined {
   start: (...argv: readonly string[]) => Promise<CliRun>;
 }
 
-// A gameplan that runs, and a folder beside it to start another one from.
+// A planboard that runs, and a folder beside it to start another one from.
 const besideRunning = async (): Promise<Joined> => {
   const first = await temporaryDirectory();
   const { port } = await runCliOnFreePort(first, "--no-open");
   const directory = path.join(first, "second");
   await mkdir(directory);
-  const registryPath = path.join(first, ".gameplan-test-registry", "projects.json");
+  const registryPath = path.join(first, ".planboard-test-registry", "projects.json");
   const start = async (...argv: readonly string[]): Promise<CliRun> =>
     runCli(["--port", String(port), ...argv], directory, registryPath);
   return { directory, port: String(port), registryPath, start };
 };
 
-describe("a start while a gameplan runs", () => {
+describe("a start while a planboard runs", () => {
   it("opens the board in a tab of the one that runs", async () => {
     expect.hasAssertions();
 
@@ -49,7 +49,7 @@ describe("a start while a gameplan runs", () => {
     expect(run.stdout()).toBe(
       [
         `created ${filePath}`,
-        `gameplan  ${url}`,
+        `planboard  ${url}`,
         `  file    ${filePath}`,
         "  runs already; this opens another tab of it",
         "",
@@ -64,7 +64,7 @@ describe("a start while a gameplan runs", () => {
     const run = await start("--no-open");
     const tag = openedPathTag(path.join(directory, BOARD_FILE));
     const response = await fetch(`http://127.0.0.1:${port}/api/data`, {
-      headers: { "Gameplan-Project": tag },
+      headers: { "Planboard-Project": tag },
     });
 
     expect(run.opened).toStrictEqual([]);
@@ -83,14 +83,14 @@ describe("a start while a gameplan runs", () => {
   });
 
   // Another list means another user or a test: that server could not find this board.
-  it("leaves a gameplan with another project list alone", async () => {
+  it("leaves a planboard with another project list alone", async () => {
     expect.hasAssertions();
 
     const { directory, port } = await besideRunning();
     const run = await runCli(["--port", port], directory);
 
     expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
-    expect(run.stderr()).toBe(`gameplan: port ${port} is already in use\n`);
+    expect(run.stderr()).toBe(`planboard: port ${port} is already in use\n`);
     expect(run.opened).toStrictEqual([]);
   });
 
@@ -123,7 +123,7 @@ describe("a start while a gameplan runs", () => {
     const port = typeof address === "object" && address !== null ? address.port : 0;
     const run = await runCli(["--port", String(port)], await temporaryDirectory());
 
-    expect(run.stderr()).toBe(`gameplan: port ${String(port)} is already in use\n`);
+    expect(run.stderr()).toBe(`planboard: port ${String(port)} is already in use\n`);
   });
 });
 
@@ -132,7 +132,7 @@ describe("a start with --projects", () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const registryPath = path.join(cwd, ".gameplan-test-registry", "projects.json");
+    const registryPath = path.join(cwd, ".planboard-test-registry", "projects.json");
     await registerProject(path.join(cwd, "gone.json"), registryPath);
     await writeFile(path.join(cwd, "broken.json"), "{");
     await registerProject(path.join(cwd, "broken.json"), registryPath);
@@ -153,13 +153,13 @@ describe("a start with --projects", () => {
 
     expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
     expect(run.stderr()).toBe(
-      "gameplan: no projects on the list yet; start gameplan in a project's folder\n",
+      "planboard: no projects on the list yet; start planboard in a project's folder\n",
     );
     await expect(readdir(cwd)).resolves.toStrictEqual([]);
   });
 });
 
-describe("gameplan track", () => {
+describe("planboard track", () => {
   it("puts the board on the list once and starts nothing", async () => {
     expect.hasAssertions();
 
@@ -168,7 +168,7 @@ describe("gameplan track", () => {
     await writeFile(filePath, BOARD);
     await runCli(["track", "--file", "plan.json"], cwd);
     const run = await runCli(["track", "--file", "plan.json"], cwd);
-    const registryPath = path.join(cwd, ".gameplan-test-registry", "projects.json");
+    const registryPath = path.join(cwd, ".planboard-test-registry", "projects.json");
     const { projects } = await readProjectRegistry(registryPath);
 
     expect(run.result).toStrictEqual({ exitCode: 0, server: undefined });

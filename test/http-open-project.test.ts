@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { createGameplanServer } from "../src/http.js";
+import { createPlanboardServer } from "../src/http.js";
 import { projectIdForPath, registerProject } from "../src/projects.js";
 import { ensureBoardFile, formatJson } from "../src/store.js";
 import type { ProjectEntry } from "../src/types.js";
@@ -35,7 +35,7 @@ const startOnLinkedEntry = async (): Promise<{ stored: ProjectEntry; url: string
   await writeFile(registryPath, JSON.stringify({ projects: [stored], version: 1 }), "utf8");
   await ensureBoardFile({ filePath, projectName: "Game" });
   await registerProject(filePath, registryPath);
-  const server = createGameplanServer({ appHtml: APP_HTML, filePath, registryPath });
+  const server = createPlanboardServer({ appHtml: APP_HTML, filePath, registryPath });
   const { url } = await listenOnEphemeralPort(server);
   return { stored, url };
 };
@@ -67,7 +67,7 @@ describe("the open board under an entry stored with an older id", () => {
 const projectHeader = async (url: string): Promise<string | null> => {
   const response = await fetch(`${url}/api/data`);
   await response.text();
-  return response.headers.get("gameplan-project");
+  return response.headers.get("planboard-project");
 };
 
 // A page follows changes to its own project only, and knows that project by this header.
@@ -80,7 +80,7 @@ describe("the project a board is served as", () => {
     const target = path.join(directory, "elsewhere.json");
     await writeFile(target, formatJson(sampleBoard), "utf8");
     await symlink(target, filePath);
-    const server = createGameplanServer({ appHtml: APP_HTML, filePath });
+    const server = createPlanboardServer({ appHtml: APP_HTML, filePath });
     const { url } = await listenOnEphemeralPort(server);
     const before = await projectHeader(url);
     const saved = path.join(directory, "saved.tmp");
@@ -128,7 +128,7 @@ describe("the open board beside an entry that holds its id", () => {
     await mkdir(path.dirname(registryPath));
     await writeFile(registryPath, JSON.stringify({ projects: [alpha], version: 1 }), "utf8");
     const beta = await registerProject(filePath, registryPath);
-    const server = createGameplanServer({ appHtml: APP_HTML, filePath, registryPath });
+    const server = createPlanboardServer({ appHtml: APP_HTML, filePath, registryPath });
     const { url } = await listenOnEphemeralPort(server);
 
     const { activeId } = await fetchProjects(url);

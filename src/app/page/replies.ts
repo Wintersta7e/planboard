@@ -1,7 +1,7 @@
 import type {
   BrowseResponse,
   ErrorResponse,
-  GameplanFile,
+  PlanboardFile,
   ProjectCreateResponse,
   ProjectListResponse,
 } from "../../types.js";
@@ -18,7 +18,7 @@ import { state } from "./state.js";
 type Answer<T> = T & Partial<ErrorResponse>;
 
 interface JsonShapes {
-  board: GameplanFile;
+  board: PlanboardFile;
   browse: Answer<BrowseResponse>;
   created: Answer<ProjectCreateResponse>;
   failed: Partial<ErrorResponse>;
@@ -48,7 +48,7 @@ const PROJECTS_URL = "/api/projects";
 
 /* Tabs of one server can have different projects open. Each names its own in every request about a
    board, and in its address, so a reload stays with it. */
-const PROJECT_HEADER = "Gameplan-Project";
+const PROJECT_HEADER = "Planboard-Project";
 
 function ownHeaders(more: Readonly<Record<string, string>> = {}): Headers {
   const headers = new Headers(more);

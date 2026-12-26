@@ -8,8 +8,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   parseArguments,
-  runGameplanCli,
-  runGameplanEntry,
+  runPlanboardCli,
+  runPlanboardEntry,
   UsageError,
 } from "../src/cli-runtime.js";
 import {
@@ -33,15 +33,15 @@ const startInFreshDirectory = async (): Promise<{
 }> => {
   const cwd = await temporaryDirectory();
   const { port, ...run } = await runCliOnFreePort(cwd, "--no-open");
-  const filePath = path.join(cwd, "gameplan.json");
+  const filePath = path.join(cwd, "planboard.json");
   return { cwd, filePath, port, run };
 };
 
 describe(parseArguments, () => {
-  it("defaults to gameplan.json on port 7777 with the browser opened", () => {
+  it("defaults to planboard.json on port 7777 with the browser opened", () => {
     expect.hasAssertions();
     expect(parseArguments([])).toStrictEqual({
-      fileName: "gameplan.json",
+      fileName: "planboard.json",
       help: false,
       noOpen: false,
       port: 7777,
@@ -110,7 +110,7 @@ describe(parseArguments, () => {
   );
 });
 
-describe(runGameplanCli, () => {
+describe(runPlanboardCli, () => {
   it("prints usage for --help and starts nothing", async () => {
     expect.hasAssertions();
 
@@ -119,7 +119,7 @@ describe(runGameplanCli, () => {
     const run = await runCli(["--help"], cwd);
 
     expect(run.result).toStrictEqual({ exitCode: 0, server: undefined });
-    expect(run.stdout()).toContain("gameplan -- a local planning board for game projects.");
+    expect(run.stdout()).toContain("planboard -- a local planning board for your projects.");
     expect(run.stderr()).toBe("");
     await expect(readdir(cwd)).resolves.toStrictEqual([]);
   });
@@ -132,15 +132,15 @@ describe(runGameplanCli, () => {
     const run = await runCli(["--port", "abc"], cwd);
 
     expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
-    expect(run.stderr()).toBe("gameplan: invalid --port value: abc\ntry: gameplan --help\n");
+    expect(run.stderr()).toBe("planboard: invalid --port value: abc\ntry: planboard --help\n");
     expect(run.stdout()).toBe("");
     await expect(readdir(cwd)).resolves.toStrictEqual([]);
   });
 
   it.each<[string[], string]>([
-    [["--port"], "gameplan: missing value after --port\n"],
-    [["--file"], "gameplan: missing value after --file\n"],
-    [["--port=8080"], "gameplan: unknown option: --port=8080\n"],
+    [["--port"], "planboard: missing value after --port\n"],
+    [["--file"], "planboard: missing value after --file\n"],
+    [["--port=8080"], "planboard: unknown option: --port=8080\n"],
   ])("exits 1 on %s", async (argv, message) => {
     expect.hasAssertions();
 
@@ -162,7 +162,7 @@ describe(runGameplanCli, () => {
     expect(run.stdout()).toBe(
       [
         `created ${filePath}`,
-        `gameplan  http://127.0.0.1:${String(port)}`,
+        `planboard  http://127.0.0.1:${String(port)}`,
         `  file    ${filePath}`,
         "  stop    Ctrl-C",
         "",
@@ -228,14 +228,14 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const filePath = path.join(cwd, "gameplan.json");
+    const filePath = path.join(cwd, "planboard.json");
     const run = await runCliOnFreePort(cwd, "--no-open");
     await rm(filePath);
 
     const response = await fetch(`http://127.0.0.1:${String(run.port)}/api/data`);
 
     expect(response.status).toBe(404);
-    await expect(readdir(cwd)).resolves.not.toContain("gameplan.json");
+    await expect(readdir(cwd)).resolves.not.toContain("planboard.json");
     expect(run.stdout().split(`created ${filePath}`)).toHaveLength(2);
   });
 
@@ -249,9 +249,9 @@ describe(runGameplanCli, () => {
     const run = await runCli(["--no-open", "--port", String(port)], cwd);
 
     expect(run.result.exitCode).toBe(1);
-    expect(run.stderr()).toBe(`gameplan: port ${String(port)} is already in use\n`);
+    expect(run.stderr()).toBe(`planboard: port ${String(port)} is already in use\n`);
     expect(run.stdout()).toBe("");
-    await expect(readdir(cwd)).resolves.not.toContain("gameplan.json");
+    await expect(readdir(cwd)).resolves.not.toContain("planboard.json");
   });
 
   // A folder cannot be read as a board: serving it would answer every load with a raw EISDIR
@@ -265,7 +265,7 @@ describe(runGameplanCli, () => {
     const run = await runCli(argv, cwd);
 
     expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
-    expect(run.stderr()).toBe("gameplan: --file must name a file, not a folder\n");
+    expect(run.stderr()).toBe("planboard: --file must name a file, not a folder\n");
     expect(run.stdout()).toBe("");
     await expect(readdir(cwd)).resolves.toStrictEqual(["boards"]);
   });
@@ -276,17 +276,17 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const cwd = await temporaryDirectory();
-    const filePath = path.join(cwd, "gameplan.json");
-    const target = path.join(cwd, "unplugged", "gameplan.json");
+    const filePath = path.join(cwd, "planboard.json");
+    const target = path.join(cwd, "unplugged", "planboard.json");
     await symlink(target, filePath);
 
     const run = await runCli(["--no-open", "--port", String(await freePort())], cwd);
 
     expect(run.result).toStrictEqual({ exitCode: 1, server: undefined });
-    expect(run.stderr()).toBe(`gameplan: ${filePath} is a link to a file that cannot be found\n`);
+    expect(run.stderr()).toBe(`planboard: ${filePath} is a link to a file that cannot be found\n`);
     expect(run.stdout()).toBe("");
     await expect(readlink(filePath)).resolves.toBe(target);
-    await expect(readdir(cwd)).resolves.toStrictEqual(["gameplan.json"]);
+    await expect(readdir(cwd)).resolves.toStrictEqual(["planboard.json"]);
   });
 
   it("serves the board with a warning when the project list cannot be written", async () => {
@@ -294,13 +294,13 @@ describe(runGameplanCli, () => {
 
     const cwd = await temporaryDirectory();
     // A plain file where the list's folder has to go.
-    await writeFile(path.join(cwd, ".gameplan-test-registry"), "not a folder", "utf8");
+    await writeFile(path.join(cwd, ".planboard-test-registry"), "not a folder", "utf8");
 
     const run = await runCliOnFreePort(cwd, "--no-open");
     const response = await fetch(`http://127.0.0.1:${String(run.port)}/api/data`);
 
     expect(run.result.exitCode).toBe(0);
-    expect(run.stderr()).toMatch(/^gameplan: could not update the project list: [^\n]+\n$/v);
+    expect(run.stderr()).toMatch(/^planboard: could not update the project list: [^\n]+\n$/v);
     expect(response.status).toBe(200);
   });
 
@@ -308,7 +308,7 @@ describe(runGameplanCli, () => {
     expect.hasAssertions();
 
     const { root } = path.parse(process.cwd());
-    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const filePath = path.join(await temporaryDirectory(), "planboard.json");
     const registryPath = path.join(path.dirname(filePath), "registry", "projects.json");
     await onFreePort(
       async (port) =>
@@ -340,7 +340,7 @@ describe(runGameplanCli, () => {
   });
 });
 
-// What bin/gameplan.js and both single-file executables run: the exit code the command line
+// What bin/planboard.js and both single-file executables run: the exit code the command line
 // earned, and one line instead of a stack trace for anything else that stops the start.
 const runEntry = async (
   argv: readonly string[],
@@ -351,12 +351,12 @@ const runEntry = async (
   try {
     const surroundings = {
       appHtml: APP_HTML,
-      registryPath: path.join(cwd, ".gameplan-test-registry", "projects.json"),
+      registryPath: path.join(cwd, ".planboard-test-registry", "projects.json"),
       stderr: error.stream,
       stdout: collector().stream,
       windowsPorts: noPorts,
     };
-    await runGameplanEntry({ ...surroundings, argv, cwd });
+    await runPlanboardEntry({ ...surroundings, argv, cwd });
     return { exitCode: process.exitCode, stderr: error.text() };
   } finally {
     process.exitCode = before;
@@ -389,9 +389,9 @@ describe("board commands", () => {
   });
 
   it.each([
-    [["list", "Nope"], 'gameplan: no sheet "Nope"; the sheets are: Tasks\n'],
-    [["list", "--port", "1"], "gameplan: unknown option: --port\ntry: gameplan --help\n"],
-    [["list", "--file"], "gameplan: missing value after --file\ntry: gameplan --help\n"],
+    [["list", "Nope"], 'planboard: no sheet "Nope"; the sheets are: Tasks\n'],
+    [["list", "--port", "1"], "planboard: unknown option: --port\ntry: planboard --help\n"],
+    [["list", "--file"], "planboard: missing value after --file\ntry: planboard --help\n"],
   ])("%j fails with the reason", async (argv, message) => {
     expect.hasAssertions();
 
@@ -411,20 +411,20 @@ describe("board commands", () => {
     const list = await runCli(["list"], cwd);
     const help = await runCli(["add", "-h"], cwd);
 
-    expect(list.stderr()).toContain("gameplan: no board at ");
+    expect(list.stderr()).toContain("planboard: no board at ");
     expect(existsSync(path.join(cwd, BOARD_FILE))).toBe(false);
-    expect(help.stdout()).toContain("gameplan add Tasks");
+    expect(help.stdout()).toContain("planboard add Tasks");
   });
 });
 
-describe(runGameplanEntry, () => {
+describe(runPlanboardEntry, () => {
   it("exits 1 on a bad command line", async () => {
     expect.hasAssertions();
 
     const run = await runEntry(["--port", "abc"], await temporaryDirectory());
 
     expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("gameplan: invalid --port value: abc\n");
+    expect(run.stderr).toContain("planboard: invalid --port value: abc\n");
   });
 
   it("exits 0 for --help", async () => {
@@ -447,6 +447,6 @@ describe(runGameplanEntry, () => {
     );
 
     expect(run.exitCode).toBe(1);
-    expect(run.stderr).toMatch(/^gameplan: EEXIST: [^\n]*\n$/v);
+    expect(run.stderr).toMatch(/^planboard: EEXIST: [^\n]*\n$/v);
   });
 });
