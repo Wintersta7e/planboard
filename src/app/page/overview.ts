@@ -74,8 +74,8 @@ const attentionEntries = (): ListEntry[] =>
   });
 
 function overallTile(overall: number): HTMLDivElement {
-  const name = element("div", "", loadedBoard().project || "");
-  name.style.cssText = "font-weight:600;font-size:15px";
+  const name = element("h1", "", loadedBoard().project || "");
+  name.style.cssText = "margin:0;font-weight:600;font-size:15px";
   const caption = element("div", "", "overall completion");
   caption.style.cssText = "color:var(--muted);font-family:var(--mono);font-size:11px";
   const text = element("div");

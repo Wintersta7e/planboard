@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -46,6 +47,14 @@ describe("browser build", () => {
     expect(html).not.toContain("<script src=");
     expect(html).not.toContain('<link rel="stylesheet"');
     expect(html).not.toContain("@inline");
+  });
+
+  // 287 kB on 2026-12-26, 114 kB of it fonts. A jump past this is a source map or a package that
+  // got into the page, not a feature.
+  it("keeps the page small enough to archive with a project", () => {
+    expect.hasAssertions();
+
+    expect(statSync(path.join(ROOT, "dist", "app.html")).size).toBeLessThan(350_000);
   });
 
   // Esbuild writes a \n inside a template literal as a real line break; indenting the script

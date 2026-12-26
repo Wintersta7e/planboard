@@ -48,12 +48,19 @@ function headCell(col: Column): HTMLTableCellElement {
   return th;
 }
 
+// The columns that hold no cells: what they are for is said, not shown.
+function gripHead(purpose: string): HTMLTableCellElement {
+  const th = element("th", "grip");
+  th.append(element("span", "unseen", purpose));
+  return th;
+}
+
 function tableHead(sheet: Sheet): HTMLTableSectionElement {
   const hr = element("tr");
   hr.append(
-    element("th", "grip"),
+    gripHead("select row"),
     ...sheet.columns.map((col) => headCell(col)),
-    element("th", "grip"),
+    gripHead("row actions"),
   );
   const thead = element("thead");
   thead.append(hr);

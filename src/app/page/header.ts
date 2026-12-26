@@ -73,10 +73,11 @@ function renderTabs(): void {
     delete nav.dataset["shown"];
     return;
   }
-  nav.append(
-    ...loadedBoard().sheets.map((sheet) => sheetTab(sheet)),
-    actionButton({ cls: "add", run: addSheet, text: "+", title: "new sheet" }),
-  );
+  // The button beside the tabs is none of them, and a tab list may hold nothing else.
+  const tabs = element("div", "strip");
+  tabs.role = "tablist";
+  tabs.append(...loadedBoard().sheets.map((sheet) => sheetTab(sheet)));
+  nav.append(tabs, actionButton({ cls: "add", run: addSheet, text: "+", title: "new sheet" }));
   nav.scrollLeft = scrolled;
   showOpenTab(nav);
 }

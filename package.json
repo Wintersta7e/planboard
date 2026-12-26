@@ -60,6 +60,7 @@
     "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p e2e/tsconfig.json && node node_modules/typescript/bin/tsc -p src/app/tsconfig.json"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@bcoe/v8-coverage": "1.0.2",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.0",
