@@ -40,6 +40,10 @@ const isProjectRegistry = (value: unknown): value is ProjectRegistry =>
   Array.isArray(value["projects"]) &&
   value["projects"].every(isProjectEntry);
 
+const FOLDER = "planboard";
+// What the tool was called before
+const FORMER_FOLDER = "gameplan";
+
 const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): string => {
   const environment = options.env ?? process.env;
   const homedir = options.homedir ?? os.homedir();
@@ -51,7 +55,7 @@ const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): s
       typeof appData === "string" && appData.length > 0
         ? appData
         : path.win32.join(homedir, "AppData", "Roaming");
-    return path.win32.join(base, "planboard", "projects.json");
+    return path.win32.join(base, FOLDER, "projects.json");
   }
 
   const xdgConfigHome = environment["XDG_CONFIG_HOME"];
@@ -59,7 +63,7 @@ const resolveProjectRegistryPath = (options: ProjectRegistryPathOptions = {}): s
     typeof xdgConfigHome === "string" && xdgConfigHome.length > 0
       ? xdgConfigHome
       : path.join(homedir, ".config");
-  return path.join(base, "planboard", "projects.json");
+  return path.join(base, FOLDER, "projects.json");
 };
 
 /**
@@ -183,19 +187,34 @@ const keepUnreadableRegistry = async (registryPath: string): Promise<void> => {
   );
 };
 
+const readIfThere = async (filePath: string): Promise<string | undefined> => {
+  try {
+    return await retryWhileHeld(async () => readFile(filePath, "utf8"));
+  } catch (error) {
+    if (isNoSuchPath(error)) {
+      return undefined;
+    }
+
+    throw error;
+  }
+};
+
+// The list from before the tool was renamed stands in until the first change writes one under the
+// new name. It is only ever read, so a tool of the old name keeps working with it.
+const loadFormerRegistry = async (registryPath: string): Promise<ProjectRegistry> => {
+  const { base, dir } = path.parse(registryPath);
+  const formerPath = path.join(path.dirname(dir), FORMER_FOLDER, base);
+  const text = path.basename(dir) === FOLDER ? await readIfThere(formerPath) : undefined;
+  return (text === undefined ? undefined : parseRegistry(text)) ?? emptyRegistry();
+};
+
 // Only a list that does not exist is an empty one. A list that cannot be read must stop the caller:
 // taken for empty, the next change would write it over with nothing but itself.
 // For a task already queued on the registry; anything else goes through readProjectRegistry.
 const loadRegistry = async (registryPath: string): Promise<ProjectRegistry> => {
-  let text: string;
-  try {
-    text = await retryWhileHeld(async () => readFile(registryPath, "utf8"));
-  } catch (error) {
-    if (isNoSuchPath(error)) {
-      return emptyRegistry();
-    }
-
-    throw error;
+  const text = await readIfThere(registryPath);
+  if (text === undefined) {
+    return loadFormerRegistry(registryPath);
   }
 
   const registry = parseRegistry(text);

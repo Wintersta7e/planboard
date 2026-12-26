@@ -2,29 +2,10 @@ import { readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { boardFileIn, statIfExists } from "./board-file.js";
 import type { ActiveProject } from "./project-list.js";
 import { isErrorCode, isRecord } from "./store.js";
 import type { BrowseDirectory, BrowseResponse, BrowseRoot } from "./types.js";
-
-type FileStatus = Awaited<ReturnType<typeof stat>>;
-
-// ENOTDIR and ENAMETOOLONG say no such path can exist, the same as ENOENT. A refused stat() answers
-// a named error: the system's message would hand the client raw errno text.
-const statIfExists = async (targetPath: string): Promise<FileStatus | undefined> => {
-  try {
-    return await stat(targetPath);
-  } catch (error) {
-    if (isErrorCode(error, "ENOENT", "ENOTDIR", "ENAMETOOLONG")) {
-      return undefined;
-    }
-
-    if (isErrorCode(error, "EACCES", "EPERM")) {
-      throw new Error("dir is unreadable", { cause: error });
-    }
-
-    throw error;
-  }
-};
 
 const isDirectoryPath = async (target: string): Promise<boolean> => {
   try {
@@ -83,7 +64,7 @@ const readBrowseTarget = async (requestUrl: string, active: ActiveProject): Prom
 
 const hasBoardFile = async (directory: string): Promise<boolean> => {
   try {
-    const board = await stat(path.join(directory, "planboard.json"));
+    const board = await stat(await boardFileIn(directory));
     return board.isFile();
   } catch {
     return false;
@@ -196,7 +177,7 @@ const readProjectDirectory = async (body: unknown): Promise<string> => {
   return directory;
 };
 
-export { readBrowseResponse, readProjectDirectory, statIfExists };
+export { readBrowseResponse, readProjectDirectory };
 /**
 @internal Exported for the unit tests; the server reaches them through readBrowseResponse.
 */

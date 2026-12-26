@@ -23,7 +23,6 @@ import {
   isBoardShaped,
   MissingBoardError,
   readBoardText,
-  resolveBoardPath,
   SaveFailedError,
   StaleBoardError,
   writeBoardTextAtomic,
@@ -257,28 +256,6 @@ describe("board revisions", () => {
 
     expect(loser?.reason).toBeInstanceOf(StaleBoardError);
     await expect(readFile(filePath, "utf8")).resolves.toBe(formatJson(winner));
-  });
-});
-
-describe(resolveBoardPath, () => {
-  it("resolves a bare file name against the working directory", () => {
-    expect.hasAssertions();
-    expect(resolveBoardPath("/work/game", BOARD_FILE)).toBe("/work/game/planboard.json");
-  });
-
-  it("resolves a nested file name against the working directory", () => {
-    expect.hasAssertions();
-    expect(resolveBoardPath("/work/game", "plan/story.json")).toBe("/work/game/plan/story.json");
-  });
-
-  it("keeps an absolute file name as given", () => {
-    expect.hasAssertions();
-    expect(resolveBoardPath("/work/game", "/elsewhere/board.json")).toBe("/elsewhere/board.json");
-  });
-
-  it("normalises a path that climbs out of the working directory", () => {
-    expect.hasAssertions();
-    expect(resolveBoardPath("/work/game", "../shared/board.json")).toBe("/work/shared/board.json");
   });
 });
 

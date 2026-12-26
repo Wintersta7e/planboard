@@ -88,7 +88,7 @@ describe(parseArguments, () => {
   type Parsed = ReturnType<typeof parseArguments>;
   const expectedParse = (options: readonly Readonly<Option>[]): Parsed => {
     const parsed: Parsed = {
-      fileName: "planboard.json",
+      fileName: undefined,
       help: false,
       noOpen: false,
       port: 7777,

@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { readBrowseResponse, readProjectDirectory, statIfExists } from "./browse.js";
+import { boardFileIn, createBoardIfMissing } from "./board-file.js";
+import { readBrowseResponse, readProjectDirectory } from "./browse.js";
 import {
   BodyTooLargeError,
   HTTP_STATUS,
@@ -22,7 +22,6 @@ import {
   updateProjects,
 } from "./project-list.js";
 import type { ActiveProject } from "./project-list.js";
-import { defaultTemplate } from "./template.js";
 import {
   findProjectEntry,
   listTag,
@@ -34,9 +33,7 @@ import {
   unregisterProject,
 } from "./projects.js";
 import {
-  formatJson,
   InvalidBoardError,
-  isErrorCode,
   isRecord,
   MissingBoardError,
   readBoardText,
@@ -44,7 +41,7 @@ import {
   StaleBoardError,
   writeBoardTextAtomic,
 } from "./store.js";
-import type { BoardFileState, BoardRead } from "./store.js";
+import type { BoardRead } from "./store.js";
 import type { ErrorResponse, ProjectCreateResponse, ProjectListResponse } from "./types.js";
 
 interface PlanboardServerOptions {
@@ -114,39 +111,6 @@ const hasJsonContentType = (request: IncomingMessage): boolean => {
 };
 
 const parseJsonBody = (body: string): unknown => JSON.parse(body) as unknown;
-
-const createBoardIfMissing = async (
-  filePath: string,
-  projectName: string,
-): Promise<BoardFileState> => {
-  const existing = await statIfExists(filePath);
-  if (existing !== undefined) {
-    if (!existing.isFile()) {
-      throw new Error("planboard.json must be a file");
-    }
-
-    return "existing";
-  }
-
-  try {
-    await writeFile(filePath, formatJson(defaultTemplate(projectName)), {
-      encoding: "utf8",
-      flag: "wx",
-    });
-    return "created";
-  } catch (error) {
-    if (isErrorCode(error, "EEXIST")) {
-      return "existing";
-    }
-
-    // The system's message names the board's full path; the reply carries a named error instead.
-    if (isErrorCode(error, "EACCES", "EPERM")) {
-      throw new Error("dir is not writable", { cause: error });
-    }
-
-    throw new Error("could not create planboard.json", { cause: error });
-  }
-};
 
 interface RouteContext {
   readonly request: IncomingMessage;
@@ -333,7 +297,7 @@ const browse: RouteHandler = async (context) => {
 const addProject: BodyRouteHandler = async ({ body, response, state }) => {
   try {
     const directory = await readProjectDirectory(parseJsonBody(body));
-    const filePath = path.join(directory, "planboard.json");
+    const filePath = await boardFileIn(directory);
     // Read first, so that a list which cannot be read leaves no new board behind. One that cannot be
     // written does; adding the folder again then takes that board as it is.
     await readProjects(state.registryPath);

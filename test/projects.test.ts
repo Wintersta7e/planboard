@@ -23,6 +23,16 @@ const keptRegistries = async (registryPath: string): Promise<string[]> => {
   return names.filter((name) => /^projects\.json\.corrupt-\d{8}T\d{6}Z-[\d\-a-f]{36}$/v.test(name));
 };
 
+// The project list from before the tool was renamed, in the folder of its old name.
+const formerList = async (text: string): Promise<{ former: string; registryPath: string }> => {
+  const directory = await temporaryDirectory();
+  const former = path.join(directory, "gameplan", REGISTRY_FILE);
+  await mkdir(path.dirname(former));
+  await writeFile(former, text, "utf8");
+  return { former, registryPath: path.join(directory, "planboard", REGISTRY_FILE) };
+};
+const oldEntry = { id: "0123456789abcdef", name: "Old", path: "/games/Old/gameplan.json" };
+
 describe("project registry path", () => {
   it("uses APPDATA on Windows", () => {
     expect.hasAssertions();
@@ -96,6 +106,63 @@ describe("project registry", () => {
     const directory = await temporaryDirectory();
 
     await expect(readProjectRegistry(path.join(directory, REGISTRY_FILE))).resolves.toStrictEqual({
+      projects: [],
+      version: 1,
+    });
+  });
+
+  it("carries the list of the former name on, and leaves that file alone", async () => {
+    expect.hasAssertions();
+
+    const text = JSON.stringify({ projects: [oldEntry], version: 1 });
+    const { former, registryPath } = await formerList(text);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [oldEntry],
+      version: 1,
+    });
+
+    const added = await registerProject("/games/New/planboard.json", registryPath);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [oldEntry, added],
+      version: 1,
+    });
+    await expect(readFile(former, "utf8")).resolves.toBe(text);
+  });
+
+  it("does not bring a removed project back from the former list", async () => {
+    expect.hasAssertions();
+
+    const text = JSON.stringify({ projects: [oldEntry], version: 1 });
+    const { registryPath } = await formerList(text);
+    await unregisterProject(oldEntry.id, registryPath);
+
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [],
+      version: 1,
+    });
+  });
+
+  it("takes a former list it cannot read for none, and leaves it where it is", async () => {
+    expect.hasAssertions();
+
+    const { former, registryPath } = await formerList("{ nope");
+
+    await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
+      projects: [],
+      version: 1,
+    });
+    await expect(readFile(former, "utf8")).resolves.toBe("{ nope");
+  });
+
+  it("looks for a former list only beside a list in its usual place", async () => {
+    expect.hasAssertions();
+
+    const { former } = await formerList(JSON.stringify({ projects: [oldEntry], version: 1 }));
+    const elsewhere = path.join(path.dirname(former), "..", "other", REGISTRY_FILE);
+
+    await expect(readProjectRegistry(elsewhere)).resolves.toStrictEqual({
       projects: [],
       version: 1,
     });

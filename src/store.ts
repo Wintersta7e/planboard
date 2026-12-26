@@ -337,8 +337,6 @@ const writeBoardTextAtomic = async (
   }
 };
 
-const resolveBoardPath = (cwd: string, fileName: string): string => path.resolve(cwd, fileName);
-
 export {
   ensureBoardFile,
   formatJson,
@@ -350,7 +348,6 @@ export {
   parseBoard,
   parseJsonText,
   readBoardText,
-  resolveBoardPath,
   retryWhileHeld,
   SaveFailedError,
   serializeByFile,

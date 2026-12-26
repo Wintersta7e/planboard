@@ -190,6 +190,7 @@ describe("server build and package", () => {
         "dist/app/states.js",
         "dist/app/tree.js",
         "dist/board-commands.js",
+        "dist/board-file.js",
         "dist/browse.js",
         "dist/browser.js",
         "dist/cli-runtime.js",

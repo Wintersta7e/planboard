@@ -9,6 +9,10 @@ import { platform, stderr } from "node:process";
 import { onTestFinished, vi } from "vitest";
 
 const BOARD_FILE = "planboard.json";
+/**
+The name a board had before the tool was renamed.
+*/
+const FORMER_BOARD_FILE = "gameplan.json";
 
 /**
 Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them.
@@ -181,6 +185,7 @@ const abortMidRequest = async (port: number, raw: string): Promise<void> =>
 export {
   abortMidRequest,
   BOARD_FILE,
+  FORMER_BOARD_FILE,
   busyPort,
   captureStderr,
   closeHttpServer,

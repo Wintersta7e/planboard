@@ -17,7 +17,8 @@ import { readWindowsPorts } from "./windows-ports.js";
 import type { WindowsPortsReader } from "./windows-ports.js";
 
 interface ParsedArguments {
-  fileName: string;
+  // Undefined for the board of the folder it starts in
+  fileName: string | undefined;
   help: boolean;
   noOpen: boolean;
   port: number;

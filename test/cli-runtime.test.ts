@@ -38,10 +38,10 @@ const startInFreshDirectory = async (): Promise<{
 };
 
 describe(parseArguments, () => {
-  it("defaults to planboard.json on port 7777 with the browser opened", () => {
+  it("defaults to the board of the folder on port 7777 with the browser opened", () => {
     expect.hasAssertions();
     expect(parseArguments([])).toStrictEqual({
-      fileName: "planboard.json",
+      fileName: undefined,
       help: false,
       noOpen: false,
       port: 7777,
@@ -222,6 +222,17 @@ describe(runPlanboardCli, () => {
     const second = await runCliOnFreePort(cwd, "--no-open");
 
     expect(second.stdout()).not.toContain("created ");
+  });
+
+  it("serves a board of the former name instead of making a second one", async () => {
+    expect.hasAssertions();
+
+    const cwd = await temporaryDirectory();
+    await writeSmallBoard(cwd, "gameplan.json");
+    const run = await runCliOnFreePort(cwd, "--no-open");
+
+    expect(run.stdout()).toContain(path.join(cwd, "gameplan.json"));
+    await expect(readdir(cwd)).resolves.not.toContain("planboard.json");
   });
 
   it("leaves a board deleted while the server runs deleted", async () => {

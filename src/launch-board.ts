@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
 
+import { boardPathFor } from "./board-file.js";
 import { StartupError } from "./ports.js";
 import { firstReadableBoard } from "./project-list.js";
-import { resolveBoardPath } from "./store.js";
 
 // A path that is missing or cannot be looked at is left to the board code, as before.
 const isFolder = async (target: string): Promise<boolean> => {
@@ -26,7 +26,7 @@ const isLink = async (target: string): Promise<boolean> => {
 
 interface Launch {
   readonly cwd: string;
-  readonly fileName: string;
+  readonly fileName: string | undefined;
   /**
   True for a start on the list of projects instead of on the board of a folder.
   */
@@ -37,7 +37,7 @@ interface Launch {
 // The board to start with. With --projects that is any one on the list: the page opens on the
 // overview, which leads to all of them.
 const boardToStart = async ({ cwd, fileName, projects, registryPath }: Launch): Promise<string> => {
-  if (!projects) return resolveBoardPath(cwd, fileName);
+  if (!projects) return boardPathFor(cwd, fileName);
   const listed = await firstReadableBoard(registryPath);
   if (listed === undefined) {
     throw new StartupError("no projects on the list yet; start planboard in a project's folder");

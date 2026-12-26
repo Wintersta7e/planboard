@@ -12,7 +12,8 @@ planboard --projects          # the overview of all your projects, from anywhere
 ```
 
 The default data file is `./planboard.json`. Commit it with the project, diff it, or edit it by
-hand. The data file belongs to the user's project, not this repository.
+hand. The data file belongs to the user's project, not this repository. A folder whose board is named
+`gameplan.json`, from before the tool was renamed, keeps using that one; rename the file whenever you like.
 
 An open page follows the file: a change another tab, an editor or a script writes to it shows up within
 a couple of seconds. An unsaved edit, an open dialog, a drag or the caret in a number cell holds that

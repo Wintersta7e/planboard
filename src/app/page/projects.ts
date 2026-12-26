@@ -119,8 +119,8 @@ async function openProject(id: string): Promise<void> {
 // Removes the bookmark, not the board. Saying so plainly matters: this list is the only place
 // the tool looks like it owns your projects, and it does not.
 async function removeProject(project: Readonly<ProjectOverview>): Promise<void> {
-  // The picker opens the planboard.json of a folder; a board of another name needs the command.
-  const back = /[\/\\]planboard\.json$/iv.test(project.path)
+  // The picker opens the board of a folder by either of its names; a board of another name needs the command.
+  const back = /[\/\\](?:gameplan|planboard)\.json$/iv.test(project.path)
     ? "by picking that folder again"
     : "by starting planboard with --file and that path";
   const text = project.missing

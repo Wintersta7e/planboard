@@ -1,13 +1,13 @@
 // The default export is the live process object; a namespace import's properties are read-only,
 // and the entry sets process.exitCode.
 import process from "node:process";
+import { boardPathFor } from "./board-file.js";
 
 import { BOARD_COMMANDS, CommandError, runBoardCommand } from "./board-commands.js";
 import { DEFAULT_PORT, MAX_PORT, StartupError } from "./ports.js";
 import { registerProject } from "./projects.js";
 import { errorMessage, startPlanboard } from "./start.js";
 import type { ParsedArguments, PlanboardCliResult, RunPlanboardCliOptions } from "./start.js";
-import { resolveBoardPath } from "./store.js";
 
 /**
 A rejected command line. Reported on stderr with an exit code, never as a stack trace.
@@ -16,13 +16,12 @@ class UsageError extends Error {
   public override name = "UsageError";
 }
 
-const DEFAULT_FILE = "planboard.json";
-
 const usage = `planboard -- a local planning board for your projects.
 
 Zero dependencies. Reads and writes ONE file: ./planboard.json in whatever
 directory you launch it from. That file is the whole database -- commit it with
-the project, diff it, edit it by hand if you like.
+the project, diff it, edit it by hand if you like. A folder that has a board named
+gameplan.json, the name before, keeps using that one.
 
 Table, board, day, relations and graph are all views over the same sheets. Each
 one appears when a sheet's shape can support it.
@@ -99,7 +98,7 @@ const readFlag = (argv: readonly string[], index: number): FlagRead => {
 
 const parseArguments = (argv: readonly string[]): ParsedArguments => {
   let parsed: ParsedArguments = {
-    fileName: DEFAULT_FILE,
+    fileName: undefined,
     help: false,
     noOpen: false,
     port: DEFAULT_PORT,
@@ -121,7 +120,7 @@ const parseArguments = (argv: readonly string[]): ParsedArguments => {
 };
 
 interface BoardLine {
-  readonly fileName: string;
+  readonly fileName: string | undefined;
   readonly under: string | undefined;
   readonly words: readonly string[];
 }
@@ -135,7 +134,7 @@ const flagValue = (argv: readonly string[], flag: string): string | undefined =>
 
 // `add Tasks "Task=..." --file plan.json`: the flags may stand anywhere among the words.
 const readBoardLine = (argv: readonly string[]): BoardLine => {
-  const fileName = flagValue(argv, "--file") ?? DEFAULT_FILE;
+  const fileName = flagValue(argv, "--file");
   const under = flagValue(argv, "--under");
   const words = argv.filter(
     (word, index) => !BOARD_FLAGS.has(word) && !BOARD_FLAGS.has(argv[index - 1]),
@@ -166,7 +165,7 @@ const runOnBoard = async (options: RunPlanboardCliOptions): Promise<string | und
   if (name === undefined || !COMMANDS.has(name)) return undefined;
   if (rest.includes("--help") || rest.includes("-h")) return usage;
   const { fileName, under, words } = readBoardLine(rest);
-  const filePath = resolveBoardPath(cwd, fileName);
+  const filePath = await boardPathFor(cwd, fileName);
   if (name !== TRACK) return runBoardCommand(filePath, { name, under, words });
   if (under !== undefined || words.length > 0) throw new UsageError("track takes only --file");
   return track(filePath, registryPath);

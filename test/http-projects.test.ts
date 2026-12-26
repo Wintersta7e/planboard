@@ -5,8 +5,9 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { projectIdForPath, registerProject } from "../src/projects.js";
 import { formatJson } from "../src/store.js";
+import { defaultTemplate } from "../src/template.js";
 import type { ProjectEntry, ProjectListResponse } from "../src/types.js";
-import { BOARD_FILE, captureStderr, isWindows } from "./helpers.js";
+import { BOARD_FILE, captureStderr, FORMER_BOARD_FILE, isWindows } from "./helpers.js";
 import {
   deleteProject,
   putActiveProject,
@@ -321,6 +322,21 @@ describe("/api/projects via POST", () => {
       path: boardPath,
     });
     await expect(readFile(boardPath)).resolves.toStrictEqual(before);
+  });
+
+  it("registers a board of the former name instead of making a second one", async () => {
+    expect.hasAssertions();
+
+    const { dir, url } = await startServer();
+    const projectDirectory = path.join(dir, "Old Name");
+    const boardPath = path.join(projectDirectory, FORMER_BOARD_FILE);
+    await mkdir(projectDirectory);
+    await writeFile(boardPath, formatJson(defaultTemplate("Old Name")), "utf8");
+
+    const body = await readCreated(await postProject(url, projectDirectory));
+
+    expect(body).toMatchObject({ created: false, path: boardPath });
+    await expect(readdir(projectDirectory)).resolves.toStrictEqual([FORMER_BOARD_FILE]);
   });
 
   // Its board could only ever answer that a directory cannot be read.
