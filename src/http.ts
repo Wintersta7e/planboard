@@ -77,6 +77,8 @@ const send = (
   response.end(body);
 };
 
+const PROJECT_HEADER = "Gameplan-Project";
+
 const sendJsonError = (response: ServerResponse, code: number, message: string): void => {
   send(
     response,
@@ -507,10 +509,15 @@ const sendProjectList = async ({ response, state }: RouteContext): Promise<void>
   );
 };
 
-const readData: RouteHandler = async ({ response, state }) => {
+// The page asks again every few seconds with the revision it holds, so an unchanged board answers
+// without its bytes. The project is named because all tabs share one active board: a tab opened on
+// another project must not take this one for a newer revision of its own.
+const readData: RouteHandler = async ({ request, response, state }) => {
+  // Taken once: another tab can switch the project while the file is being read.
+  const { filePath } = state.active;
   let board: Awaited<ReturnType<typeof readBoardText>>;
   try {
-    board = await readBoardText(state.active.filePath);
+    board = await readBoardText(filePath);
   } catch (error) {
     if (error instanceof MissingBoardError) {
       sendJsonError(response, 404, error.message);
@@ -524,7 +531,18 @@ const readData: RouteHandler = async ({ response, state }) => {
     sendJsonError(response, 422, error.message);
     return;
   }
-  send(response, 200, "application/json", board.text, { ETag: board.etag });
+  const headers = {
+    ETag: board.etag,
+    [PROJECT_HEADER]: projectIdForPath(filePath),
+  };
+  const isUnchanged = request.headers["if-none-match"] === board.etag;
+  send(
+    response,
+    isUnchanged ? 304 : 200,
+    "application/json",
+    isUnchanged ? "" : board.text,
+    headers,
+  );
 };
 
 // If-Match is optional so scripts that PUT a board keep working; the page always sends it. The

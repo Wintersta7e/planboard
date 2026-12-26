@@ -128,6 +128,8 @@ interface AppState {
   dirty: boolean; // an edit has not reached the server yet
   edits: number; // how many edits were made -- see put
   etag: string | undefined; // the revision of the board file this page last read or wrote
+  boardOf: string; // the project that board file belongs to -- see refresh
+  refreshing: boolean; // a look for a newer board is on its way
   stale: boolean; // the board file changed elsewhere, so this page no longer saves
   saving: Promise<void>; // the latest save; the next one waits for it -- see flush
   pickPath: string; // the folder the picker shows -- see browseTo
@@ -156,6 +158,8 @@ const state: AppState = {
   dirty: false,
   edits: 0,
   etag: undefined,
+  boardOf: "",
+  refreshing: false,
   stale: false,
   saving: Promise.resolve(),
   pickPath: "",
@@ -456,6 +460,13 @@ addEventListener("beforeunload", (event) => {
   if (state.dirty) event.preventDefault();
 });
 
+// Makes this the board in memory. The open sheet stays open if the board still has it.
+function holdBoard(board: GameplanFile): void {
+  if (board.sheets.every((s) => s.id !== state.sheetId))
+    state.sheetId = present(board.sheets[0]).id;
+  state.DB = board;
+}
+
 // Undo is a ring of whole-document snapshots. Cheap at this scale and it cannot get out
 // of step with the model the way a per-field journal can.
 function snapshot(): void {
@@ -473,10 +484,7 @@ function mutate(change: () => void): void {
 function undo(): void {
   const previous = undoStack.pop();
   if (!previous) return;
-  const board = fromJson("board", JSON.parse(previous));
-  state.DB = board;
-  if (board.sheets.every((s) => s.id !== state.sheetId))
-    state.sheetId = present(board.sheets[0]).id;
+  holdBoard(fromJson("board", JSON.parse(previous)));
   state.sel = undefined;
   save();
   render();
@@ -2551,10 +2559,71 @@ async function loadData(): Promise<void> {
   }
   const board = fromJson("board", await response.json());
   state.loadError = undefined;
-  state.DB = board;
+  holdBoard(board);
   state.etag = response.headers.get("ETag") ?? undefined;
-  if (board.sheets.every((s) => s.id !== state.sheetId))
-    state.sheetId = present(board.sheets[0]).id;
+  state.boardOf = response.headers.get(PROJECT_HEADER) ?? "";
+}
+
+/* ---- live refresh ----
+   The board file is also written by other tabs, editors and scripts. An idle page looks for a
+   newer revision and shows it; a page with work in hand waits until that is saved or put down. */
+const PROJECT_HEADER = "Gameplan-Project";
+const REFRESH_MS = 2000;
+
+// Whether swapping the board now would pull it out from under the user. A dialog and a drag hold
+// objects of the board they began on. A table cell gets its caret back after a redraw; any other
+// field would not, so it is waited for while the window is in use.
+function isBusy(): boolean {
+  const isMidEdit = !state.DB || state.dirty || state.stale || state.dragId !== undefined;
+  if (isMidEdit || document.querySelector("dialog[open]")) return true;
+  const isInField = document.activeElement?.matches("input, select, textarea") === true;
+  return isInField && !typingAt() && document.hasFocus();
+}
+
+const isAtRevision = (etag: string): boolean => state.etag === etag;
+
+// The board file if it no longer holds this revision. Nothing when it does, when it cannot be read
+// just now, or when the server is away: the page keeps its board, and the next save tells.
+async function fetchNewer(etag: string): Promise<Response | undefined> {
+  try {
+    const response = await fetch("/api/data", { headers: { "If-None-Match": etag } });
+    return response.ok ? response : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function takeNewerBoard(): Promise<void> {
+  const { boardOf, etag } = state;
+  if (etag === undefined || isBusy()) return;
+  const response = await fetchNewer(etag);
+  if (response?.headers.get(PROJECT_HEADER) !== boardOf) return;
+  const board = fromJson("board", await response.json());
+  // Work may have begun, or a save finished, while the answer was on its way.
+  if (!isAtRevision(etag) || isBusy()) return;
+  const typing = typingAt();
+  // Leaving the field commits it to the board it was typed into, which can itself start a save.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (isBusy()) return;
+  holdBoard(board);
+  state.etag = response.headers.get("ETag") ?? undefined;
+  // A snapshot is a whole board, so undoing past this point would erase what was just taken in.
+  undoStack.length = 0;
+  state.sel = undefined;
+  state.selAnchor = undefined;
+  setStatus("updated from disk");
+  render();
+  resumeTyping(typing);
+}
+
+async function refresh(): Promise<void> {
+  if (state.refreshing) return;
+  state.refreshing = true;
+  try {
+    await takeNewerBoard();
+  } finally {
+    state.refreshing = false;
+  }
 }
 
 async function switchProject(id: string): Promise<void> {
@@ -2930,4 +2999,6 @@ addEventListener("keydown", (event) => {
 void (async () => {
   await Promise.all([loadData(), loadProjects()]);
   render();
+  setInterval(() => void refresh(), REFRESH_MS);
+  addEventListener("focus", () => void refresh());
 })();

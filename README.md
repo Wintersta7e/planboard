@@ -13,6 +13,10 @@ gameplan --no-open
 The default data file is `./gameplan.json`. Commit it with the game project, diff it, or edit it by
 hand. The data file belongs to the user's game project, not this repository.
 
+An open page follows the file: a change another tab, an editor or a script writes to it shows up within
+a couple of seconds. An unsaved edit, an open dialog or a drag holds that back until it is finished, and
+a save never overwrites a newer file. Taking in a newer file clears the undo history.
+
 ## Views
 
 A sheet is a table, a column is typed, a row is a bag of cell values. Every view is a projection

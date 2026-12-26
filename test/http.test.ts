@@ -885,6 +885,36 @@ describe("board revisions via ETag and If-Match", () => {
     expect(response.headers.get("etag")).toBe(etagOf(filePath, await readFile(filePath)));
   });
 
+  it("answers 304 without the board while If-None-Match names the current bytes", async () => {
+    expect.hasAssertions();
+
+    const { filePath, url } = await startServerWithBoard();
+    const etag = await readEtag(url);
+
+    const same = await fetch(`${url}/api/data`, { headers: { "If-None-Match": etag } });
+
+    expect(same.status).toBe(304);
+    expect(same.headers.get("etag")).toBe(etag);
+    expect(same.headers.get("gameplan-project")).toBe(projectIdForPath(filePath));
+    await expect(same.text()).resolves.toBe("");
+  });
+
+  it("answers the board once If-None-Match names bytes it no longer holds", async () => {
+    expect.hasAssertions();
+
+    const { filePath, url } = await startServerWithBoard();
+    const etag = await readEtag(url);
+    const edited = '{"sheets":[],"edited":"by hand"}';
+    await writeFile(filePath, edited, "utf8");
+
+    const newer = await fetch(`${url}/api/data`, { headers: { "If-None-Match": etag } });
+
+    expect(newer.status).toBe(200);
+    expect(newer.headers.get("etag")).toBe(etagOf(filePath, edited));
+    expect(newer.headers.get("gameplan-project")).toBe(projectIdForPath(filePath));
+    await expect(newer.text()).resolves.toBe(edited);
+  });
+
   it("writes when If-Match names the current bytes, and tags the reply with the new ones", async () => {
     expect.hasAssertions();
 
