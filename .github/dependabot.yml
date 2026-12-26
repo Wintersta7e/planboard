@@ -23,6 +23,10 @@ updates:
           - minor
           - patch
     ignore:
+      # The types of the oldest Node the tool runs on. Raise them together with "engines".
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
       # typescript-eslint 8 allows only TypeScript below 6.1. Remove this once it allows 7.
       - dependency-name: typescript
         versions:
