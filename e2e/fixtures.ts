@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { test as base, expect, type Page } from "@playwright/test";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 
-import type { GameplanFile, Row } from "../src/types.js";
+import type { Column, GameplanFile, Row, Sheet } from "../src/types.js";
 
 /**
 One test's own server: its address, the board file it serves, and that file's bytes.
@@ -180,6 +180,55 @@ export const seedRows = async (board: Board, rows: Record<string, Row[]>): Promi
   for (const sheet of data.sheets) sheet.rows = rows[sheet.id] ?? [];
   await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
 };
+
+/**
+Columns and a sheet by name alone: each one's id is its name in lower case.
+*/
+export const text = (name: string): Column => ({ id: name.toLowerCase(), name, type: "text" });
+export const number = (name: string): Column => ({ ...text(name), type: "number" });
+export const select = (name: string, ...options: string[]): Column => ({
+  ...text(name),
+  options,
+  type: "select",
+});
+export const link = (name: string, target: string): Column => ({
+  ...text(name),
+  ref: target,
+  type: "ref",
+});
+export const sheetOf = (name: string, columns: Column[], rows: Row[] = []): Sheet => ({
+  columns,
+  id: name.toLowerCase(),
+  name,
+  rows,
+});
+
+/**
+Replaces the whole board file with these sheets, as another program would.
+*/
+export const writeSheets = async (board: Board, ...sheets: Sheet[]): Promise<void> => {
+  const data: GameplanFile = { project: "test", sheets, version: 1 };
+  await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
+};
+
+/**
+The input, list or box of one table cell.
+*/
+export const field = (page: Page, rowId: string, colId: string): Locator =>
+  page
+    .locator(`#main tbody tr[data-row-id="${rowId}"] td[data-col-id="${colId}"]`)
+    .locator("input, select, textarea");
+
+/**
+Lets the page run what it put off until after the input event at hand.
+*/
+export const settled = (page: Page): Promise<void> =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      }),
+  );
 
 /**
 Waits until the page's debounced save has reached the server.

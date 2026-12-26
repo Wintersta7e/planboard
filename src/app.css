@@ -94,6 +94,13 @@ body {
   flex-direction: column;
 }
 
+/* These views grow with their content instead of scrolling inside the window. The body has to
+   grow with them: the header sticks only as far as the body reaches. */
+body:has(#dash, #day, #cast) {
+  height: auto;
+  min-height: 100%;
+}
+
 button,
 input,
 select,
@@ -201,6 +208,9 @@ header {
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--bg2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -308,7 +318,7 @@ header {
   color: var(--danger);
 }
 
-@media (width <= 640px) {
+@media (width <= 860px) {
   header {
     flex-wrap: wrap;
     gap: 8px;
@@ -322,8 +332,6 @@ header {
 
   .projchip {
     max-width: 96px;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   #search {
@@ -438,9 +446,18 @@ header {
 main {
   flex: 1;
   padding: 0 20px 20px;
-  min-height: 0;
+
+  /* Room for a few rows even in a low window, which then scrolls as a whole. */
+  min-height: 280px;
   display: flex;
   flex-direction: column;
+}
+
+/* The buttons around the table wrap onto more lines here. */
+@media (width <= 640px) {
+  main {
+    min-height: 380px;
+  }
 }
 
 .panel {
@@ -964,7 +981,9 @@ td.rowactions {
   gap: 14px;
   overflow-x: auto;
   padding-bottom: 8px;
-  align-items: flex-start;
+
+  /* Every column reaches the bottom, so a card can be dropped below the last one of a short one. */
+  align-items: stretch;
   flex: 1;
 }
 
@@ -997,6 +1016,8 @@ td.rowactions {
 }
 
 .bhead .label {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
   font-size: 13px;
 }
@@ -1609,7 +1630,7 @@ td.rowactions {
 
 .lists {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -1697,7 +1718,8 @@ dialog h3 {
   font-weight: 600;
 }
 
-dialog label {
+dialog label,
+dialog .field {
   display: block;
   font-size: 11px;
   color: var(--muted);

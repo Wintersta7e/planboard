@@ -14,8 +14,9 @@ The default data file is `./gameplan.json`. Commit it with the game project, dif
 hand. The data file belongs to the user's game project, not this repository.
 
 An open page follows the file: a change another tab, an editor or a script writes to it shows up within
-a couple of seconds. An unsaved edit, an open dialog or a drag holds that back until it is finished, and
-a save never overwrites a newer file. Taking in a newer file clears the undo history.
+a couple of seconds. An unsaved edit, an open dialog, a drag or the caret in a number cell holds that
+back until it is finished, and a save never overwrites a newer file. Taking in a newer file clears the
+undo history.
 
 ## Views
 
@@ -26,14 +27,15 @@ over that, and each one appears only when the sheet's shape can support it:
 | ------------- | ----------------------------------------------------------------------- |
 | **table**     | always — inline edit, sort, filter, multi-select and bulk edit          |
 | **board**     | always — kanban grouped by the sheet's `select` column; drag to restate |
-| **day**       | a weekday/weekend-like `select` plus 3+ text columns (a schedule)       |
+| **day**       | a weekday/weekend-like `select` plus 3+ text columns besides the name   |
 | **relations** | 3+ `select` columns (an aspect-rich sheet, e.g. characters)             |
 | **graph**     | a `ref` column pointing at its own sheet (e.g. Features "Blocked by")   |
 
 Cell types are `text`, `select`, `number`, `check` and `ref`. A `ref` cell is a **loose link**: it
 stores the target row's primary text, not a foreign key. Links render as chips you can jump through,
 show a health dot when the row they point at is not done, and produce backlink badges on the target.
-Renaming a target leaves a visibly dangling link rather than corrupting the file.
+Renaming a row in the page renames the links to it, unless another row still has the old name. A name
+changed directly in the file leaves a visibly dangling link.
 
 In table view, use the `+` action at the end of a row to add a nested sub-row. Sub-rows can nest to
 any depth, and the chevron beside a parent expands or hides its branch without removing any data.
@@ -60,8 +62,8 @@ in the only state `gameplan` keeps on your machine:
 It is a bookmark list of paths, nothing more — deleting it loses no plan.
 
 Removing a project from the switcher forgets the bookmark and nothing else: its `gameplan.json`
-stays exactly where it is, and you can add it back by picking that folder again. Nothing in the UI
-deletes a board. The project you currently have open cannot be removed — switch away from it first.
+stays exactly where it is, and you can add it back by picking that folder again, or, for a board with
+another file name, by starting with `--file`. Nothing in the UI deletes a board. The project you currently have open cannot be removed — switch away from it first.
 
 **New project** opens a folder picker. A browser is not allowed to tell a page where a folder
 actually lives (both `showDirectoryPicker()` and `webkitdirectory` withhold the real path), so the

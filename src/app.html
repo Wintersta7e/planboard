@@ -35,10 +35,10 @@
         >Name
         <input id="colName" type="text" />
       </label>
-      <label
-        >Type
-        <div class="types" id="colTypes"></div>
-      </label>
+      <div class="field">
+        Type
+        <div class="types" id="colTypes" role="group" aria-label="Type"></div>
+      </div>
       <label id="colOptWrap"
         >Options (comma separated)
         <input id="colOpts" type="text" placeholder="todo, doing, done" />
@@ -47,8 +47,8 @@
         >Links to sheet
         <select id="colRef"></select>
         <span class="hint"
-          >Cells become click-through chips to that sheet's first column. Matched by text, so
-          renaming the target leaves a dangling link rather than breaking the file.</span
+          >Cells become click-through chips to that sheet's first column. Matched by text: renaming
+          the target renames its links, unless another row has the same name.</span
         >
       </label>
       <div class="actions">
