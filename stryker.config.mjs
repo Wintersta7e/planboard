@@ -1,9 +1,13 @@
 import os from "node:os";
+import process from "node:process";
 
 export default {
   checkers: ["typescript"],
-  // Half the machine: the run is long, and the computer stays usable while it goes.
-  concurrency: Math.max(1, Math.floor(os.availableParallelism() / 2)),
+  // The run is long. At home it takes half the machine, so the computer stays usable; the computer
+  // CI rents has nothing else to do.
+  concurrency: process.env.CI
+    ? os.availableParallelism()
+    : Math.max(1, Math.floor(os.availableParallelism() / 2)),
   ignorePatterns: [
     "coverage",
     "dist",
