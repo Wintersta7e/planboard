@@ -371,6 +371,37 @@ describe("a command that cannot be carried out", () => {
     await expect(read()).resolves.toBe(before);
   });
 
+  it("prints no control character a board brings along", async () => {
+    expect.hasAssertions();
+
+    const bad = "\u{1B}[2J\u{9B}1m\u{7F}\nx";
+    const columns = [
+      { id: "a", name: `A${bad}`, type: "text" },
+      { id: "b", name: "B", options: [bad], type: "select" },
+    ];
+    const rows = [{ a: bad, b: bad, id: `r${bad}` }];
+    const { run } = await openBoard({ sheets: [{ columns, id: `s${bad}`, name: "S", rows }] });
+    const broken = await openBoard({ sheets: [{ id: "x", name: bad }] });
+    const attempts = await Promise.allSettled([
+      run("list"),
+      run("list", "S"),
+      run("list", "nope"),
+      run("list", "S", "nope=1"),
+      run("set", "S", `r${bad}`, "B=nope"),
+      broken.run("list"),
+    ]);
+    const printed = attempts.map((attempt) =>
+      attempt.status === "fulfilled" ? attempt.value : String(attempt.reason),
+    );
+
+    expect(printed.map((text) => text.replaceAll("\n", ""))).not.toContainEqual(
+      expect.stringMatching(/\p{Cc}/v),
+    );
+    expect(printed.map((text) => text.trimEnd().split("\n").length)).toStrictEqual([
+      1, 3, 1, 1, 1, 1,
+    ]);
+  });
+
   it("passes on a file that is no board at all", async () => {
     expect.hasAssertions();
 

@@ -13,6 +13,19 @@ import {
 import type { BoardRead } from "./store.js";
 import type { CellType, Column, GameplanFile, Row, Sheet } from "./types.js";
 
+const HEX = 16;
+const ESCAPE_DIGITS = 4;
+
+const escapeControl = (control: string): string => {
+  const digits = (control.codePointAt(0) ?? 0).toString(HEX).padStart(ESCAPE_DIGITS, "0");
+  return String.raw`\u` + digits;
+};
+
+// A board can come from anywhere, and a terminal obeys the control characters it is sent. Only the
+// line breaks of the report itself get through.
+const escapeControls = (text: string): string =>
+  text.replaceAll(/[\p{Cc}--\n]/gv, (control) => escapeControl(control));
+
 /**
 A command that cannot be carried out. The message says what would have worked, and is the whole
 report; nothing was written.
@@ -20,6 +33,9 @@ report; nothing was written.
 class CommandError extends Error {
   public override name = "CommandError";
 }
+
+const refusal = (message: string, options?: Readonly<ErrorOptions>): CommandError =>
+  new CommandError(escapeControls(message.replaceAll("\n", String.raw`\n`)), options);
 
 /**
 What to do with the open board: the text to print. A command that changes the board edits it in
@@ -51,14 +67,20 @@ interface Assignment {
 const isSameWord = (value: Cell, word: string): boolean =>
   linkText(value).trim().toLowerCase() === word.trim().toLowerCase();
 
-const listed = (names: readonly Cell[]): string => names.map((name) => linkText(name)).join(", ");
+// Quoted when it would not stay on its line.
+const showValue = (value: Cell): string => {
+  const text = linkText(value);
+  return /\p{Cc}/v.test(text) ? JSON.stringify(text) : text;
+};
+
+const listed = (names: readonly Cell[]): string => names.map((name) => showValue(name)).join(", ");
 
 const sheetNamed = ({ sheets }: GameplanFile, word: string): Sheet => {
   const found =
     sheets.find((sheet) => sheet.id === word) ??
     sheets.find((sheet) => isSameWord(sheet.name, word));
   if (found === undefined) {
-    throw new CommandError(
+    throw refusal(
       `no sheet "${word}"; the sheets are: ${listed(sheets.map((sheet) => sheet.name))}`,
     );
   }
@@ -71,7 +93,7 @@ const columnNamed = ({ columns, name }: Sheet, word: string): Column => {
     columns.find((column) => isSameWord(column.name, word)) ??
     columns.find((column) => column.id === word);
   if (found === undefined) {
-    throw new CommandError(
+    throw refusal(
       `no column "${word}" in ${name}; the columns are: ${listed(columns.map((column) => column.name))}`,
     );
   }
@@ -82,7 +104,7 @@ const columnNamed = ({ columns, name }: Sheet, word: string): Column => {
 const nameColumn = (sheet: Sheet): Column => {
   const column = primaryText(sheet);
   if (column === undefined) {
-    throw new CommandError(`${sheet.name} has no columns`);
+    throw refusal(`${sheet.name} has no columns`);
   }
 
   return column;
@@ -95,14 +117,12 @@ const rowNamed = (sheet: Sheet, word: string): Row => {
   const [first, ...others] =
     byId === undefined ? sheet.rows.filter((row) => isSameWord(row[id], word)) : [byId];
   if (first === undefined) {
-    throw new CommandError(`no row "${word}" in ${sheet.name}; name it by its id or its full name`);
+    throw refusal(`no row "${word}" in ${sheet.name}; name it by its id or its full name`);
   }
 
   if (others.length > 0) {
     const ids = listed([first, ...others].map((row) => row.id));
-    throw new CommandError(
-      `more than one row in ${sheet.name} is called "${word}"; use an id: ${ids}`,
-    );
+    throw refusal(`more than one row in ${sheet.name} is called "${word}"; use an id: ${ids}`);
   }
 
   return first;
@@ -116,7 +136,7 @@ const CHECKS = new Map([
 ]);
 
 const refuse = ({ name }: Column, word: string, wanted: string): never => {
-  throw new CommandError(`${name} cannot be "${word}"; it takes ${wanted}`);
+  throw refusal(`${name} cannot be "${word}"; it takes ${wanted}`);
 };
 
 // What each kind of cell holds for the text given, as the page would store it.
@@ -130,7 +150,7 @@ const CELL_READERS: Readonly<
   // Stored as the row's name, so an id given here ends up as the link the page understands.
   ref: (word, column, board) => {
     const target = board.sheets.find((sheet) => sheet.id === column.ref);
-    if (target === undefined) throw new CommandError(`${column.name} has no sheet to link to`);
+    if (target === undefined) throw refusal(`${column.name} has no sheet to link to`);
     return linkText(rowNamed(target, word)[nameColumn(target).id]);
   },
   select: (word, column) => {
@@ -146,7 +166,7 @@ const CELL_READERS: Readonly<
 const readAssignment = ({ board, sheet }: Target, word: string): Assignment => {
   const at = word.indexOf("=");
   if (at < 1) {
-    throw new CommandError(`"${word}" is not Column=value`);
+    throw refusal(`"${word}" is not Column=value`);
   }
 
   const isNegated = word[at - 1] === "!";
@@ -160,41 +180,40 @@ const readAssignment = ({ board, sheet }: Target, word: string): Assignment => {
 const readChanges = (target: Target, words: readonly string[]): Assignment[] => {
   const changes = words.map((word) => readAssignment(target, word));
   if (changes.some(({ isNegated }) => isNegated)) {
-    throw new CommandError("!= only filters a list");
+    throw refusal("!= only filters a list");
   }
 
   const { id, name } = nameColumn(target.sheet);
   if (changes.some(({ column, value }) => column.id === id && linkText(value).trim() === "")) {
-    throw new CommandError(`${name} names the row and cannot be empty`);
+    throw refusal(`${name} names the row and cannot be empty`);
   }
 
   return changes;
 };
 
-const showValue = (value: Cell): string => {
-  const text = linkText(value);
-  return text.includes("\n") ? JSON.stringify(text) : text;
-};
-
 const showName = (sheet: Sheet, row: Row): string =>
-  `${row.id}  ${showValue(row[nameColumn(sheet).id])}`;
+  `${showValue(row.id)}  ${showValue(row[nameColumn(sheet).id])}`;
 
 // One row: its id and name, then every other cell that holds something, as it would be typed.
 const showRow = (sheet: Sheet, row: Row, depth = 0): string => {
   const naming = nameColumn(sheet);
   const cells = sheet.columns
     .filter((column) => column !== naming && linkText(row[column.id]) !== "")
-    .map((column) => `${column.name}=${showValue(row[column.id])}`);
+    .map((column) => `${showValue(column.name)}=${showValue(row[column.id])}`);
   const indent = "  ".repeat(depth);
   const head = `${indent}${showName(sheet, row)}\n`;
   return cells.length === 0 ? head : `${head}${indent}    ${cells.join("  ")}\n`;
 };
 
 const showColumn = ({ sheets }: GameplanFile, { name, options, ref, type }: Column): string => {
-  if (type === "select") return `${name} (${(options ?? []).join(" | ")})`;
-  if (type !== "ref") return `${name} (${type})`;
+  const title = showValue(name);
+  if (type === "select") {
+    return `${title} (${(options ?? []).map((option) => showValue(option)).join(" | ")})`;
+  }
+
+  if (type !== "ref") return `${title} (${type})`;
   const target = sheets.find((sheet) => sheet.id === ref);
-  return `${name} (a row of ${target?.name ?? "a sheet that is gone"})`;
+  return `${title} (a row of ${target === undefined ? "a sheet that is gone" : showValue(target.name)})`;
 };
 
 const isMatch = (row: Row, { column, isNegated, value }: Assignment): boolean => {
@@ -203,7 +222,12 @@ const isMatch = (row: Row, { column, isNegated, value }: Assignment): boolean =>
 };
 
 const listSheets = ({ sheets }: GameplanFile): string =>
-  sheets.map(({ id, name, rows }) => `${id}  ${name}  rows: ${String(rows.length)}\n`).join("");
+  sheets
+    .map(
+      ({ id, name, rows }) =>
+        `${showValue(id)}  ${showValue(name)}  rows: ${String(rows.length)}\n`,
+    )
+    .join("");
 
 const listRows = (target: Target, words: readonly string[]): string => {
   const { board, sheet } = target;
@@ -253,7 +277,7 @@ const add =
     const changes = readChanges({ board, sheet }, rest);
     const naming = nameColumn(sheet);
     if (changes.every(({ column }) => column !== naming)) {
-      throw new CommandError(`a new row needs a name: "${naming.name}=..."`);
+      throw refusal(`a new row needs a name: "${naming.name}=..."`);
     }
 
     const row: Row = { id: uid() };
@@ -271,20 +295,20 @@ const set =
     const row = rowNamed(sheet, word);
     const changes = readChanges({ board, sheet }, rest);
     if (changes.length === 0) {
-      throw new CommandError("nothing to set; give at least one Column=value");
+      throw refusal("nothing to set; give at least one Column=value");
     }
 
     const col = nameColumn(sheet);
     const from = row[col.id];
     for (const { column, value } of changes) row[column.id] = value;
     const left = settleRename(board.sheets, { col, from, row, sheet });
-    const note = `links left at "${linkText(from)}", as another row has that name: ${String(left)}\n`;
+    const note = `links left at "${showValue(from)}", as another row has that name: ${String(left)}\n`;
     return left === 0 ? showRow(sheet, row) : `${showRow(sheet, row)}${note}`;
   };
 
 function assertBoard(data: unknown): asserts data is GameplanFile {
   const problem = boardProblem(data);
-  if (problem !== undefined) throw new CommandError(`board file is not valid: ${problem}`);
+  if (problem !== undefined) throw refusal(`board file is not valid: ${problem}`);
 }
 
 const readText = async (filePath: string): Promise<BoardRead> => {
@@ -292,7 +316,7 @@ const readText = async (filePath: string): Promise<BoardRead> => {
     return await readBoardText(filePath);
   } catch (error) {
     if (!(error instanceof MissingBoardError)) throw error;
-    throw new CommandError(
+    throw refusal(
       `no board at ${filePath}; name one with --file, or start gameplan there to create it`,
       { cause: error },
     );
@@ -330,6 +354,11 @@ const change = async (
 
 const BOARD_COMMANDS: ReadonlySet<string> = new Set(["add", "list", "set"]);
 
+const show = async (filePath: string, words: readonly string[]): Promise<string> => {
+  const { board } = await readBoard(filePath);
+  return list(words)(board);
+};
+
 /**
 Runs one command on the board file and returns what to print. No server is needed, and one that is
 running shows the change like any other edit of the file.
@@ -337,15 +366,12 @@ running shows the change like any other edit of the file.
 const runBoardCommand = async (filePath: string, line: CommandLine): Promise<string> => {
   const { name, under, words } = line;
   if (under !== undefined && name !== "add") {
-    throw new CommandError("--under goes with add");
+    throw refusal("--under goes with add");
   }
 
-  if (name === "list") {
-    const { board } = await readBoard(filePath);
-    return list(words)(board);
-  }
-
-  return change(filePath, name === "add" ? add(words, under) : set(words));
+  const command = name === "add" ? add(words, under) : set(words);
+  const report = name === "list" ? await show(filePath, words) : await change(filePath, command);
+  return escapeControls(report);
 };
 
 export { BOARD_COMMANDS, CommandError, runBoardCommand };
