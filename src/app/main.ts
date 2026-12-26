@@ -12,12 +12,13 @@ import type {
 } from "../types.js";
 import { uid } from "./ids.js";
 import { boardProblem, repairRowIds } from "./intake.js";
+import { isNamedElsewhere, linksTo, linkText, primaryText, settleRename } from "./links.js";
+import type { Cell, Rename } from "./links.js";
 import { makeColumn, makeSheet, starterColumns } from "./parts.js";
 import { collectRowFamilyIds, flattenTreeRows } from "./tree.js";
 import type { VisibleTreeRow } from "./tree.js";
 
 // ================= types =================
-type Cell = Row[string];
 type ViewId = "table" | "board" | "day" | "cast" | "graph";
 type CapKey = "day" | "relations" | "graph";
 // The overview starts from an empty list, before the server has named the open project.
@@ -77,14 +78,6 @@ interface PaletteItem {
   readonly label: string;
   readonly hint: string;
   readonly run: () => void;
-}
-
-// A row being renamed in a cell that still has the caret, and the name its links carry.
-interface Rename {
-  readonly sheet: Sheet;
-  readonly col: Column;
-  readonly row: Row;
-  readonly from: Cell;
 }
 
 // One cell of the table. The first column has a placeholder; the naming one carries the tree, the
@@ -378,13 +371,6 @@ const stateCol = (sheet: Sheet): Column | undefined => {
     selects[0]
   );
 };
-// A sheet whose columns were all deleted has none.
-const primaryText = (sheet: Sheet): Column | undefined =>
-  sheet.columns.find((column) => column.type === "text" || column.type === "ref") ??
-  sheet.columns[0];
-// A link stores its target's name as text, but a sheet named by a number column holds numbers,
-// so a link and the name it points at are always compared as text.
-const linkText = (value: Cell): string => String(value ?? "");
 const referenceValues = (targetId: string | undefined): string[] => {
   const sheet = loadedBoard().sheets.find((source) => source.id === targetId);
   if (!sheet) return [];
@@ -417,66 +403,13 @@ const visible = (sheet: Sheet): Row[] => {
 
 // Every row, in any sheet, whose ref column points at this value in this sheet.
 const backlinksFor = (sheet: Sheet, value: Cell): Backlinks => {
-  const name = linkText(value);
-  if (name === "") return { count: 0, sheetId: undefined, title: "" };
-  const linking = loadedBoard()
-    .sheets.flatMap((other) =>
-      other.columns
-        .filter((column) => column.type === "ref" && column.ref === sheet.id)
-        .map((column) => ({
-          count: other.rows.filter((row) => linkText(row[column.id]) === name).length,
-          other,
-        })),
-    )
-    .filter(({ count }) => count > 0);
+  const linking = linksTo(loadedBoard().sheets, sheet, value);
   const names = linking.map(({ count, other }) => `${other.name} (${String(count)})`);
   return {
     count: linking.reduce((total, { count }) => total + count, 0),
     sheetId: linking.at(0)?.other.id,
     title: `referenced by · ${names.join(", ")}`,
   };
-};
-
-// Moves the links to one sheet over to the new name, and answers with the sheets whose own rows are
-// named by such a link and so have a new name now too.
-const renameLinksTo = (target: Sheet, from: Cell, to: Cell): Sheet[] =>
-  loadedBoard().sheets.filter((other) => {
-    const moved = other.columns
-      .filter((column) => column.type === "ref" && column.ref === target.id)
-      .filter((column) => {
-        const linked = other.rows.filter((row) => linkText(row[column.id]) === linkText(from));
-        for (const row of linked) row[column.id] = linkText(to);
-        return linked.length > 0;
-      });
-    return moved.some((column) => column === primaryText(other));
-  });
-
-// Rename in place: every ref cell pointing at `target` that held the old text now holds the
-// new one. Links match by text, so without this a rename would silently strand its referrers.
-// A sheet can be named by such a link itself; its rows are then renamed too, and so on.
-const renameReferences = (target: Sheet, from: Cell, to: Cell): void => {
-  const seen = new Set<Sheet>();
-  let renamed = [target];
-  while (renamed.length > 0) {
-    for (const sheet of renamed) seen.add(sheet);
-    renamed = renamed
-      .flatMap((sheet) => renameLinksTo(sheet, from, to))
-      .filter((sheet) => !seen.has(sheet));
-  }
-};
-
-const isNamedElsewhere = ({ sheet, col, row }: Rename, name: Cell): boolean =>
-  sheet.rows.some((other) => other !== row && linkText(other[col.id]) === linkText(name));
-
-// Carries a finished rename to the links of the row. While another row still has the old name its
-// links may mean that row, so they are left; the answer is how many.
-const settleRename = (rename: Rename): number => {
-  const { sheet, col, row, from } = rename;
-  const to = row[col.id];
-  if ([linkText(from), ""].includes(linkText(to)) || linkText(from) === "") return 0;
-  if (isNamedElsewhere(rename, from)) return backlinksFor(sheet, from).count;
-  renameReferences(sheet, from, to);
-  return 0;
 };
 
 // A name is saved while it is still being typed, and its links have to go along: a page closed
@@ -493,7 +426,7 @@ const hasCarriedRename = (): boolean => {
   if (isSettled || !hasOwnLinks) return true;
   const isTaken = backlinksFor(rename.sheet, to).count > 0 || isNamedElsewhere(rename, to);
   if (isTaken || linkText(to) === "") return false;
-  settleRename(rename);
+  settleRename(loadedBoard().sheets, rename);
   state.rename = { ...rename, from: to };
   return true;
 };
@@ -510,7 +443,7 @@ function finishRename(): void {
   state.rename = undefined;
   // A save that waited for the name to be finished is due now.
   if (state.dirty && !state.stale) saveSoon();
-  noteLinksLeft(settleRename(rename), rename.from);
+  noteLinksLeft(settleRename(loadedBoard().sheets, rename), rename.from);
 }
 
 // Which views this sheet's shape can support.
@@ -1086,7 +1019,7 @@ function linkPicker({ column, isNaming, row, sheet }: CellAt, link: Link): HTMLS
     mutate(() => {
       row[column.id] = picker.value;
       // The link a sheet is named by: picking another one renames the row.
-      if (isNaming) left = settleRename({ col: column, from, row, sheet });
+      if (isNaming) left = settleRename(loadedBoard().sheets, { col: column, from, row, sheet });
     });
     noteLinksLeft(left, from);
   });

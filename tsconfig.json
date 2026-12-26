@@ -6,7 +6,7 @@
     "types": ["node", "vitest"]
   },
   "exclude": ["src/app/**"],
-  "files": ["src/app/ids.ts", "src/app/intake.ts", "src/app/tree.ts"],
+  "files": ["src/app/ids.ts", "src/app/intake.ts", "src/app/links.ts", "src/app/tree.ts"],
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",
