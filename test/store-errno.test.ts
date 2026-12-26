@@ -1,4 +1,4 @@
-import * as fs from "node:fs/promises";
+import { chmod, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -26,20 +26,20 @@ const renameError = (code: string): NodeJS.ErrnoException =>
 const boardFile = async (): Promise<{ directory: string; filePath: string }> => {
   const directory = await temporaryDirectory();
   const filePath = path.join(directory, "gameplan.json");
-  await fs.writeFile(filePath, original, "utf8");
+  await writeFile(filePath, original, "utf8");
   return { directory, filePath };
 };
 
 const temporaryFiles = async (directory: string): Promise<string[]> => {
-  const names = await fs.readdir(directory);
+  const names = await readdir(directory);
   return names.filter((name) => name.endsWith(".tmp"));
 };
 
 describe("a board save whose rename is refused", () => {
   // A test that fails early must not hand its unused refusals to the next one.
   afterEach(() => {
-    vi.mocked(fs.rename).mockReset();
-    vi.mocked(fs.writeFile).mockReset();
+    vi.mocked(rename).mockReset();
+    vi.mocked(writeFile).mockReset();
   });
 
   it.each(["EPERM", "EACCES", "EBUSY"])(
@@ -48,17 +48,17 @@ describe("a board save whose rename is refused", () => {
       expect.hasAssertions();
 
       const { directory, filePath } = await boardFile();
-      const rename = vi.mocked(fs.rename);
-      rename.mockClear();
-      rename
+      const renames = vi.mocked(rename);
+      renames.mockClear();
+      renames
         .mockRejectedValueOnce(renameError(code))
         .mockRejectedValueOnce(renameError(code))
         .mockRejectedValueOnce(renameError(code));
 
       await writeBoardTextAtomic(filePath, edited);
 
-      expect(rename).toHaveBeenCalledTimes(4);
-      expect(JSON.parse(await fs.readFile(filePath, "utf8"))).toMatchObject({ project: "Edited" });
+      expect(renames).toHaveBeenCalledTimes(4);
+      expect(JSON.parse(await readFile(filePath, "utf8"))).toMatchObject({ project: "Edited" });
       await expect(temporaryFiles(directory)).resolves.toStrictEqual([]);
     },
   );
@@ -67,11 +67,11 @@ describe("a board save whose rename is refused", () => {
     expect.hasAssertions();
 
     const { directory, filePath } = await boardFile();
-    const rename = vi.mocked(fs.rename);
-    rename.mockClear();
+    const renames = vi.mocked(rename);
+    renames.mockClear();
     // Eight refusals queued: a ninth try would succeed, so a save that went on past eight shows.
     for (let refusal = 0; refusal < 8; refusal += 1) {
-      rename.mockRejectedValueOnce(renameError("EPERM"));
+      renames.mockRejectedValueOnce(renameError("EPERM"));
     }
     const started = performance.now();
 
@@ -80,8 +80,8 @@ describe("a board save whose rename is refused", () => {
     );
 
     expect(performance.now() - started).toBeLessThan(1000);
-    expect(rename).toHaveBeenCalledTimes(8);
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
+    expect(renames).toHaveBeenCalledTimes(8);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
     await expect(temporaryFiles(directory)).resolves.toStrictEqual([]);
   });
 
@@ -89,14 +89,14 @@ describe("a board save whose rename is refused", () => {
     expect.hasAssertions();
 
     const { directory, filePath } = await boardFile();
-    const rename = vi.mocked(fs.rename);
-    rename.mockClear();
-    rename.mockRejectedValueOnce(renameError("EXDEV"));
+    const renames = vi.mocked(rename);
+    renames.mockClear();
+    renames.mockRejectedValueOnce(renameError("EXDEV"));
 
     await expect(writeBoardTextAtomic(filePath, edited)).rejects.toBeInstanceOf(SaveFailedError);
 
-    expect(rename).toHaveBeenCalledTimes(1);
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
+    expect(renames).toHaveBeenCalledTimes(1);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
     await expect(temporaryFiles(directory)).resolves.toStrictEqual([]);
   });
 
@@ -104,15 +104,15 @@ describe("a board save whose rename is refused", () => {
     expect.hasAssertions();
 
     const { directory, filePath } = await boardFile();
-    vi.mocked(fs.writeFile).mockImplementationOnce(async (target) => {
+    vi.mocked(writeFile).mockImplementationOnce(async (target) => {
       // Leave a partial file behind, as a full disk would, then fail.
-      await fs.writeFile(target, "{");
+      await writeFile(target, "{");
       throw Object.assign(new Error("ENOSPC: system message"), { code: "ENOSPC" });
     });
 
     await expect(writeBoardTextAtomic(filePath, edited)).rejects.toBeInstanceOf(SaveFailedError);
 
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
     await expect(temporaryFiles(directory)).resolves.toStrictEqual([]);
   });
 });
@@ -123,7 +123,7 @@ const saveWhileHeld = async (
   meanwhile: () => Promise<void>,
 ): Promise<unknown> => {
   const { etag } = await readBoardText(filePath);
-  vi.mocked(fs.rename).mockImplementationOnce(async () => {
+  vi.mocked(rename).mockImplementationOnce(async () => {
     await meanwhile();
     throw renameError("EBUSY");
   });
@@ -133,7 +133,7 @@ const saveWhileHeld = async (
 // The holder is often an editor saving its own version: once it lets go, the file is a newer one.
 describe("a board changed while a save waits to replace it", () => {
   afterEach(() => {
-    vi.mocked(fs.rename).mockReset();
+    vi.mocked(rename).mockReset();
   });
 
   it("is refused as stale, and keeps what the other program wrote", async () => {
@@ -143,10 +143,10 @@ describe("a board changed while a save waits to replace it", () => {
     const outside = '{"sheets":[],"project":"From the editor"}';
 
     await expect(
-      saveWhileHeld(filePath, async () => fs.writeFile(filePath, outside, "utf8")),
+      saveWhileHeld(filePath, async () => writeFile(filePath, outside, "utf8")),
     ).rejects.toThrow(StaleBoardError);
 
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(outside);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(outside);
     await expect(temporaryFiles(directory)).resolves.toStrictEqual([]);
   });
 
@@ -155,11 +155,11 @@ describe("a board changed while a save waits to replace it", () => {
 
     const { directory, filePath } = await boardFile();
 
-    await expect(saveWhileHeld(filePath, async () => fs.rm(filePath))).rejects.toThrow(
+    await expect(saveWhileHeld(filePath, async () => rm(filePath))).rejects.toThrow(
       MissingBoardError,
     );
 
-    await expect(fs.readdir(directory)).resolves.toStrictEqual([]);
+    await expect(readdir(directory)).resolves.toStrictEqual([]);
   });
 
   it("is saved when the file is still the one the page read", async () => {
@@ -168,23 +168,23 @@ describe("a board changed while a save waits to replace it", () => {
     const { filePath } = await boardFile();
 
     await saveWhileHeld(filePath, async () => {
-      await fs.stat(filePath);
+      await stat(filePath);
     });
 
-    await expect(fs.readFile(filePath, "utf8")).resolves.toContain("Edited");
+    await expect(readFile(filePath, "utf8")).resolves.toContain("Edited");
   });
 });
 
 describe("a board another program holds open", () => {
   afterEach(() => {
-    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(readFile).mockReset();
   });
 
   it.each(["EPERM", "EACCES", "EBUSY"])("is read once %s has passed", async (code) => {
     expect.hasAssertions();
 
     const { filePath } = await boardFile();
-    vi.mocked(fs.readFile)
+    vi.mocked(readFile)
       .mockRejectedValueOnce(renameError(code))
       .mockRejectedValueOnce(renameError(code));
 
@@ -196,11 +196,11 @@ describe("a board another program holds open", () => {
 
     const { filePath } = await boardFile();
     const { etag } = await readBoardText(filePath);
-    vi.mocked(fs.readFile).mockRejectedValueOnce(renameError("EBUSY"));
+    vi.mocked(readFile).mockRejectedValueOnce(renameError("EBUSY"));
 
     await writeBoardTextAtomic(filePath, edited, etag);
 
-    await expect(fs.readFile(filePath, "utf8")).resolves.toContain("Edited");
+    await expect(readFile(filePath, "utf8")).resolves.toContain("Edited");
   });
 });
 
@@ -209,22 +209,22 @@ describe("a board on a file system that keeps no permissions", () => {
     expect.hasAssertions();
 
     const { filePath } = await boardFile();
-    vi.mocked(fs.chmod).mockRejectedValueOnce(renameError("EPERM"));
+    vi.mocked(chmod).mockRejectedValueOnce(renameError("EPERM"));
 
     await writeBoardTextAtomic(filePath, edited);
 
-    await expect(fs.readFile(filePath, "utf8")).resolves.toContain("Edited");
+    await expect(readFile(filePath, "utf8")).resolves.toContain("Edited");
   });
 
   it("is not saved when its permissions cannot be asked for", async () => {
     expect.hasAssertions();
 
     const { directory, filePath } = await boardFile();
-    vi.mocked(fs.stat).mockRejectedValueOnce(renameError("EIO"));
+    vi.mocked(stat).mockRejectedValueOnce(renameError("EIO"));
 
     await expect(writeBoardTextAtomic(filePath, edited)).rejects.toBeInstanceOf(SaveFailedError);
 
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
     await expect(temporaryFiles(directory)).resolves.toStrictEqual([]);
   });
 });

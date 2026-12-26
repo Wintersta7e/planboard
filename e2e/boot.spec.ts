@@ -1,15 +1,7 @@
 import { writeFile } from "node:fs/promises";
 
-import { expect, test } from "./fixtures.js";
-
-interface SeedSheet {
-  id: string;
-  rows: Record<string, string>[];
-}
-
-interface SeedBoard {
-  sheets: SeedSheet[];
-}
+import type { Row } from "../src/types.js";
+import { expect, readJson, test } from "./fixtures.js";
 
 const TEMPLATE_TABS = [
   "Features",
@@ -22,7 +14,7 @@ const TEMPLATE_TABS = [
 
 // Rows that give each template sheet the shape its view needs: a blocker chain for the
 // graph, three selects for relations, a day column with text slots for the day view.
-const SEED_ROWS: Record<string, Record<string, string>[]> = {
+const SEED_ROWS: Record<string, Row[]> = {
   characters: [
     { c1: "Ari", c2: "done", c3: "partial", c4: "none", c5: "none", c6: "building", id: "ch1" },
   ],
@@ -60,7 +52,7 @@ test("a fresh directory boots into the template's six sheets", async ({ board, p
   }
   await expect(page.getByText("this sheet is empty")).toBeVisible();
 
-  const onDisk = JSON.parse(await board.readBoard()) as SeedBoard;
+  const onDisk = await readJson(board);
   expect(onDisk.sheets.map((sheet) => sheet.id)).toEqual([
     "features",
     "characters",
@@ -73,7 +65,7 @@ test("a fresh directory boots into the template's six sheets", async ({ board, p
 
 test.describe("every view renders for a sheet shaped for it", () => {
   test.beforeEach(async ({ board, page }) => {
-    const seeded = JSON.parse(await board.readBoard()) as SeedBoard;
+    const seeded = await readJson(board);
     for (const sheet of seeded.sheets) {
       sheet.rows = SEED_ROWS[sheet.id] ?? [];
     }
@@ -82,7 +74,7 @@ test.describe("every view renders for a sheet shaped for it", () => {
   });
 
   test("table", async ({ page }) => {
-    await page.getByRole("tab", { name: /Features/ }).click();
+    await page.getByRole("tab", { name: /Features/v }).click();
     await expect(page.locator("#main tbody tr")).toHaveCount(2);
     await expect(page.getByRole("textbox", { exact: true, name: "Feature" }).first()).toHaveValue(
       "Combat",
@@ -90,14 +82,14 @@ test.describe("every view renders for a sheet shaped for it", () => {
   });
 
   test("board", async ({ page }) => {
-    await page.getByRole("tab", { name: /Features/ }).click();
+    await page.getByRole("tab", { name: /Features/v }).click();
     await page.getByRole("button", { name: "▦ board" }).click();
     const cards = page.locator("#board .card .title");
     await expect(cards).toHaveText(["Boss fight", "Combat"]);
   });
 
   test("day", async ({ page }) => {
-    await page.getByRole("tab", { name: /Schedules/ }).click();
+    await page.getByRole("tab", { name: /Schedules/v }).click();
     await page.getByRole("button", { name: "◷ day" }).click();
     const day = page.locator("#day");
     await expect(day.locator(".name")).toHaveText(["Ari"]);
@@ -105,13 +97,13 @@ test.describe("every view renders for a sheet shaped for it", () => {
   });
 
   test("relations", async ({ page }) => {
-    await page.getByRole("tab", { name: /Characters/ }).click();
+    await page.getByRole("tab", { name: /Characters/v }).click();
     await page.getByRole("button", { name: "⬡ relations" }).click();
     await expect(page.locator("#cast .ccard .name")).toHaveText(["Ari"]);
   });
 
   test("graph", async ({ page }) => {
-    await page.getByRole("tab", { name: /Features/ }).click();
+    await page.getByRole("tab", { name: /Features/v }).click();
     await page.getByRole("button", { name: "⋔ graph" }).click();
     const graph = page.locator("#graphwrap");
     await expect(graph.locator(".node .nm")).toHaveText(["Combat", "Boss fight"]);

@@ -7,6 +7,7 @@ import {
   number,
   openTab,
   readJson,
+  registerFolder,
   saved,
   seedRows,
   sheetOf,
@@ -70,7 +71,9 @@ test("of two rows with one id, only the one edited changes", async ({ board, pag
       ],
     ),
   );
-  page.on("dialog", (dialog) => void dialog.accept());
+  page.on("dialog", (dialog) => {
+    void dialog.accept();
+  });
   await page.goto(board.url);
 
   await expect(page.locator("#main tbody tr")).toHaveCount(2);
@@ -78,7 +81,7 @@ test("of two rows with one id, only the one edited changes", async ({ board, pag
   await expect(page.locator("#bulk .count")).toHaveText("1 selected");
   await page
     .locator("#bulk")
-    .getByRole("button", { name: /delete/ })
+    .getByRole("button", { name: /delete/v })
     .click();
   await saved(page);
 
@@ -89,7 +92,7 @@ test("of two rows with one id, only the one edited changes", async ({ board, pag
 test("a save that failed is tried again until it is through", async ({ board, page }) => {
   await seedRows(board, { features: [COMBAT] });
   const tab = await openTab(page, board);
-  await tab.route("**/api/data", (route) =>
+  await tab.route("**/api/data", async (route) =>
     route.request().method() === "PUT" ? route.abort() : route.continue(),
   );
   await field(tab, "fe1", "f1").fill("Melee");
@@ -148,8 +151,7 @@ test("a project that cannot be opened says why and leaves this one open", async 
   await seedRows(board, { features: [COMBAT, ARENA] });
   const directory = path.join(path.dirname(board.file), "second");
   await mkdir(directory);
-  const added = await page.request.post(`${board.url}/api/projects`, { data: { dir: directory } });
-  const { id } = (await added.json()) as { id: string };
+  const id = await registerFolder(page, board, directory);
   const tab = await openTab(page, board);
   await tab.getByRole("button", { exact: true, name: "◧ overview" }).click();
   const card = tab.locator("#dash .pcard").filter({ hasText: "second" });
@@ -168,7 +170,7 @@ test("a project list that cannot be read does not take the page down", async ({ 
   await seedRows(board, { features: [COMBAT] });
   const tab = await openTab(page, board);
   const errors = watchPageErrors(tab);
-  await tab.route("**/api/projects", (route) =>
+  await tab.route("**/api/projects", async (route) =>
     route.fulfill({ json: { error: "could not read the project list" }, status: 500 }),
   );
 

@@ -11,10 +11,24 @@ interface NamedRow extends TreeRow {
 const row = (
   id: string,
   order: number,
-  options: { collapsed?: boolean; parentId?: string } = {},
-): NamedRow => ({ id, name: id, order, ...options });
+  options: { readonly collapsed?: boolean; readonly parentId?: string } = {},
+): NamedRow => {
+  const name = id;
+  return { id, name, order, ...options };
+};
 
-const inOrder = <T>(rows: T[]): T[] => rows;
+type Rows = readonly Readonly<NamedRow>[];
+
+const inOrder = (rows: Rows): NamedRow[] => [...rows];
+
+// Unfiltered, the app passes every row as a match.
+const showAll = (
+  rows: Rows,
+  sortRows: (siblings: Rows) => NamedRow[] = inOrder,
+): ReturnType<typeof flattenTreeRows<NamedRow>> => {
+  const matches = rows;
+  return flattenTreeRows<NamedRow>({ filtering: false, matches, rows, sortRows });
+};
 
 describe(flattenTreeRows, () => {
   it("keeps sorted siblings attached to their parents", () => {
@@ -28,12 +42,9 @@ describe(flattenTreeRows, () => {
       row("root-b", 1),
     ];
 
-    const visible = flattenTreeRows({
-      filtering: false,
-      matches: rows,
-      rows,
-      sortRows: (siblings) => siblings.toSorted((left, right) => left.order - right.order),
-    });
+    const visible = showAll(rows, (siblings) =>
+      siblings.toSorted((left, right) => left.order - right.order),
+    );
 
     expect(visible.map(({ row: item }) => item.id)).toStrictEqual([
       "root-b",
@@ -75,12 +86,7 @@ describe(flattenTreeRows, () => {
     const sibling = row("sibling", 0);
     const rows = [root, child, grandchild, sibling];
 
-    const visible = flattenTreeRows({
-      filtering: false,
-      matches: rows,
-      rows,
-      sortRows: inOrder,
-    });
+    const visible = showAll(rows);
 
     expect(visible.map(({ row: item }) => item.id)).toStrictEqual(["root", "sibling"]);
     expect(visible[0]?.childCount).toBe(1);
@@ -97,16 +103,12 @@ describe(flattenTreeRows, () => {
       row("self", 0, { parentId: "self" }),
     ];
 
-    const visible = flattenTreeRows({
-      filtering: false,
-      matches: rows,
-      rows,
-      sortRows: inOrder,
-    });
+    const visible = showAll(rows);
     const ids = visible.map(({ row: item }) => item.id);
+    const distinct = new Set(ids);
 
     expect(ids).toStrictEqual(["orphan", "self", "a", "b", "c"]);
-    expect(new Set(ids).size).toBe(rows.length);
+    expect(distinct.size).toBe(rows.length);
   });
 
   it("handles a deeply nested sheet without recursive stack growth", () => {
@@ -120,12 +122,7 @@ describe(flattenTreeRows, () => {
       ),
     );
 
-    const visible = flattenTreeRows({
-      filtering: false,
-      matches: rows,
-      rows,
-      sortRows: inOrder,
-    });
+    const visible = showAll(rows);
 
     expect(visible).toHaveLength(rows.length);
     expect(visible.at(-1)?.depth).toBe(rows.length - 1);

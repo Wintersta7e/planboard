@@ -9,16 +9,18 @@ import {
   projectNameForPath,
   readProjectRegistry,
   registerProject,
-  unregisterProject,
   resolveProjectRegistryPath,
+  unregisterProject,
   writeProjectRegistry,
 } from "../src/projects.js";
-import { captureStderr, temporaryDirectory } from "./helpers.js";
+import { BOARD_FILE, captureStderr, temporaryDirectory } from "./helpers.js";
+
+const REGISTRY_FILE = "projects.json";
 
 // The copies an unreadable registry was kept as, beside it.
 const keptRegistries = async (registryPath: string): Promise<string[]> => {
   const names = await readdir(path.dirname(registryPath));
-  return names.filter((name) => /^projects\.json\.corrupt-\d{8}T\d{6}Z-[\da-f-]{36}$/u.test(name));
+  return names.filter((name) => /^projects\.json\.corrupt-\d{8}T\d{6}Z-[\d\-a-f]{36}$/v.test(name));
 };
 
 describe("project registry path", () => {
@@ -71,10 +73,10 @@ describe("project registry", () => {
   it("derives a stable opaque id and display name from the board path", () => {
     expect.hasAssertions();
 
-    const boardPath = path.join("/games", "Demo", "gameplan.json");
+    const boardPath = path.join("/games", "Demo", BOARD_FILE);
 
     expect(projectIdForPath(boardPath)).toBe(projectIdForPath(boardPath));
-    expect(projectIdForPath(boardPath)).toMatch(/^[0-9a-f]{16}$/);
+    expect(projectIdForPath(boardPath)).toMatch(/^[0-9a-f]{16}$/v);
     expect(projectIdForPath(boardPath)).not.toContain(boardPath);
     expect(projectNameForPath(boardPath)).toBe("Demo");
   });
@@ -85,7 +87,7 @@ describe("project registry", () => {
 
     const { root } = path.parse(path.resolve("."));
 
-    expect(projectNameForPath(path.join(root, "gameplan.json"))).toBe(root);
+    expect(projectNameForPath(path.join(root, BOARD_FILE))).toBe(root);
   });
 
   it("degrades a missing registry to an empty list", async () => {
@@ -93,12 +95,10 @@ describe("project registry", () => {
 
     const directory = await temporaryDirectory();
 
-    await expect(readProjectRegistry(path.join(directory, "projects.json"))).resolves.toStrictEqual(
-      {
-        projects: [],
-        version: 1,
-      },
-    );
+    await expect(readProjectRegistry(path.join(directory, REGISTRY_FILE))).resolves.toStrictEqual({
+      projects: [],
+      version: 1,
+    });
   });
 
   it.each<[string, string]>([
@@ -111,7 +111,7 @@ describe("project registry", () => {
 
     const stderr = captureStderr();
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "projects.json");
+    const registryPath = path.join(directory, REGISTRY_FILE);
     await writeFile(registryPath, text, "utf8");
 
     await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
@@ -133,11 +133,9 @@ describe("project registry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "projects.json");
+    const registryPath = path.join(directory, REGISTRY_FILE);
     const registry = {
-      projects: [
-        { id: "abc123", name: "Kept", path: path.join(directory, "Kept", "gameplan.json") },
-      ],
+      projects: [{ id: "abc123", name: "Kept", path: path.join(directory, "Kept", BOARD_FILE) }],
       version: 1,
     };
     await writeFile(registryPath, `\u{FEFF}${JSON.stringify(registry)}\r\n`, "utf8");
@@ -151,9 +149,9 @@ describe("project registry", () => {
 
     captureStderr();
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "projects.json");
+    const registryPath = path.join(directory, REGISTRY_FILE);
     await writeFile(registryPath, '{"version":1,"projects":[ broken', "utf8");
-    const boardPath = path.join(directory, "Demo", "gameplan.json");
+    const boardPath = path.join(directory, "Demo", BOARD_FILE);
 
     const entry = await registerProject(boardPath, registryPath);
 
@@ -173,11 +171,11 @@ describe("project registry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "config", "projects.json");
+    const registryPath = path.join(directory, "config", REGISTRY_FILE);
     const project = {
       id: "abc123",
       name: "Demo",
-      path: path.join(directory, "Demo", "gameplan.json"),
+      path: path.join(directory, "Demo", BOARD_FILE),
     };
 
     await writeProjectRegistry(registryPath, { projects: [project], version: 1 });
@@ -193,8 +191,8 @@ describe("project registry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const boardPath = path.join(directory, "Game A", "gameplan.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const boardPath = path.join(directory, "Game A", BOARD_FILE);
     await mkdir(path.dirname(boardPath), { recursive: true });
 
     const first = await registerProject(boardPath, registryPath);
@@ -216,12 +214,9 @@ describe("project registry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const first = await registerProject(path.join(directory, "One", "gameplan.json"), registryPath);
-    const second = await registerProject(
-      path.join(directory, "Two", "gameplan.json"),
-      registryPath,
-    );
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const first = await registerProject(path.join(directory, "One", BOARD_FILE), registryPath);
+    const second = await registerProject(path.join(directory, "Two", BOARD_FILE), registryPath);
 
     expect(first.id).not.toBe(second.id);
     expect(second.id).not.toBe(second.path);
@@ -237,12 +232,9 @@ describe(unregisterProject, () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const kept = await registerProject(path.join(directory, "Keep", "gameplan.json"), registryPath);
-    const dropped = await registerProject(
-      path.join(directory, "Drop", "gameplan.json"),
-      registryPath,
-    );
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const kept = await registerProject(path.join(directory, "Keep", BOARD_FILE), registryPath);
+    const dropped = await registerProject(path.join(directory, "Drop", BOARD_FILE), registryPath);
 
     await expect(unregisterProject(dropped.id, registryPath)).resolves.toStrictEqual(dropped);
 
@@ -258,8 +250,8 @@ describe(unregisterProject, () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const boardPath = path.join(directory, "Game", "gameplan.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const boardPath = path.join(directory, "Game", BOARD_FILE);
     await mkdir(path.dirname(boardPath), { recursive: true });
     await writeFile(boardPath, '{"sheets":[]}', "utf8");
     const entry = await registerProject(boardPath, registryPath);
@@ -274,11 +266,8 @@ describe(unregisterProject, () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const entry = await registerProject(
-      path.join(directory, "Vanished", "gameplan.json"),
-      registryPath,
-    );
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const entry = await registerProject(path.join(directory, "Vanished", BOARD_FILE), registryPath);
 
     await expect(unregisterProject(entry.id, registryPath)).resolves.toStrictEqual(entry);
 
@@ -292,8 +281,8 @@ describe(unregisterProject, () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const entry = await registerProject(path.join(directory, "One", "gameplan.json"), registryPath);
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const entry = await registerProject(path.join(directory, "One", BOARD_FILE), registryPath);
 
     await expect(unregisterProject("nosuchid", registryPath)).resolves.toBeUndefined();
 
@@ -309,7 +298,7 @@ describe(unregisterProject, () => {
     const directory = await temporaryDirectory();
 
     await expect(
-      unregisterProject("anything", path.join(directory, "none", "projects.json")),
+      unregisterProject("anything", path.join(directory, "none", REGISTRY_FILE)),
     ).resolves.toBeUndefined();
   });
 });
@@ -328,9 +317,9 @@ describe("concurrent registry changes", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
     const boards = Array.from({ length: 10 }, (_, index) =>
-      path.join(directory, `board-${String(index)}`, "gameplan.json"),
+      path.join(directory, `board-${String(index)}`, BOARD_FILE),
     );
 
     await Promise.all(boards.map(async (board) => registerProject(board, registryPath)));
@@ -342,14 +331,14 @@ describe("concurrent registry changes", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const kept = path.join(directory, "kept", "gameplan.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const kept = path.join(directory, "kept", BOARD_FILE);
     const forgotten = await registerProject(
-      path.join(directory, "forgotten", "gameplan.json"),
+      path.join(directory, "forgotten", BOARD_FILE),
       registryPath,
     );
     await registerProject(kept, registryPath);
-    const added = path.join(directory, "added", "gameplan.json");
+    const added = path.join(directory, "added", BOARD_FILE);
 
     await Promise.all([
       unregisterProject(forgotten.id, registryPath),
@@ -366,15 +355,15 @@ describe("one folder, one entry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
     await mkdir(path.join(directory, "Game"));
     await symlink(path.join(directory, "Game"), path.join(directory, "GameLink"));
-    const board = path.join(directory, "Game", "gameplan.json");
+    const board = path.join(directory, "Game", BOARD_FILE);
     await writeFile(board, "{}", "utf8");
 
     const first = await registerProject(board, registryPath);
     const second = await registerProject(
-      path.join(directory, "GameLink", "gameplan.json"),
+      path.join(directory, "GameLink", BOARD_FILE),
       registryPath,
     );
 
@@ -388,16 +377,18 @@ describe("one folder, one entry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
     const spellings = ["Game", "game", "GAME"].map((name) =>
-      path.join(directory, name, "gameplan.json"),
+      path.join(directory, name, BOARD_FILE),
     );
 
     const entries = await Promise.all(
       spellings.map(async (spelling) => registerProject(spelling, registryPath, "win32")),
     );
 
-    expect(new Set(entries.map((entry) => entry.id)).size).toBe(1);
+    const distinct = new Set(entries.map((entry) => entry.id));
+
+    expect(distinct.size).toBe(1);
     expect(projectIdForPath(spellings[1] ?? "", "win32")).toBe(
       projectIdForPath(spellings[2] ?? "", "win32"),
     );
@@ -408,9 +399,9 @@ describe("one folder, one entry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const upper = path.join(directory, "Game", "gameplan.json");
-    const lower = path.join(directory, "game", "gameplan.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const upper = path.join(directory, "Game", BOARD_FILE);
+    const lower = path.join(directory, "game", BOARD_FILE);
 
     await registerProject(upper, registryPath, "linux");
     await registerProject(lower, registryPath, "linux");
@@ -423,17 +414,17 @@ describe("one folder, one entry", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
     const stored = {
       id: "0123456789abcdef",
       name: "Game",
-      path: path.join(directory, "Game", "gameplan.json"),
+      path: path.join(directory, "Game", BOARD_FILE),
     };
     await writeProjectRegistry(registryPath, { projects: [stored], version: 1 });
     const before = await readFile(registryPath, "utf8");
 
     await expect(
-      registerProject(path.join(directory, "GAME", "gameplan.json"), registryPath, "win32"),
+      registerProject(path.join(directory, "GAME", BOARD_FILE), registryPath, "win32"),
     ).resolves.toStrictEqual(stored);
     await expect(readFile(registryPath, "utf8")).resolves.toBe(before);
   });
@@ -447,9 +438,9 @@ const alphaStoredAsBeta = async (): Promise<{
   registryPath: string;
 }> => {
   const directory = await temporaryDirectory();
-  const registryPath = path.join(directory, "registry", "projects.json");
-  const alphaPath = path.join(directory, "Alpha", "gameplan.json");
-  const beta = path.join(directory, "Beta", "gameplan.json");
+  const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+  const alphaPath = path.join(directory, "Alpha", BOARD_FILE);
+  const beta = path.join(directory, "Beta", BOARD_FILE);
   await mkdir(path.dirname(alphaPath));
   await mkdir(path.dirname(beta));
   await writeFile(beta, "{}", "utf8");
@@ -470,7 +461,7 @@ describe("an entry whose path was a link to another board", () => {
 
     expect(entry).toMatchObject({ name: "Beta", path: beta });
     // Projects are opened and removed by id.
-    expect(entry.id).toMatch(/^[\da-f]{16}$/u);
+    expect(entry.id).toMatch(/^[\da-f]{16}$/v);
     expect(entry.id).not.toBe(alpha.id);
     await expect(registerProject(beta, registryPath)).resolves.toStrictEqual(entry);
     await expect(readProjectRegistry(registryPath)).resolves.toStrictEqual({
@@ -501,8 +492,8 @@ describe("one file, two paths", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const registryPath = path.join(directory, "registry", "projects.json");
-    const board = path.join(directory, "gameplan.json");
+    const registryPath = path.join(directory, "registry", REGISTRY_FILE);
+    const board = path.join(directory, BOARD_FILE);
     const again = path.join(directory, "GAMEPLAN.json");
     await writeFile(board, "{}", "utf8");
     await link(board, again);
@@ -519,7 +510,7 @@ describe(openedPathTag, () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const board = path.join(directory, "gameplan.json");
+    const board = path.join(directory, BOARD_FILE);
     const real = path.join(directory, "real.json");
     await writeFile(real, "{}", "utf8");
     const before = openedPathTag(board);
@@ -538,8 +529,8 @@ describe(openedPathTag, () => {
     await mkdir(folder);
     await symlink(folder, alias);
 
-    expect(openedPathTag(path.join(alias, "gameplan.json"))).toBe(
-      openedPathTag(path.join(folder, "gameplan.json")),
+    expect(openedPathTag(path.join(alias, BOARD_FILE))).toBe(
+      openedPathTag(path.join(folder, BOARD_FILE)),
     );
   });
 
@@ -547,7 +538,7 @@ describe(openedPathTag, () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const lower = path.join(directory, "gameplan.json");
+    const lower = path.join(directory, BOARD_FILE);
     const upper = path.join(directory, "GAMEPLAN.json");
 
     expect(openedPathTag(upper, "win32")).toBe(openedPathTag(lower, "win32"));

@@ -1,18 +1,20 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import {
-  type Board,
+  activeId,
   expect,
   field,
   openTab,
+  registerFolder,
   sheetOf,
   test,
   text,
   writeSheets,
 } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 // Past the page's two seconds between looks at the board file.
 const REFRESH_DELAY = 2100;
@@ -26,25 +28,17 @@ const addProject = async (page: Page, board: Board, name: string): Promise<strin
   await mkdir(directory);
   const file = path.join(directory, "gameplan.json");
   await writeFile(file, JSON.stringify({ project: name, sheets: [CAST], version: 1 }));
-  const added = await page.request.post(`${board.url}/api/projects`, { data: { dir: directory } });
-  const { id } = (await added.json()) as { id: string };
-  return id;
+  return registerFolder(page, board, directory);
 };
 
 const activate = async (page: Page, board: Board, id: string): Promise<void> => {
   await page.request.put(`${board.url}/api/projects/active`, { data: { id } });
 };
 
-const activeId = async (page: Page, board: Board): Promise<string> => {
-  const list = await page.request.get(`${board.url}/api/projects`);
-  const { activeId: id } = (await list.json()) as { activeId: string };
-  return id;
-};
-
-const overview = (tab: Page): Promise<void> =>
+const overview = async (tab: Page): Promise<void> =>
   tab.getByRole("button", { exact: true, name: "◧ overview" }).click();
 
-const own = (tab: Page, board: Board) =>
+const own = (tab: Page, board: Board): Locator =>
   tab.locator("#dash .pcard", { hasText: path.basename(path.dirname(board.file)) });
 
 test("a page waiting for its broken board does not take another project's", async ({
@@ -101,10 +95,10 @@ test("a page can open its own project again after another tab opened a different
 
   await activate(page, board, id);
   await overview(tab);
-  await expect(own(tab, board)).toHaveClass(/\bon\b/);
+  await expect(own(tab, board)).toHaveClass(/\bon\b/v);
   await own(tab, board).click();
 
-  await expect.poll(() => activeId(page, board)).toBe(home);
+  await expect.poll(async () => activeId(page, board)).toBe(home);
 });
 
 test("the open project is marked once a list that failed at the start is there", async ({
@@ -113,7 +107,7 @@ test("the open project is marked once a list that failed at the start is there",
 }) => {
   await writeSheets(board, CAST);
   const tab = await page.context().newPage();
-  await tab.route("**/api/projects", (route) => route.fulfill({ status: 500 }), { times: 1 });
+  await tab.route("**/api/projects", async (route) => route.fulfill({ status: 500 }), { times: 1 });
   await tab.goto(board.url);
   await expect(field(tab, "m", "name")).toBeVisible();
 

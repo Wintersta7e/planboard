@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 
 import type { Row } from "../src/types.js";
-import { type Board, expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "Arena one", id: "fe1" },
@@ -110,7 +111,7 @@ test("a filter drops the selected rows it hides, so bulk actions touch only draw
   expect(rows?.filter((row) => row["f3"] === "live").map((row) => row.id)).toEqual(["fe1"]);
 
   // Clearing the filter brings the hidden rows back unselected.
-  await page.getByRole("button", { name: "✕", exact: true }).click();
+  await page.getByRole("button", { exact: true, name: "✕" }).click();
   await expect(page.locator("#main tbody tr.picked")).toHaveCount(1);
   await page.locator("#bulk button.danger").click();
   await saved(page);

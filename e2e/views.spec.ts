@@ -1,8 +1,7 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { Row } from "../src/types.js";
 import {
-  type Board,
   expect,
   field,
   link,
@@ -14,6 +13,7 @@ import {
   text,
   writeSheets,
 } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const COLUMNS = [
   text("Task"),
@@ -22,7 +22,7 @@ const COLUMNS = [
   text("Note"),
 ];
 
-const openTasks = async (page: Page, board: Board, rows: Row[]): Promise<void> => {
+const openTasks = async (page: Page, board: Board, rows: readonly Row[]): Promise<void> => {
   await writeSheets(
     board,
     sheetOf("Tasks", COLUMNS, rows),
@@ -31,10 +31,11 @@ const openTasks = async (page: Page, board: Board, rows: Row[]): Promise<void> =
   await page.goto(board.url);
 };
 
-const show = (page: Page, view: string): Promise<void> =>
+const show = async (page: Page, view: string): Promise<void> =>
   page.locator("#views button", { hasText: view }).click();
 
-const column = (page: Page, name: string) => page.locator(".bcol").filter({ hasText: name });
+const column = (page: Page, name: string): Locator =>
+  page.locator(".bcol").filter({ hasText: name });
 
 test("a card can be dropped anywhere under a short column", async ({ board, page }) => {
   const names = ["one", "two", "three", "four", "five"];
@@ -52,7 +53,7 @@ test("a card can be dropped anywhere under a short column", async ({ board, page
   await saved(page);
 
   expect(target?.height).toBeGreaterThan(300);
-  await expect(column(page, "doing").locator(".card")).toHaveText(/five/);
+  await expect(column(page, "doing").locator(".card")).toHaveText(/five/v);
 });
 
 test("the board stays scrolled where it was when a card is dropped", async ({ board, page }) => {
@@ -136,7 +137,9 @@ test("another sheet opens without the filter and the selection of the last one",
   board,
   page,
 }) => {
-  page.on("dialog", (dialog) => void dialog.accept());
+  page.on("dialog", (dialog) => {
+    void dialog.accept();
+  });
   await openTasks(page, board, [{ id: "a", task: "Alpha" }]);
   await page.locator("#main td.grip").first().click();
   await expect(page.locator("#bulk")).toBeVisible();
@@ -173,7 +176,7 @@ test("the palette keeps its highlighted line in view and opens onto the row it n
   await page.keyboard.press("Control+k");
   const lines = page.locator("#palList button");
   for (let step = await lines.count(); step > 1; step -= 1) await page.keyboard.press("ArrowDown");
-  await expect(lines.last()).toHaveClass(/\bon\b/);
+  await expect(lines.last()).toHaveClass(/\bon\b/v);
   await expect(lines.last()).toBeInViewport({ ratio: 0.9 });
 
   // Found by two of its columns, neither of which holds both words.
@@ -205,13 +208,14 @@ test("renaming a column keeps an option that holds a comma", async ({ board, pag
   await saved(page);
 
   const { sheets } = await readJson(board);
-  expect(sheets[0]?.columns[1]).toEqual({ id: "state", name: "Stage", options, type: "select" });
+  const renamed = { id: "state", name: "Stage", type: "select" };
+  expect(sheets[0]?.columns[1]).toEqual({ ...renamed, options });
 });
 
 test("pills take the colours of the theme the system changes to", async ({ board, page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await openTasks(page, board, [{ id: "a", state: "doing", task: "Alpha" }]);
-  const colour = () =>
+  const colour = async (): Promise<string> =>
     page
       .locator(".pill")
       .first()

@@ -11,8 +11,8 @@ describe("cli entry point", () => {
     expect.hasAssertions();
 
     const written: string[] = [];
-    const argv = process.argv;
-    const exitCode = process.exitCode;
+    const { argv } = process;
+    const { exitCode } = process;
     vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
       written.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8"));
       return true;

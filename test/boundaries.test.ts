@@ -44,7 +44,7 @@ describe("type boundaries", () => {
     );
 
     expect(output).not.toContain("TS2688");
-    expect(output).toMatch(/fixture\.ts.*TS(2584|2304).*document/);
+    expect(output).toMatch(/fixture\.ts.*TS(?:2304|2584).*document/v);
     expect(status).not.toBe(0);
   }, 60_000);
 
@@ -57,7 +57,7 @@ describe("type boundaries", () => {
     );
 
     expect(output).not.toContain("TS5083");
-    expect(output).toMatch(/fixture\.ts.*TS(2307|2591).*node:fs/);
+    expect(output).toMatch(/fixture\.ts.*TS(?:2307|2591).*node:fs/v);
     expect(status).not.toBe(0);
   }, 60_000);
 });

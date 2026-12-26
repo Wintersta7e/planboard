@@ -1,32 +1,40 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import type { Server } from "node:http";
-import * as net from "node:net";
-import * as os from "node:os";
+import { connect, createServer } from "node:net";
+import type { AddressInfo, Server as NetServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import * as process from "node:process";
+import { platform, stderr } from "node:process";
 
 import { onTestFinished, vi } from "vitest";
 
-export interface RunningServer {
-  port: number;
-  url: string;
+const BOARD_FILE = "gameplan.json";
+
+/**
+Symlinks and unwritable directories are POSIX facts; Windows does not reproduce them.
+*/
+const isWindows = platform === "win32";
+
+interface RunningServer {
+  readonly port: number;
+  readonly url: string;
 }
 
 /**
 A raw HTTP response, parsed without a client library that would normalise the request.
 */
-export interface RawResponse {
-  body: string;
-  head: string;
-  status: number;
+interface RawResponse {
+  readonly body: string;
+  readonly head: string;
+  readonly status: number;
 }
 
 /**
 What the current test writes to stderr, captured instead of printed; restored when it finishes.
 */
-export const captureStderr = (): string[] => {
+const captureStderr = (): string[] => {
   const lines: string[] = [];
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+  vi.spyOn(stderr, "write").mockImplementation((chunk: unknown) => {
     lines.push(String(chunk));
     return true;
   });
@@ -39,15 +47,15 @@ export const captureStderr = (): string[] => {
 /**
 A temp dir, removed when the current test finishes. Tests never write into the repo.
 */
-export const temporaryDirectory = async (): Promise<string> => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), "gameplan-test-"));
+const temporaryDirectory = async (): Promise<string> => {
+  const directory = await mkdtemp(path.join(tmpdir(), "gameplan-test-"));
   onTestFinished(async () => {
     await rm(directory, { force: true, recursive: true });
   });
   return directory;
 };
 
-const addressOf = (server: net.Server): net.AddressInfo => {
+const addressOf = (server: NetServer): AddressInfo => {
   const address = server.address();
   if (address === null || typeof address === "string") {
     throw new Error("server is not listening on a TCP port");
@@ -56,7 +64,7 @@ const addressOf = (server: net.Server): net.AddressInfo => {
   return address;
 };
 
-const listen = async (server: net.Server): Promise<number> => {
+const listen = async (server: NetServer): Promise<number> => {
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -67,7 +75,7 @@ const listen = async (server: net.Server): Promise<number> => {
   return addressOf(server).port;
 };
 
-const closeNetServer = async (server: net.Server): Promise<void> =>
+const closeNetServer = async (server: NetServer): Promise<void> =>
   new Promise<void>((resolve, reject) => {
     server.close((error) => {
       if (error === undefined) {
@@ -78,7 +86,7 @@ const closeNetServer = async (server: net.Server): Promise<void> =>
     });
   });
 
-export const closeHttpServer = async (server: Server): Promise<void> => {
+const closeHttpServer = async (server: Server): Promise<void> => {
   const closed = closeNetServer(server);
   // fetch() holds connections open; without this, close() would never settle.
   server.closeAllConnections();
@@ -88,7 +96,7 @@ export const closeHttpServer = async (server: Server): Promise<void> => {
 /**
 Listen on an OS-assigned port; the server is closed when the current test finishes.
 */
-export const listenOnEphemeralPort = async (server: Server): Promise<RunningServer> => {
+const listenOnEphemeralPort = async (server: Server): Promise<RunningServer> => {
   const port = await listen(server);
   onTestFinished(async () => {
     await closeHttpServer(server);
@@ -100,8 +108,8 @@ export const listenOnEphemeralPort = async (server: Server): Promise<RunningServ
 /**
 A port nothing is listening on, for the code paths that take a port instead of a server.
 */
-export const freePort = async (): Promise<number> => {
-  const probe = net.createServer();
+const freePort = async (): Promise<number> => {
+  const probe = createServer();
   const port = await listen(probe);
   await closeNetServer(probe);
   return port;
@@ -110,8 +118,8 @@ export const freePort = async (): Promise<number> => {
 /**
 A port that is already taken; released when the current test finishes.
 */
-export const busyPort = async (): Promise<number> => {
-  const blocker = net.createServer();
+const busyPort = async (): Promise<number> => {
+  const blocker = createServer();
   const port = await listen(blocker);
   onTestFinished(async () => {
     await closeNetServer(blocker);
@@ -124,10 +132,10 @@ export const busyPort = async (): Promise<number> => {
 Send bytes verbatim over a socket. fetch() and URL both collapse "/../" before it reaches the
 wire, so a real traversal attempt can only be made at this level.
 */
-export const rawRequest = async (port: number, raw: Uint8Array | string): Promise<RawResponse> =>
+const rawRequest = async (port: number, raw: Buffer | string): Promise<RawResponse> =>
   new Promise<RawResponse>((resolve, reject) => {
     let text = "";
-    const socket = net.connect({ host: "127.0.0.1", port }, () => {
+    const socket = connect({ host: "127.0.0.1", port }, () => {
       socket.write(raw);
     });
 
@@ -150,13 +158,14 @@ Send a partial request and then hang up: an interrupted client. It half-closes r
 resetting, so TCP ordering guarantees the server reads the headers, starts on the body, and
 only then hits EOF. A reset could discard the buffered bytes and make the test a coin toss.
 */
-export const abortMidRequest = async (port: number, raw: string): Promise<void> =>
+const abortMidRequest = async (port: number, raw: string): Promise<void> =>
   new Promise<void>((resolve) => {
-    const socket = net.connect({ host: "127.0.0.1", port }, () => {
+    const socket = connect({ host: "127.0.0.1", port }, () => {
       socket.end(raw);
     });
 
-    socket.resume(); // drain the answer; an unread socket never reaches 'close'
+    // Drain the answer; an unread socket never reaches 'close'.
+    socket.resume();
     // Either way the exchange is over: the server answered, or it hung up on us.
     socket.on("error", () => {
       resolve();
@@ -165,3 +174,17 @@ export const abortMidRequest = async (port: number, raw: string): Promise<void> 
       resolve();
     });
   });
+
+export {
+  abortMidRequest,
+  BOARD_FILE,
+  busyPort,
+  captureStderr,
+  closeHttpServer,
+  freePort,
+  isWindows,
+  listenOnEphemeralPort,
+  rawRequest,
+  temporaryDirectory,
+};
+export type { RawResponse };

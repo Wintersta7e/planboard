@@ -1,9 +1,10 @@
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
-import { type Board, expect, seedRows, test, watchPageErrors } from "./fixtures.js";
+import { expect, seedRows, test, watchPageErrors } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 // What a board file looks like after a merge left its conflict markers in.
 const NOT_A_BOARD = '<<<<<<< HEAD\n{"version": 1}\n=======\n{"version": 2}\n>>>>>>> other\n';
@@ -40,7 +41,7 @@ const pokeAround = async (tab: Page): Promise<void> => {
   await tab.clock.runFor(SAVE_DELAY);
 };
 
-const overviewCard = (tab: Page, name: string) =>
+const overviewCard = (tab: Page, name: string): Locator =>
   tab.locator("#dash .pcard").filter({ hasText: name }).locator(".meta");
 
 // The fixture's project is named after the folder its board sits in.
@@ -87,7 +88,7 @@ test("switching to a project whose board is not valid shows why and saves nothin
   await page.request.post(`${board.url}/api/projects`, { data: { dir: directory } });
   const firstBytes = await board.readBoard();
   const { errors, puts, tab } = await openTab(page, board);
-  await expect(tab.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await expect(tab.getByRole("tab", { name: /Features/v })).toBeVisible();
 
   await tab.getByRole("button", { exact: true, name: "◧ overview" }).click();
   await expect(overviewCard(tab, "second")).toHaveText("invalid");

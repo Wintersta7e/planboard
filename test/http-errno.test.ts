@@ -1,5 +1,5 @@
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
+import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -14,7 +14,7 @@ vi.mock(import("node:fs/promises"), { spy: true });
 
 const failWith = (code: string): void => {
   const error = Object.assign(new Error(`${code}: system message, stat '/somewhere'`), { code });
-  vi.mocked(fs.stat).mockRejectedValueOnce(error);
+  vi.mocked(stat).mockRejectedValueOnce(error);
 };
 
 const active = { filePath: "/board/gameplan.json", id: "p" };
@@ -74,13 +74,13 @@ const postProjectWhenCreateFails = async (code: string): Promise<RefusedCreate> 
   });
   const { url } = await listenOnEphemeralPort(server);
   const projectDirectory = path.join(directory, "Refused");
-  await fs.mkdir(projectDirectory);
-  const registryBefore = await fs.readFile(registryPath, "utf8");
+  await mkdir(projectDirectory);
+  const registryBefore = await readFile(registryPath, "utf8");
   const error = Object.assign(
     new Error(`${code}: system message, open '${projectDirectory}/gameplan.json'`),
     { code },
   );
-  vi.mocked(fs.writeFile).mockRejectedValueOnce(error);
+  vi.mocked(writeFile).mockRejectedValueOnce(error);
 
   const response = await fetch(`${url}/api/projects`, {
     body: JSON.stringify({ dir: projectDirectory }),
@@ -88,13 +88,10 @@ const postProjectWhenCreateFails = async (code: string): Promise<RefusedCreate> 
     method: "POST",
   });
 
-  return {
-    body: await response.json(),
-    projectDirectory,
-    registryAfter: await fs.readFile(registryPath, "utf8"),
-    registryBefore,
-    status: response.status,
-  };
+  const body: unknown = await response.json();
+  const registryAfter = await readFile(registryPath, "utf8");
+  const { status } = response;
+  return { body, projectDirectory, registryAfter, registryBefore, status };
 };
 
 describe("a board create refused by the filesystem", () => {
@@ -106,7 +103,7 @@ describe("a board create refused by the filesystem", () => {
     expect(result.status).toBe(400);
     expect(result.body).toStrictEqual({ error: "dir is not writable" });
     expect(result.registryAfter).toBe(result.registryBefore);
-    await expect(fs.readdir(result.projectDirectory)).resolves.toStrictEqual([]);
+    await expect(readdir(result.projectDirectory)).resolves.toStrictEqual([]);
   });
 
   it("answers any other errno with a named error, never the system's message", async () => {
@@ -117,7 +114,7 @@ describe("a board create refused by the filesystem", () => {
     expect(result.status).toBe(400);
     expect(result.body).toStrictEqual({ error: "could not create gameplan.json" });
     expect(result.registryAfter).toBe(result.registryBefore);
-    await expect(fs.readdir(result.projectDirectory)).resolves.toStrictEqual([]);
+    await expect(readdir(result.projectDirectory)).resolves.toStrictEqual([]);
   });
 });
 
@@ -129,17 +126,15 @@ describe("a board save the filesystem keeps refusing", () => {
     const directory = await temporaryDirectory();
     const filePath = path.join(directory, "gameplan.json");
     const original = '{\n  "sheets": []\n}\n';
-    await fs.writeFile(filePath, original, "utf8");
-    const server = createGameplanServer({
-      appHtml: "<!doctype html><title>gameplan</title>",
-      filePath,
-      registryPath: path.join(directory, "registry", "projects.json"),
-    });
+    await writeFile(filePath, original, "utf8");
+    const appHtml = "<!doctype html><title>gameplan</title>";
+    const registryPath = path.join(directory, "registry", "projects.json");
+    const server = createGameplanServer({ appHtml, filePath, registryPath });
     const { url } = await listenOnEphemeralPort(server);
     const error = Object.assign(new Error(`EPERM: system message, rename '${filePath}'`), {
       code: "EPERM",
     });
-    vi.mocked(fs.rename).mockRejectedValue(error);
+    vi.mocked(rename).mockRejectedValue(error);
 
     let response: Response;
     try {
@@ -149,13 +144,13 @@ describe("a board save the filesystem keeps refusing", () => {
         method: "PUT",
       });
     } finally {
-      vi.mocked(fs.rename).mockReset();
+      vi.mocked(rename).mockReset();
     }
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toStrictEqual({ error: "could not save the board" });
-    await expect(fs.readFile(filePath, "utf8")).resolves.toBe(original);
-    await expect(fs.readdir(directory)).resolves.toStrictEqual(["gameplan.json"]);
+    await expect(readFile(filePath, "utf8")).resolves.toBe(original);
+    await expect(readdir(directory)).resolves.toStrictEqual(["gameplan.json"]);
   });
 });
 
@@ -164,13 +159,13 @@ describe("the folder picker when even the open board's drive is gone", () => {
     expect.hasAssertions();
 
     onTestFinished(() => {
-      vi.mocked(fs.stat).mockReset();
+      vi.mocked(stat).mockReset();
     });
     // The board's folder, then the root above it.
     failWith("ENOENT");
     failWith("ENOENT");
 
-    await expect(readBrowseTarget("/api/browse", active)).resolves.toBe(os.homedir());
+    await expect(readBrowseTarget("/api/browse", active)).resolves.toBe(homedir());
   });
 });
 
@@ -178,21 +173,21 @@ const startAndRefuseReads = async (): Promise<{ directory: string; url: string }
   const directory = await temporaryDirectory();
   const filePath = path.join(directory, "gameplan.json");
   const registryPath = path.join(directory, "registry", "projects.json");
-  await fs.writeFile(filePath, '{"sheets":[]}', "utf8");
+  await writeFile(filePath, '{"sheets":[]}', "utf8");
   await registerProject(filePath, registryPath);
   const server = createGameplanServer({ appHtml: "<!doctype html>", filePath, registryPath });
   const { url } = await listenOnEphemeralPort(server);
   const error = Object.assign(new Error(`EBUSY: system message, open '${filePath}'`), {
     code: "EBUSY",
   });
-  vi.mocked(fs.readFile).mockRejectedValue(error);
+  vi.mocked(readFile).mockRejectedValue(error);
   return { directory, url };
 };
 
 // Files another program holds open for longer than the server waits.
 describe("reads the filesystem keeps refusing", () => {
   afterEach(() => {
-    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(readFile).mockReset();
   });
 
   it("answers a named 500 for the board", async () => {
@@ -222,7 +217,7 @@ describe("reads the filesystem keeps refusing", () => {
 
     const { directory, url } = await startAndRefuseReads();
     const projectDirectory = path.join(directory, "New");
-    await fs.mkdir(projectDirectory);
+    await mkdir(projectDirectory);
     const response = await fetch(`${url}/api/projects`, {
       body: JSON.stringify({ dir: projectDirectory }),
       headers: { "Content-Type": "application/json" },
@@ -233,14 +228,14 @@ describe("reads the filesystem keeps refusing", () => {
     await expect(response.json()).resolves.toStrictEqual({
       error: "could not read the project list",
     });
-    await expect(fs.readdir(projectDirectory)).resolves.toStrictEqual([]);
+    await expect(readdir(projectDirectory)).resolves.toStrictEqual([]);
   });
 });
 
 // A list that can be read but not replaced: its folder is read-only, say.
 describe("a project list the filesystem refuses to replace", () => {
   afterEach(() => {
-    vi.mocked(fs.rename).mockReset();
+    vi.mocked(rename).mockReset();
   });
 
   it("answers a named error for a project added or removed, and changes nothing listed", async () => {
@@ -249,18 +244,18 @@ describe("a project list the filesystem refuses to replace", () => {
     const directory = await temporaryDirectory();
     const filePath = path.join(directory, "gameplan.json");
     const registryPath = path.join(directory, "registry", "projects.json");
-    await fs.writeFile(filePath, '{"sheets":[]}', "utf8");
+    await writeFile(filePath, '{"sheets":[]}', "utf8");
     await registerProject(filePath, registryPath);
     const other = await registerProject(path.join(directory, "Other", "g.json"), registryPath);
-    const before = await fs.readFile(registryPath, "utf8");
+    const before = await readFile(registryPath, "utf8");
     const projectDirectory = path.join(directory, "New");
-    await fs.mkdir(projectDirectory);
+    await mkdir(projectDirectory);
     const server = createGameplanServer({ appHtml: "<!doctype html>", filePath, registryPath });
     const { url } = await listenOnEphemeralPort(server);
     const refused = Object.assign(new Error(`EROFS: system message, rename '${registryPath}'`), {
       code: "EROFS",
     });
-    vi.mocked(fs.rename).mockRejectedValue(refused);
+    vi.mocked(rename).mockRejectedValue(refused);
     const send = async (method: string, body: unknown): Promise<unknown[]> => {
       const response = await fetch(`${url}/api/projects`, {
         body: JSON.stringify(body),
@@ -273,6 +268,6 @@ describe("a project list the filesystem refuses to replace", () => {
 
     await expect(send("POST", { dir: projectDirectory })).resolves.toStrictEqual([400, { error }]);
     await expect(send("DELETE", { id: other.id })).resolves.toStrictEqual([500, { error }]);
-    await expect(fs.readFile(registryPath, "utf8")).resolves.toBe(before);
+    await expect(readFile(registryPath, "utf8")).resolves.toBe(before);
   });
 });

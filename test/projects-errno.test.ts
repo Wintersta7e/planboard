@@ -1,5 +1,5 @@
-import * as syncFs from "node:fs";
-import * as fs from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
+import { readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -20,13 +20,13 @@ vi.mock(import("node:fs"), { spy: true });
 
 const corruptRegistry = async (): Promise<string> => {
   const registryPath = path.join(await temporaryDirectory(), "projects.json");
-  await fs.writeFile(registryPath, "{ nope", "utf8");
+  await writeFile(registryPath, "{ nope", "utf8");
   return registryPath;
 };
 
 const failRenameWith = (code: string): void => {
   const error = Object.assign(new Error(`${code}: system message, rename '/somewhere'`), { code });
-  vi.mocked(fs.rename).mockRejectedValueOnce(error);
+  vi.mocked(rename).mockRejectedValueOnce(error);
 };
 
 describe("keeping an unreadable registry aside", () => {
@@ -52,7 +52,7 @@ describe("keeping an unreadable registry aside", () => {
     failRenameWith("EACCES");
 
     await expect(readProjectRegistry(registryPath)).rejects.toMatchObject({ code: "EACCES" });
-    await expect(fs.readFile(registryPath, "utf8")).resolves.toBe("{ nope");
+    await expect(readFile(registryPath, "utf8")).resolves.toBe("{ nope");
   });
 });
 
@@ -61,7 +61,7 @@ const heldError = (code: string): NodeJS.ErrnoException =>
 
 // More refusals than one read makes tries.
 const holdRegistry = (code: string): void => {
-  vi.mocked(fs.readFile).mockRejectedValue(heldError(code));
+  vi.mocked(readFile).mockRejectedValue(heldError(code));
 };
 
 const listOfOne = async (): Promise<{ directory: string; registryPath: string }> => {
@@ -73,14 +73,14 @@ const listOfOne = async (): Promise<{ directory: string; registryPath: string }>
 
 describe("a project list another program holds open", () => {
   afterEach(() => {
-    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(readFile).mockReset();
   });
 
   it("is read once the file is free", async () => {
     expect.hasAssertions();
 
     const { registryPath } = await listOfOne();
-    vi.mocked(fs.readFile).mockRejectedValueOnce(heldError("EBUSY"));
+    vi.mocked(readFile).mockRejectedValueOnce(heldError("EBUSY"));
 
     await expect(readProjectRegistry(registryPath)).resolves.toMatchObject({
       projects: [{ name: "One" }],
@@ -100,14 +100,14 @@ describe("a project list another program holds open", () => {
     expect.hasAssertions();
 
     const { directory, registryPath } = await listOfOne();
-    const before = syncFs.readFileSync(registryPath, "utf8");
+    const before = readFileSync(registryPath, "utf8");
     holdRegistry("EBUSY");
 
     await expect(
       registerProject(path.join(directory, "Two", "gameplan.json"), registryPath),
     ).rejects.toMatchObject({ code: "EBUSY" });
     await expect(unregisterProject("any", registryPath)).rejects.toMatchObject({ code: "EBUSY" });
-    expect(syncFs.readFileSync(registryPath, "utf8")).toBe(before);
+    expect(readFileSync(registryPath, "utf8")).toBe(before);
   });
 });
 
@@ -122,13 +122,13 @@ describe("keeping two unreadable registries aside", () => {
     });
     const registryPath = await corruptRegistry();
     await readProjectRegistry(registryPath);
-    await fs.writeFile(registryPath, "{ nope either", "utf8");
+    await writeFile(registryPath, "{ nope either", "utf8");
     await readProjectRegistry(registryPath);
 
     const directory = path.dirname(registryPath);
-    const names = await fs.readdir(directory);
+    const names = await readdir(directory);
     const kept = await Promise.all(
-      names.map(async (name) => fs.readFile(path.join(directory, name), "utf8")),
+      names.map(async (name) => readFile(path.join(directory, name), "utf8")),
     );
 
     expect(kept.toSorted((left, right) => left.length - right.length)).toStrictEqual([
@@ -143,7 +143,7 @@ describe("keeping two unreadable registries aside", () => {
     captureStderr();
     const registryPath = await corruptRegistry();
     // The listing has read the damaged file and is slow to go on; a project is added meanwhile.
-    vi.mocked(fs.readFile).mockImplementationOnce(async () => {
+    vi.mocked(readFile).mockImplementationOnce(async () => {
       await delay(100);
       return "{ nope";
     });
@@ -167,13 +167,13 @@ describe("boards on a file system that numbers no files", () => {
 
     const directory = await temporaryDirectory();
     const boards = ["One", "Two"].map((name) => path.join(directory, `${name}.json`));
-    await Promise.all(boards.map(async (board) => fs.writeFile(board, "{}", "utf8")));
-    const unnumbered = syncFs.statSync(directory, { bigint: true });
+    await Promise.all(boards.map(async (board) => writeFile(board, "{}", "utf8")));
+    const unnumbered = statSync(directory, { bigint: true });
     unnumbered.ino = 0n;
     const [one = "", two = ""] = boards;
-    vi.mocked(syncFs.statSync).mockReturnValueOnce(unnumbered).mockReturnValueOnce(unnumbered);
+    vi.mocked(statSync).mockReturnValueOnce(unnumbered).mockReturnValueOnce(unnumbered);
     onTestFinished(() => {
-      vi.mocked(syncFs.statSync).mockReset();
+      vi.mocked(statSync).mockReset();
     });
 
     expect(findProjectEntry([{ id: "one", name: "One", path: one }], two)).toBeUndefined();

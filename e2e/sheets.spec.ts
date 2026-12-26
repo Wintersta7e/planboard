@@ -1,3 +1,4 @@
+import type { Column } from "../src/types.js";
 import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 test("renaming a sheet from its footer renames its tab and the saved sheet", async ({
@@ -14,7 +15,7 @@ test("renaming a sheet from its footer renames its tab and the saved sheet", asy
   await expect(page.getByRole("tab").first()).toContainText("Systems");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Systems");
   const renamed = await readJson(board);
-  const first = renamed.sheets[0];
+  const [first] = renamed.sheets;
   expect(first?.id).toBe("features");
   expect(first?.name).toBe("Systems");
 });
@@ -25,14 +26,14 @@ test("a duplicated sheet has the same columns, no rows, and draws its header", a
 }) => {
   await seedRows(board, { characters: [{ c1: "Ari", id: "ch1" }] });
   await page.goto(board.url);
-  await page.getByRole("tab", { name: /Characters/ }).click();
+  await page.getByRole("tab", { name: /Characters/v }).click();
 
   await page.getByRole("button", { exact: true, name: "duplicate sheet" }).click();
   await expect(page.locator("#promptVal")).toHaveValue("Characters copy");
   await page.getByRole("button", { exact: true, name: "ok" }).click();
   await saved(page);
 
-  const tab = page.getByRole("tab", { name: /Characters copy/ });
+  const tab = page.getByRole("tab", { name: /Characters copy/v });
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(tab).toContainText("0");
   const headers = page.locator("#main thead th");
@@ -47,7 +48,7 @@ test("a duplicated sheet has the same columns, no rows, and draws its header", a
   expect(sheets).toHaveLength(7);
   expect(copy?.name).toBe("Characters copy");
   expect(copy?.rows).toEqual([]);
-  const shape = (columns = source?.columns ?? []) =>
+  const shape = (columns: readonly Column[] = source?.columns ?? []): Partial<Column>[] =>
     columns.map(({ name, options, type }) => ({ name, options, type }));
   expect(shape(copy?.columns)).toEqual(shape(source?.columns));
   const sourceIds = new Set(source?.columns.map((column) => column.id));
@@ -66,7 +67,7 @@ test("selected rows copy into another sheet by column name", async ({ board, pag
   const seeded = await readJson(board);
   const before = JSON.stringify(seeded.sheets[1]);
   await page.goto(board.url);
-  await page.getByRole("tab", { name: /Characters/ }).click();
+  await page.getByRole("tab", { name: /Characters/v }).click();
 
   const grips = page.getByTitle("select row · shift-click for range");
   await grips.nth(0).click();
@@ -76,11 +77,11 @@ test("selected rows copy into another sheet by column name", async ({ board, pag
   await expect(page.locator("#copyTitle")).toHaveText("Copy 2 rows to…");
   await page
     .locator("#copyDlg")
-    .getByRole("button", { name: /^Interactions/ })
+    .getByRole("button", { name: /^Interactions/v })
     .click();
   await saved(page);
 
-  await expect(page.getByRole("tab", { name: /Interactions/ })).toHaveAttribute(
+  await expect(page.getByRole("tab", { name: /Interactions/v })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -99,5 +100,5 @@ test("selected rows copy into another sheet by column name", async ({ board, pag
     { i1: "Ari", i6: "building", i7: "lead", id: expect.any(String) },
     { i1: "Bo", i6: "idea", id: expect.any(String) },
   ]);
-  expect(copied.map((row) => row.id).filter((id) => /^ch\d$/.test(id))).toEqual([]);
+  expect(copied.map((row) => row.id).filter((id) => /^ch\d$/v.test(id))).toEqual([]);
 });

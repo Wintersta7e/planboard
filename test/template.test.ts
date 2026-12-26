@@ -43,7 +43,7 @@ describe(defaultTemplate, () => {
     const selects = columns.filter((column) => column.type === "select");
 
     expect(selects.length).toBeGreaterThan(0);
-    expect(selects.filter((column) => !column.options?.length)).toStrictEqual([]);
+    expect(selects.filter((column) => (column.options?.length ?? 0) === 0)).toStrictEqual([]);
   });
 
   it("points every ref column at a sheet of the same board", () => {

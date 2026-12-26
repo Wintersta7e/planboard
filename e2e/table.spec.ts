@@ -1,5 +1,7 @@
 import { writeFile } from "node:fs/promises";
 
+import type { Locator } from "@playwright/test";
+
 import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 const FEATURES = [
@@ -18,7 +20,7 @@ test("a column header sorts by option order for a select and by text otherwise",
 }) => {
   await seedRows(board, { features: FEATURES });
   await page.goto(board.url);
-  const header = (name: string) => page.locator("#main thead th", { hasText: name });
+  const header = (name: string): Locator => page.locator("#main thead th", { hasText: name });
 
   await header("State").click();
   await expect(page.locator(order)).toHaveText(["2", "3", "1", "4"]);
@@ -35,7 +37,8 @@ test("a link chip names a missing target, an unfinished blocker or the sheet it 
 }) => {
   await seedRows(board, { features: FEATURES });
   await page.goto(board.url);
-  const chip = (rowId: string) => page.locator(`#main tbody tr[data-row-id="${rowId}"] .refchip`);
+  const chip = (rowId: string): Locator =>
+    page.locator(`#main tbody tr[data-row-id="${rowId}"] .refchip`);
 
   await expect(chip("fe3")).toHaveClass("refchip dangling");
   await expect(chip("fe3")).toHaveAttribute("title", "“nowhere” not found in Features");
@@ -59,7 +62,7 @@ test("a link to a sheet whose columns were all deleted draws with nothing to pic
   await writeFile(board.file, `${JSON.stringify(data, undefined, 2)}\n`);
   await page.goto(board.url);
 
-  await page.getByRole("tab", { name: /Interactions/ }).click();
+  await page.getByRole("tab", { name: /Interactions/v }).click();
   await expect(page.getByRole("textbox", { exact: true, name: "Action" })).toHaveValue("Talk");
   const link = page.getByRole("combobox", { exact: true, name: "Character" });
   await expect(link.locator("option")).toHaveText(["—"]);
@@ -69,10 +72,14 @@ test("a link to a sheet whose columns were all deleted draws with nothing to pic
 test("a link picker lists its sheet's rows only once it is focused", async ({ board, page }) => {
   const names = ["N0", "N1", "N2", "N3", "N4"];
   await seedRows(board, {
-    features: names.map((name, k) => ({ f1: name, f4: names[k - 1] ?? "", id: `fe${String(k)}` })),
+    features: names.map((name, index) => ({
+      f1: name,
+      f4: names[index - 1] ?? "",
+      id: `fe${String(index)}`,
+    })),
   });
   await page.goto(board.url);
-  const link = (rowId: string) =>
+  const link = (rowId: string): Locator =>
     page.locator(`#main tbody tr[data-row-id="${rowId}"] select[aria-label="Blocked by"]`);
 
   // Until then each picker holds only what it shows, so a render costs one option per cell.

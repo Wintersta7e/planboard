@@ -1,9 +1,19 @@
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
-import { type Board, expect, saved, seedRows, test, watchPageErrors } from "./fixtures.js";
+import { checked } from "../test/shapes.js";
+import {
+  expect,
+  isBoard,
+  registerFolder,
+  saved,
+  seedRows,
+  test,
+  watchPageErrors,
+} from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const STALE = "changed elsewhere — reload";
 const CONFIRM = "Your last change was not saved. Switch anyway and lose it?";
@@ -18,9 +28,10 @@ expects one checks that list itself instead of leaving it to the board fixture.
 const openTab = async (page: Page, board: Board): Promise<{ tab: Page; errors: string[] }> => {
   const tab = await page.context().newPage();
   const errors = watchPageErrors(tab);
-  await tab.clock.install(); // its saves fall due only when a test runs its clock
+  // Its saves fall due only when a test runs its clock.
+  await tab.clock.install();
   await tab.goto(board.url);
-  await expect(tab.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await expect(tab.getByRole("tab", { name: /Features/v })).toBeVisible();
   return { errors, tab };
 };
 
@@ -33,14 +44,11 @@ const addSecondProject = async (
 ): Promise<{ id: string; file: string }> => {
   const directory = path.join(path.dirname(board.file), "second");
   await mkdir(directory);
-  const response = await page.request.post(`${board.url}/api/projects`, {
-    data: { dir: directory },
-  });
-  const { id } = (await response.json()) as { id: string };
+  const id = await registerFolder(page, board, directory);
   return { file: path.join(directory, "gameplan.json"), id };
 };
 
-const featureName = (page: Page, rowId: string) =>
+const featureName = (page: Page, rowId: string): Locator =>
   page.locator(`#main tbody tr[data-row-id="${rowId}"] [aria-label="Feature"]`);
 
 test("a tab whose board another tab saved stops saving and says to reload", async ({
@@ -107,34 +115,43 @@ test("a save after another tab switched project does not land in that project", 
   expect(errors).toEqual([expect.stringContaining("status of 412")]);
 });
 
+interface SentSave {
+  readonly name: string;
+  readonly ifMatch: string | undefined;
+}
+
 /**
 What the page sent as its saves: each one's Feature text and the revision it carried, and the
 revision each was answered with.
 */
 interface HeldSaves {
-  sent: { name: string; ifMatch: string | undefined }[];
-  answered: string[];
-  arrived: Promise<boolean>;
-  release(): void;
+  readonly sent: readonly SentSave[];
+  readonly answered: readonly string[];
+  readonly arrived: Promise<boolean>;
+  readonly release: () => void;
 }
 
 /**
 Lets every save through to the server, but holds the answer to the first one until released.
 */
 const holdFirstAnswer = async (page: Page): Promise<HeldSaves> => {
-  const sent: HeldSaves["sent"] = [];
+  const sent: SentSave[] = [];
   const answered: string[] = [];
   const { promise: arrived, resolve: arrive } = Promise.withResolvers<boolean>();
-  const { promise: held, resolve: release } = Promise.withResolvers<boolean>();
+  const { promise: held, resolve: letGo } = Promise.withResolvers<boolean>();
   await page.route("**/api/data", async (route) => {
     const request = route.request();
     if (request.method() !== "PUT") {
       await route.continue();
       return;
     }
-    const body = request.postDataJSON() as { sheets: { rows: { f1?: string }[] }[] };
-    sent.push({ ifMatch: request.headers()["if-match"], name: body.sheets[0]?.rows[0]?.f1 ?? "" });
-    const response = await route.fetch(); // the server has written it
+    const body = checked(request.postDataJSON(), isBoard, "a board");
+    sent.push({
+      ifMatch: request.headers()["if-match"],
+      name: String(body.sheets[0]?.rows[0]?.["f1"] ?? ""),
+    });
+    // The server has written it.
+    const response = await route.fetch();
     answered.push(response.headers()["etag"] ?? "");
     if (sent.length === 1) {
       arrive(true);
@@ -142,14 +159,10 @@ const holdFirstAnswer = async (page: Page): Promise<HeldSaves> => {
     }
     await route.fulfill({ response });
   });
-  return {
-    answered,
-    arrived,
-    release: () => {
-      release(true);
-    },
-    sent,
+  const release = (): void => {
+    letGo(true);
   };
+  return { answered, arrived, release, sent };
 };
 
 const expectBothSaved = async (board: Board, page: Page, saves: HeldSaves): Promise<void> => {
@@ -227,7 +240,7 @@ test("a failed save asks before a project switch and never shows on the other pr
   await expect(tab.locator("#saved")).toHaveText("SAVE FAILED");
 
   const overview = tab.getByRole("button", { exact: true, name: "◧ overview" });
-  const second = tab.getByRole("button", { name: /^second/ });
+  const second = tab.getByRole("button", { name: /^second/v });
   const asked: string[] = [];
   tab.once("dialog", (dialog) => {
     asked.push(dialog.message());

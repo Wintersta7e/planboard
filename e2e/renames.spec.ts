@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
+import type { Row, Sheet } from "../src/types.js";
 import {
-  type Board,
   expect,
   field,
   link,
@@ -14,9 +14,10 @@ import {
   text,
   writeSheets,
 } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const CAST = sheetOf("Cast", [text("Name")], [{ id: "m", name: "Mira" }]);
-const scenes = (...rows: { id: string; who: string }[]) =>
+const scenes = (...rows: readonly Row[]): Sheet =>
   sheetOf("Scenes", [text("Title"), link("Who", "cast")], rows);
 
 const cellsOf = async (board: Board, sheet: number, column: string): Promise<unknown[]> => {
@@ -48,10 +49,10 @@ test("a rename saved while the caret is still in the cell has its links with it"
   await typeName(page, "Mirabel");
   await saved(page);
 
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Mirabel"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Mirabel"]);
   await typeName(page, "Mirabelle");
   await saved(page);
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Mirabelle"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Mirabelle"]);
 });
 
 test("a name that is another row's on the way is saved only once it is finished", async ({
@@ -64,21 +65,22 @@ test("a name that is another row's on the way is saved only once it is finished"
   await page.goto(board.url);
 
   await typeName(page, "Act 1");
-  await page.clock.runFor(1000); // past the pause after which the page saves
+  // Past the pause after which the page saves.
+  await page.clock.runFor(1000);
   expect(await cellsOf(board, 0, "name")).toEqual(["Mira", "Act 1"]);
   await page.keyboard.type("0");
   await field(page, "m", "name").blur();
   await page.clock.runFor(1000);
   await saved(page);
 
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
 });
 
 test("a refresh after a saved rename leaves the page saving", async ({ board, page }) => {
   await writeSheets(board, CAST, scenes({ id: "s", who: "Mira" }));
   await page.goto(board.url);
   await typeName(page, "Mirabel");
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Mirabel"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Mirabel"]);
   await saved(page);
 
   const data = await readJson(board);
@@ -92,7 +94,7 @@ test("a refresh after a saved rename leaves the page saving", async ({ board, pa
   await expect(field(page, "m", "name")).toBeFocused();
   await page.keyboard.type("le");
   await saved(page);
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Mirabelle"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Mirabelle"]);
 });
 
 test("undoing the row Enter added leaves the rename before it whole", async ({ board, page }) => {
@@ -107,7 +109,7 @@ test("undoing the row Enter added leaves the rename before it whole", async ({ b
   await expect(page.locator("#main tbody tr")).toHaveCount(1);
   await saved(page);
 
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Nils"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Nils"]);
   expect(await cellsOf(board, 0, "name")).toEqual(["Nils"]);
 });
 
@@ -128,14 +130,14 @@ test("a rename goes on through a sheet that is named by the link itself", async 
   await typeName(page, "Nils");
   await field(page, "m", "name").blur();
   await saved(page);
-  await expect.poll(() => cellsOf(board, 2, "pair")).toEqual(["Nils"]);
+  await expect.poll(async () => cellsOf(board, 2, "pair")).toEqual(["Nils"]);
 
   // Picking another link there renames that row as well.
-  await page.getByRole("tab", { name: /Pairs/ }).click();
+  await page.getByRole("tab", { name: /Pairs/v }).click();
   await field(page, "p", "who").focus();
   await field(page, "p", "who").selectOption("Oda");
   await saved(page);
-  await expect.poll(() => cellsOf(board, 2, "pair")).toEqual(["Oda"]);
+  await expect.poll(async () => cellsOf(board, 2, "pair")).toEqual(["Oda"]);
 });
 
 test("a row named by the number 0 can be linked to", async ({ board, page }) => {
@@ -145,7 +147,7 @@ test("a row named by the number 0 can be linked to", async ({ board, page }) => 
   await page.goto(board.url);
 
   await expect(page.locator(".refchip")).toHaveClass("refchip");
-  await page.getByRole("tab", { name: /Levels/ }).click();
+  await page.getByRole("tab", { name: /Levels/v }).click();
   await expect(page.locator(".backlink")).toHaveText("↰ 1");
 });
 
@@ -164,7 +166,7 @@ test("a half-typed number renames its row to the number that is stored", async (
   await field(page, "z", "level").blur();
   await saved(page);
 
-  await expect.poll(() => cellsOf(board, 1, "on")).toEqual(["12"]);
+  await expect.poll(async () => cellsOf(board, 1, "on")).toEqual(["12"]);
 });
 
 test("a column change that moves what links go by says so", async ({ board, page }) => {
@@ -192,7 +194,7 @@ test("a name typed and put back leaves the next rename its own links", async ({ 
   await page.keyboard.type("Odette");
   await page.keyboard.press("Tab");
 
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Mira", "Odette"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Mira", "Odette"]);
 });
 
 test("a name put back before a refresh leaves the rename after it whole", async ({
@@ -210,7 +212,7 @@ test("a name put back before a refresh leaves the rename after it whole", async 
   await typeName(page, "Milo");
   await page.keyboard.press("Tab");
 
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Milo"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Milo"]);
 });
 
 test("a rename that passes through a name other links hold leaves those links alone", async ({
@@ -229,7 +231,7 @@ test("a rename that passes through a name other links hold leaves those links al
   await page.clock.runFor(1000);
   await saved(page);
 
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
 });
 
 test("the system changing its theme does not finish a name being typed", async ({
@@ -249,8 +251,8 @@ test("the system changing its theme does not finish a name being typed", async (
   await page.keyboard.press("Tab");
   await saved(page);
 
-  await expect.poll(() => cellsOf(board, 0, "name")).toEqual(["Act 10", "Act 1"]);
-  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
+  await expect.poll(async () => cellsOf(board, 0, "name")).toEqual(["Act 10", "Act 1"]);
+  await expect.poll(async () => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
 });
 
 test("picking another link for a row says which links it leaves behind", async ({

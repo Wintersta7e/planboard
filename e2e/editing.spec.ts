@@ -1,3 +1,6 @@
+import type { Locator } from "@playwright/test";
+
+import type { Row } from "../src/types.js";
 import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 
 test("an edited text cell shows the new text and is saved to disk", async ({ board, page }) => {
@@ -39,16 +42,16 @@ test("renaming a row carries the new name into every link to it", async ({ board
   await expect(links.nth(2)).toHaveValue("Melee");
   await expect(page.locator("#main tbody")).not.toContainText("Combat");
 
-  await page.getByRole("tab", { name: /Characters/ }).click();
+  await page.getByRole("tab", { name: /Characters/v }).click();
   const character = page.getByRole("textbox", { exact: true, name: "Character" });
   await character.fill("Mira");
   await character.blur();
   await saved(page);
-  await page.getByRole("tab", { name: /Interactions/ }).click();
+  await page.getByRole("tab", { name: /Interactions/v }).click();
   await expect(page.getByRole("combobox", { exact: true, name: "Character" })).toHaveValue("Mira");
 
   const { sheets } = await readJson(board);
-  const rowsOf = (id: string) => sheets.find((sheet) => sheet.id === id)?.rows;
+  const rowsOf = (id: string): Row[] | undefined => sheets.find((sheet) => sheet.id === id)?.rows;
   expect(rowsOf("features")).toEqual([
     { f1: "Melee", id: "fe1" },
     { f1: "Boss fight", f4: "Melee", id: "fe2" },
@@ -125,7 +128,7 @@ test("renaming one of two rows that share a name leaves the links and says why",
     ],
   });
   await page.goto(board.url);
-  const name = (rowId: string) =>
+  const name = (rowId: string): Locator =>
     page.locator(`#main tbody tr[data-row-id="${rowId}"] [aria-label="Feature"]`);
 
   await name("fe1").fill("North guard");

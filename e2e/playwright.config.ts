@@ -5,7 +5,7 @@ import { defineConfig, devices } from "@playwright/test";
 // read once at startup: build before running this suite. Artefacts stay in the repo-root
 // test-results/, which every tool already ignores.
 export default defineConfig({
-  forbidOnly: !!process.env["CI"],
+  forbidOnly: Boolean(process.env["CI"]),
   outputDir: "../test-results",
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   reporter: "list",

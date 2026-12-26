@@ -1,7 +1,10 @@
 import { writeFile } from "node:fs/promises";
 
+import type { Locator } from "@playwright/test";
+
 import type { Row } from "../src/types.js";
-import { type Board, expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const COST = "Cost";
 
@@ -9,13 +12,13 @@ const COST = "Cost";
 Seeds the Features sheet with these rows and a number column "Cost" (id `f6`), written the way the
 server writes a board. Returns the bytes written.
 */
-const seedCosts = async (board: Board, rows: Row[]): Promise<string> => {
+const seedCosts = async (board: Board, rows: readonly Row[]): Promise<string> => {
   const data = await readJson(board);
   for (const sheet of data.sheets) {
     sheet.rows = [];
     if (sheet.id !== "features") continue;
     sheet.columns.push({ id: "f6", name: COST, type: "number", w: 90 });
-    sheet.rows = rows;
+    sheet.rows = [...rows];
   }
   const bytes = `${JSON.stringify(data, undefined, 2)}\n`;
   await writeFile(board.file, bytes);
@@ -65,7 +68,7 @@ test("a day slot holding line breaks keeps them when edited", async ({ board, pa
     schedules: [{ id: "sc1", s1: "Ari", s2: "weekday", s3: "Market\nthen home" }],
   });
   await page.goto(board.url);
-  await page.getByRole("tab", { name: /Schedules/ }).click();
+  await page.getByRole("tab", { name: /Schedules/v }).click();
   await page.getByRole("button", { name: "◷ day" }).click();
 
   const morning = page.locator('#day textarea[aria-label="Ari · Morning"]');
@@ -193,7 +196,7 @@ test("the arrow keys move between lines of a multi-line cell and leave it from i
     ],
   });
   await page.goto(board.url);
-  const note = (rowId: string) =>
+  const note = (rowId: string): Locator =>
     page.locator(`#main tbody tr[data-row-id="${rowId}"] [aria-label="Note"]`);
 
   await note("fe2").click();
@@ -242,7 +245,7 @@ test("a link to a sheet named by numbers resolves and follows a rename", async (
   const chip = page.locator('#main tbody tr[data-row-id="fe1"] td[data-col-id="f6"] .refchip');
 
   await expect(chip).toHaveClass("refchip");
-  await page.getByRole("tab", { name: /Levels/ }).click();
+  await page.getByRole("tab", { name: /Levels/v }).click();
   await expect(page.locator('#main tbody tr[data-row-id="lv1"] .backlink')).toHaveText("↰ 1");
   const level = page.locator('#main tbody tr[data-row-id="lv1"] input[aria-label="Level"]');
   await level.fill("13");
@@ -254,7 +257,7 @@ test("a link to a sheet named by numbers resolves and follows a rename", async (
     { id: "lv1", l1: 13 },
   ]);
   expect(await featureRows(board)).toEqual([{ f1: "Combat", f6: "13", id: "fe1" }]);
-  await page.getByRole("tab", { name: /Features/ }).click();
+  await page.getByRole("tab", { name: /Features/v }).click();
   await expect(chip).toHaveClass("refchip");
   await expect(chip).toHaveText("13");
 });

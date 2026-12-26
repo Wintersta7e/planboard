@@ -1,5 +1,5 @@
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import * as os from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import fc from "fast-check";
@@ -77,14 +77,16 @@ describe(parseArguments, () => {
   // A value the parser must take as a value: not a flag, and not a help switch it scans for first.
   const fileName = fc.string().filter((name) => !name.startsWith("--") && name !== "-h");
   const option = fc.oneof(
-    fileName.map((name) => ({ argv: ["--file", name], fileName: name })),
-    fc.integer({ max: 65_535, min: 1 }).map((port) => ({ argv: ["--port", String(port)], port })),
-    fc.constant({ argv: ["--no-open"], noOpen: true }),
+    fileName.map((name) => ({ argv: ["--file", name] as const, fileName: name })),
+    fc
+      .integer({ max: 65_535, min: 1 })
+      .map((port) => ({ argv: ["--port", String(port)] as const, port })),
+    fc.constant({ argv: ["--no-open"] as const, noOpen: true }),
   );
   type Option = typeof option extends fc.Arbitrary<infer T> ? T : never;
 
   // The parse the options describe, restated: defaults, then the last of each flag wins.
-  const expectedParse = (options: readonly Option[]): ParsedArguments => {
+  const expectedParse = (options: readonly Readonly<Option>[]): ParsedArguments => {
     const parsed: ParsedArguments = {
       fileName: "gameplan.json",
       help: false,
@@ -114,13 +116,12 @@ describe(parseArguments, () => {
   });
 });
 
+const isJsonObject = (data: unknown): data is object =>
+  typeof data === "object" && data !== null && !Array.isArray(data);
+
 // The guard's contract, restated: a JSON object whose "sheets" is an array.
 const isBoardLike = (data: unknown): boolean =>
-  typeof data === "object" &&
-  data !== null &&
-  !Array.isArray(data) &&
-  "sheets" in data &&
-  Array.isArray(data.sheets);
+  isJsonObject(data) && "sheets" in data && Array.isArray(data.sheets);
 
 // A client may send the board compact or indented; the file is always written the same way.
 const textOf = (data: unknown, isCompact: boolean): string =>
@@ -188,7 +189,7 @@ describe(writeBoardTextAtomic, () => {
 
 const ids = ["a", "b", "c", "d", "e", "f", "constructor", "__proto__"];
 
-const rowOf = ({ collapsed, id, parentId }: TreeRow): TreeRow => ({
+const rowOf = ({ collapsed, id, parentId }: Readonly<TreeRow>): TreeRow => ({
   id,
   ...(collapsed === true && { collapsed }),
   ...(parentId !== undefined && { parentId }),
@@ -209,7 +210,7 @@ const treeRows = fc
   )
   .map((rows) => rows.map((row) => rowOf(row)));
 
-const unfolded = (rows: readonly TreeRow[]): TreeRow[] =>
+const unfolded = (rows: readonly Readonly<TreeRow>[]): TreeRow[] =>
   rows.map(({ id, parentId }) => rowOf({ id, ...(parentId !== undefined && { parentId }) }));
 
 interface Ancestry {
@@ -218,9 +219,9 @@ interface Ancestry {
 }
 
 // The rows above `row`, nearest first, walked one parent at a time; a repeat marks a cycle.
-const ancestry = (row: TreeRow, rows: readonly TreeRow[]): Ancestry => {
+const ancestry = (row: Readonly<TreeRow>, rows: readonly Readonly<TreeRow>[]): Ancestry => {
   const byId = new Map(rows.map((item) => [item.id, item]));
-  const above = (item: TreeRow): TreeRow | undefined =>
+  const above = (item: Readonly<TreeRow>): Readonly<TreeRow> | undefined =>
     item.parentId === undefined || item.parentId === item.id ? undefined : byId.get(item.parentId);
   const seen = new Set([row.id]);
   const result: string[] = [];
@@ -240,24 +241,28 @@ interface PlacedRow {
 }
 
 // For each row outside a cycle: its depth, and whether a folded row sits above it.
-const acyclicRows = (rows: readonly TreeRow[]): PlacedRow[] => {
+const acyclicRows = (rows: readonly Readonly<TreeRow>[]): PlacedRow[] => {
   const byId = new Map(rows.map((row) => [row.id, row]));
   return rows
     .map((row) => ({ id: row.id, ...ancestry(row, rows) }))
     .filter(({ isCyclic }) => !isCyclic)
-    .map(({ id, ids: above }) => ({
-      depth: above.length,
-      id,
-      isFolded: above.some((aboveId) => byId.get(aboveId)?.collapsed === true),
-    }));
+    .map(({ id, ids: above }) => {
+      const depth = above.length;
+      const isFolded = above.some((aboveId) => byId.get(aboveId)?.collapsed === true);
+      return { depth, id, isFolded };
+    });
 };
 
-const sortById = <T extends TreeRow>(rows: T[]): T[] =>
+const sortRows = (rows: readonly Readonly<TreeRow>[]): TreeRow[] =>
   rows.toSorted((left, right) => byText(left.id, right.id));
 
+type Visible = ReturnType<typeof flattenTreeRows<TreeRow>>;
+
 // Unfiltered, the app passes every row as a match.
-const showAll = (rows: readonly TreeRow[]): ReturnType<typeof flattenTreeRows<TreeRow>> =>
-  flattenTreeRows({ filtering: false, matches: rows, rows, sortRows: sortById });
+const showAll = (rows: readonly Readonly<TreeRow>[]): Visible => {
+  const matches = rows;
+  return flattenTreeRows<TreeRow>({ filtering: false, matches, rows, sortRows });
+};
 
 describe(flattenTreeRows, () => {
   it("shows every row exactly once, at its depth, when nothing is filtered or folded", () => {
@@ -285,9 +290,10 @@ describe(flattenTreeRows, () => {
     fc.assert(
       fc.property(treeRows, (rows) => {
         const shown = showAll(rows).map((entry) => entry.row.id);
+        const distinct = new Set(shown);
         const outsideCycles = acyclicRows(rows);
 
-        expect(new Set(shown).size).toBe(shown.length);
+        expect(distinct.size).toBe(shown.length);
         expect(outsideCycles.map(({ id }) => [id, shown.includes(id)])).toStrictEqual(
           outsideCycles.map(({ id, isFolded }) => [id, !isFolded]),
         );
@@ -301,7 +307,7 @@ describe(flattenTreeRows, () => {
     const rowsAndMatches = treeRows.chain((rows) => fc.tuple(fc.constant(rows), fc.subarray(rows)));
     fc.assert(
       fc.property(rowsAndMatches, ([rows, matches]) => {
-        const visible = flattenTreeRows({ filtering: true, matches, rows, sortRows: sortById });
+        const visible = flattenTreeRows({ filtering: true, matches, rows, sortRows });
         const expected = matches.flatMap((match) => [match.id, ...ancestry(match, rows).ids]);
         const matchedIds = new Set(matches.map((match) => match.id));
 
@@ -336,7 +342,7 @@ describe(collectRowFamilyIds, () => {
   });
 });
 
-// Path pieces a hostile or careless client might send: traversal, both separators, NUL, unicode,
+// Path pieces a hostile or careless client might send: traversal, both separators, NUL, Unicode,
 // an existing file, a directory nobody may enter, and the fixture directory itself.
 const pathText = (fixture: string): fc.Arbitrary<string> => {
   const piece = fc.oneof(
@@ -363,7 +369,7 @@ const pathText = (fixture: string): fc.Arbitrary<string> => {
 };
 
 describe(readBrowseTarget, () => {
-  const active = { filePath: path.join(os.tmpdir(), "gameplan.json"), id: "p" };
+  const active = { filePath: path.join(tmpdir(), "gameplan.json"), id: "p" };
   const named = new Set([
     "dir must be a non-empty string",
     "dir must not contain NUL bytes",

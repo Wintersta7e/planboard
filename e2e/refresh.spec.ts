@@ -1,30 +1,32 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import type { Row } from "../src/types.js";
 import {
-  type Board,
   expect,
   readJson,
+  registerFolder,
   saved,
   seedRows,
   test,
   watchPageErrors,
 } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 // Past the page's two seconds between looks at the board file.
 const REFRESH_DELAY = 2100;
 const COMBAT: Row = { f1: "Combat", id: "fe1" };
 const ARENA: Row = { f1: "Arena", id: "fe2" };
 
-const featureName = (page: Page, rowId: string) =>
+const featureName = (page: Page, rowId: string): Locator =>
   page.locator(`#main tbody tr[data-row-id="${rowId}"] [aria-label="Feature"]`);
 
 const open = async (page: Page, board: Board): Promise<void> => {
   await seedRows(board, { features: [COMBAT] });
-  await page.clock.install(); // the page looks at the file only when a test runs its clock
+  // The page looks at the file only when a test runs its clock.
+  await page.clock.install();
   await page.goto(board.url);
   await expect(featureName(page, "fe1")).toBeVisible();
 };
@@ -114,7 +116,8 @@ test("an open dialog holds the refresh back until it is closed", async ({ board,
 
 test("an unsaved edit is never replaced by the newer board", async ({ board, page }) => {
   const tab = await page.context().newPage();
-  const errors = watchPageErrors(tab); // the refused save is logged, so not the fixture's page
+  // The refused save is logged, so not the fixture's page.
+  const errors = watchPageErrors(tab);
   await open(tab, board);
   await featureName(tab, "fe1").fill("Melee");
 
@@ -135,8 +138,7 @@ test("a project another tab switched to does not replace this tab's board", asyn
   await open(page, board);
   const directory = path.join(path.dirname(board.file), "second");
   await mkdir(directory);
-  const added = await page.request.post(`${board.url}/api/projects`, { data: { dir: directory } });
-  const { id } = (await added.json()) as { id: string };
+  const id = await registerFolder(page, board, directory);
   await page.request.put(`${board.url}/api/projects/active`, { data: { id } });
 
   await look(page);

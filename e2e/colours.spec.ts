@@ -30,7 +30,9 @@ test("a select value named like a built-in object key still gets its own colour"
   const expected = await pillBackground(page, "constructor");
   expect(expected).not.toBe("");
   await expect
-    .poll(() => pill.evaluate((node) => (node instanceof HTMLElement ? node.style.background : "")))
+    .poll(async () =>
+      pill.evaluate((node) => (node instanceof HTMLElement ? node.style.background : "")),
+    )
     .toBe(expected);
 });
 
@@ -46,6 +48,8 @@ test("a select value with a character outside the BMP keeps its colour", async (
   const expected = await pillBackground(page, "\u{1F3AE} boss");
   expect(expected).not.toBe("");
   await expect
-    .poll(() => pill.evaluate((node) => (node instanceof HTMLElement ? node.style.background : "")))
+    .poll(async () =>
+      pill.evaluate((node) => (node instanceof HTMLElement ? node.style.background : "")),
+    )
     .toBe(expected);
 });

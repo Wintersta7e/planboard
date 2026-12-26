@@ -2,7 +2,8 @@ import type { Locator, Page } from "@playwright/test";
 
 import type { Row } from "../src/types.js";
 
-import { type Board, expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 // Drops the card with this row id on a board column, the way the browser ends a drag: a drop
 // event whose payload names the row.
@@ -16,10 +17,10 @@ const dropCard = async (page: Page, rowId: string, column: Locator): Promise<voi
 };
 
 // Seeds the Schedules sheet with these rows and opens it in the day view.
-const showSchedules = async (page: Page, board: Board, rows: Row[]): Promise<void> => {
+const showSchedules = async (page: Page, board: Board, rows: readonly Row[]): Promise<void> => {
   await seedRows(board, { schedules: rows });
   await page.goto(board.url);
-  await page.getByRole("tab", { name: /Schedules/ }).click();
+  await page.getByRole("tab", { name: /Schedules/v }).click();
   await page.getByRole("button", { name: "◷ day" }).click();
 };
 

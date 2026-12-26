@@ -1,18 +1,18 @@
-import { copyFile, mkdir, readFile, writeFile, chmod } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(import.meta.dirname, "..");
 const outputDirectory = path.join(root, "dist");
 const seaDirectory = path.join(outputDirectory, "sea");
 const require = createRequire(import.meta.url);
+const EXECUTABLE_MODE = 0o755;
 
-const run = async (command, commandArguments) =>
+const run = (command, commandArguments) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, commandArguments, {
       cwd: root,
@@ -38,8 +38,7 @@ const run = async (command, commandArguments) =>
 // the unused-dependency check.
 const resolvePackageBin = async (packageJsonPath, packageName, binName) => {
   const packageRoot = path.dirname(packageJsonPath);
-  const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
-  const bin = packageJson.bin;
+  const { bin } = JSON.parse(await readFile(packageJsonPath, "utf8"));
 
   if (typeof bin === "string") {
     return path.join(packageRoot, bin);
@@ -111,7 +110,7 @@ await run(process.execPath, ["--experimental-sea-config", configPath]);
 await copyFile(process.execPath, executablePath);
 
 if (process.platform !== "win32") {
-  await chmod(executablePath, 0o755);
+  await chmod(executablePath, EXECUTABLE_MODE);
 }
 
 const postjectCli = await resolvePackageBin(
@@ -128,4 +127,4 @@ await run(process.execPath, [
   "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2",
 ]);
 
-console.log(`wrote ${executablePath}`);
+process.stdout.write(`wrote ${executablePath}\n`);

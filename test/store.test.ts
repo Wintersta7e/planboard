@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
-import * as process from "node:process";
+import { platform } from "node:process";
 
 import { describe, expect, it } from "vitest";
 
@@ -28,7 +28,7 @@ import {
   StaleBoardError,
   writeBoardTextAtomic,
 } from "../src/store.js";
-import { temporaryDirectory } from "./helpers.js";
+import { BOARD_FILE, temporaryDirectory } from "./helpers.js";
 
 const parseJson = (text: string): unknown => JSON.parse(text) as unknown;
 
@@ -38,7 +38,7 @@ const expectRefusedWriteKeepsBoard = async (
   error: string | (new (...arguments_: never[]) => Error),
 ): Promise<void> => {
   const directory = await temporaryDirectory();
-  const filePath = path.join(directory, "gameplan.json");
+  const filePath = path.join(directory, BOARD_FILE);
   const original = '{\n  "sheets": []\n}\n';
   await writeFile(filePath, original, "utf8");
 
@@ -58,7 +58,7 @@ describe("jSON store", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
+    const filePath = path.join(directory, BOARD_FILE);
 
     await expect(ensureBoardFile({ filePath, projectName: "DemoGame" })).resolves.toBe("created");
     await expect(ensureBoardFile({ filePath, projectName: "DemoGame" })).resolves.toBe("existing");
@@ -73,7 +73,7 @@ describe("jSON store", () => {
 
     const directory = await temporaryDirectory();
 
-    await expect(readBoardText(path.join(directory, "gone", "gameplan.json"))).rejects.toThrow(
+    await expect(readBoardText(path.join(directory, "gone", BOARD_FILE))).rejects.toThrow(
       MissingBoardError,
     );
     await expect(readdir(directory)).resolves.toStrictEqual([]);
@@ -85,7 +85,7 @@ describe("jSON store", () => {
     const directory = await temporaryDirectory();
     await writeFile(path.join(directory, "plan"), "not a folder", "utf8");
 
-    await expect(readBoardText(path.join(directory, "plan", "gameplan.json"))).rejects.toThrow(
+    await expect(readBoardText(path.join(directory, "plan", BOARD_FILE))).rejects.toThrow(
       MissingBoardError,
     );
   });
@@ -94,7 +94,7 @@ describe("jSON store", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const filePath = path.join(directory, "gameplan.json");
+    const filePath = path.join(directory, BOARD_FILE);
 
     await writeBoardTextAtomic(filePath, JSON.stringify(emptyBoard));
 
@@ -159,7 +159,7 @@ const etagOf = (filePath: string, bytes: Buffer | string): string =>
 // A board on disk in bytes the store would never write itself, and the revision of those bytes.
 const boardOnDisk = async (): Promise<{ etag: string; filePath: string; original: string }> => {
   const directory = await temporaryDirectory();
-  const filePath = path.join(directory, "gameplan.json");
+  const filePath = path.join(directory, BOARD_FILE);
   const original = '{"sheets":[] }';
   await writeFile(filePath, original, "utf8");
   return { etag: etagOf(filePath, original), filePath, original };
@@ -214,8 +214,8 @@ describe("board revisions", () => {
 
   // Gone is not changed: a page told to reload would drop the last copy of the plan, its own.
   it.each<[string, string]>([
-    ["file", "gameplan.json"],
-    ["folder", path.join("gone", "gameplan.json")],
+    ["file", BOARD_FILE],
+    ["folder", path.join("gone", BOARD_FILE)],
   ])("calls the board missing once its %s is gone, and writes nothing", async (_what, name) => {
     expect.hasAssertions();
 
@@ -263,7 +263,7 @@ describe("board revisions", () => {
 describe(resolveBoardPath, () => {
   it("resolves a bare file name against the working directory", () => {
     expect.hasAssertions();
-    expect(resolveBoardPath("/work/game", "gameplan.json")).toBe("/work/game/gameplan.json");
+    expect(resolveBoardPath("/work/game", BOARD_FILE)).toBe("/work/game/gameplan.json");
   });
 
   it("resolves a nested file name against the working directory", () => {
@@ -286,8 +286,8 @@ describe(resolveBoardPath, () => {
 // save must reach the file it names instead of replacing the link with a copy.
 const linkedBoard = async (): Promise<{ link: string; target: string }> => {
   const directory = await temporaryDirectory();
-  const target = path.join(directory, "real", "gameplan.json");
-  const link = path.join(directory, "board", "gameplan.json");
+  const target = path.join(directory, "real", BOARD_FILE);
+  const link = path.join(directory, "board", BOARD_FILE);
   await mkdir(path.dirname(target));
   await mkdir(path.dirname(link));
   await writeFile(target, formatJson(emptyBoard), "utf8");
@@ -309,7 +309,7 @@ describe("a symlinked board", () => {
     expect(stats.isSymbolicLink()).toBe(true);
     await expect(readlink(link)).resolves.toBe(target);
     await expect(readFile(target, "utf8")).resolves.toBe(formatJson(edited));
-    await expect(readdir(path.dirname(link))).resolves.toStrictEqual(["gameplan.json"]);
+    await expect(readdir(path.dirname(link))).resolves.toStrictEqual([BOARD_FILE]);
   });
 
   it("queues a save through the link behind one to the file itself", async () => {
@@ -337,7 +337,7 @@ describe("a symlinked board", () => {
     expect.hasAssertions();
 
     const directory = await temporaryDirectory();
-    const link = path.join(directory, "gameplan.json");
+    const link = path.join(directory, BOARD_FILE);
     await symlink(link, link);
     const save = writeBoardTextAtomic(link, JSON.stringify(emptyBoard));
 
@@ -353,7 +353,7 @@ describe("a board that is not UTF-8", () => {
   it("is refused instead of read with its letters replaced", async () => {
     expect.hasAssertions();
 
-    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const filePath = path.join(await temporaryDirectory(), BOARD_FILE);
     await writeFile(filePath, Buffer.from('{"project":"Caf\u{E9}","sheets":[]}', "latin1"));
 
     await expect(readBoardText(filePath)).rejects.toThrow(InvalidBoardError);
@@ -362,7 +362,7 @@ describe("a board that is not UTF-8", () => {
   it("is told apart from one with a byte-order mark, which keeps every byte", async () => {
     expect.hasAssertions();
 
-    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const filePath = path.join(await temporaryDirectory(), BOARD_FILE);
     const text = '\u{FEFF}{"project":"Caf\u{E9}","sheets":[]}\r\n';
     await writeFile(filePath, text, "utf8");
 
@@ -371,12 +371,12 @@ describe("a board that is not UTF-8", () => {
 });
 
 // Windows has no such permissions to keep.
-describe.skipIf(process.platform === "win32")("a saved board's permissions", () => {
+describe.skipIf(platform === "win32")("a saved board's permissions", () => {
   // 664 is wider than the usual umask allows a new file to be.
   it.each(["600", "664", "640"])("stay as they were (%s)", async (permissions) => {
     expect.hasAssertions();
 
-    const filePath = path.join(await temporaryDirectory(), "gameplan.json");
+    const filePath = path.join(await temporaryDirectory(), BOARD_FILE);
     await writeFile(filePath, formatJson(emptyBoard), "utf8");
     await chmod(filePath, permissions);
 

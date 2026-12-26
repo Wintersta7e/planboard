@@ -1,11 +1,12 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:net";
+import { createServer } from "node:net";
+import type { Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { expect, freePort, startGameplan, stop, test } from "./fixtures.js";
 
-const holdAnyPort = (): Promise<{ port: number; server: Server }> =>
+const holdAnyPort = async (): Promise<{ port: number; server: Server }> =>
   new Promise((resolve, reject) => {
     const server = createServer();
     server.once("error", reject);
@@ -20,12 +21,12 @@ const holdAnyPort = (): Promise<{ port: number; server: Server }> =>
 test("a port taken between its pick and the server's bind does not fail the start", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "gameplan-e2e-"));
   const held = await holdAnyPort();
-  const ports = [held.port];
+  const heldPorts = [held.port].values();
   try {
     const started = await startGameplan(
       directory,
       path.join(directory, "gameplan.json"),
-      async () => ports.shift() ?? freePort(),
+      async () => heldPorts.next().value ?? freePort(),
     );
     try {
       expect(started.url).not.toBe(`http://127.0.0.1:${String(held.port)}`);

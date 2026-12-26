@@ -3,7 +3,6 @@ import { writeFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 
 import {
-  type Board,
   expect,
   field,
   number,
@@ -16,6 +15,7 @@ import {
   text,
   writeSheets,
 } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const COLUMNS = [
   text("Task"),
@@ -49,7 +49,7 @@ test("the first click after typing in a cell reaches the button under it", async
 
   await field(page, "a", "task").click();
   await page.keyboard.type("Y");
-  await page.getByRole("tab", { name: /Other/ }).click({ delay: 60 });
+  await page.getByRole("tab", { name: /Other/v }).click({ delay: 60 });
   await expect(page.locator("#sub h1")).toHaveText("Other");
 });
 
@@ -57,10 +57,11 @@ test("clicking another cell after typing puts the caret there", async ({ board, 
   await open(page, board);
 
   await field(page, "b", "task").click({ delay: 60 });
-  await settled(page); // the redraw that must not take the caret away
+  // The redraw that must not take the caret away.
+  await settled(page);
   await page.keyboard.type("Z");
 
-  await expect(field(page, "b", "task")).toHaveValue(/Z/);
+  await expect(field(page, "b", "task")).toHaveValue(/Z/v);
   await expect(field(page, "b", "task")).toBeFocused();
 });
 
@@ -192,7 +193,7 @@ test("the caret stays in a cell whose row gets its first sub-row", async ({ boar
 });
 
 test("the caret stays in a row the file gives no id", async ({ board, page }) => {
-  const write = (rows: object[]): Promise<void> =>
+  const write = async (rows: readonly object[]): Promise<void> =>
     writeFile(
       board.file,
       JSON.stringify({

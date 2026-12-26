@@ -24,8 +24,10 @@ describe(uid, () => {
 
     const ids = Array.from({ length: 1000 }, () => uid());
 
-    for (const id of ids) expect(id).toMatch(/^[\da-z]{7}$/);
+    for (const id of ids) expect(id).toMatch(/^[\da-z]{7}$/v);
 
-    expect(new Set(ids).size).toBe(1000);
+    const distinct = new Set(ids);
+
+    expect(distinct.size).toBe(1000);
   });
 });

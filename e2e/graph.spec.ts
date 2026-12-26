@@ -3,12 +3,13 @@ import { writeFile } from "node:fs/promises";
 import type { Locator, Page } from "@playwright/test";
 
 import type { GameplanFile, Row } from "../src/types.js";
-import { type Board, expect, readJson, seedRows, test } from "./fixtures.js";
+import { expect, readJson, seedRows, test } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 /**
 Opens the graph view of a Features sheet holding these rows.
 */
-const openGraph = async (board: Board, page: Page, features: Row[]): Promise<Locator> => {
+const openGraph = async (board: Board, page: Page, features: readonly Row[]): Promise<Locator> => {
   await seedRows(board, { features });
   await page.goto(board.url);
   await page.getByRole("button", { name: "⋔ graph" }).click();
@@ -58,7 +59,7 @@ test("Object.prototype names as row ids or blocker names do not move graph nodes
     { f1: "Polish", f4: "toString", id: "fe3" },
   ]);
   // Build and Polish start the chain (Polish names no row), Ship waits one step behind Build.
-  const node = (name: string) => graph.locator(".node", { hasText: name });
+  const node = (name: string): Locator => graph.locator(".node", { hasText: name });
   await expect(node("Build")).toHaveCSS("left", "12px");
   await expect(node("Polish")).toHaveCSS("left", "12px");
   await expect(node("Polish")).toHaveCSS("top", "88px");
@@ -74,7 +75,7 @@ test("a row whose id is __proto__ takes its own place in the graph", async ({ bo
     { f1: "Ship", f4: "Build", id: "fe2" },
     { f1: "Polish", f4: "Ship", id: "fe3" },
   ]);
-  const node = (name: string) => graph.locator(".node", { hasText: name });
+  const node = (name: string): Locator => graph.locator(".node", { hasText: name });
   await expect(node("Build")).toHaveCSS("left", "12px");
   await expect(node("Ship")).toHaveCSS("left", "262px");
   await expect(node("Polish")).toHaveCSS("left", "512px");

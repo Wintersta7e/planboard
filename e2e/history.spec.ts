@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
-import { type Board, expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
+import type { Board } from "./fixtures.js";
 
 const FEATURES = [
   { f1: "Combat", f3: "building", id: "fe1" },
@@ -32,7 +33,7 @@ test("the command palette filters rows and runs a command", async ({ board, page
   const palette = page.locator("#palDlg");
   const query = page.locator("#palQ");
   // The palette lists the loaded board, so the first shortcut waits until the board is drawn.
-  await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Features/v })).toBeVisible();
 
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
@@ -48,10 +49,10 @@ test("the command palette filters rows and runs a command", async ({ board, page
 
   await page.keyboard.press("Control+k");
   await query.fill("go to bugs");
-  await expect(palette.getByRole("button")).toHaveText([/Go to Bugs/]);
+  await expect(palette.getByRole("button")).toHaveText([/Go to Bugs/v]);
   await query.press("Enter");
   await expect(palette).toBeHidden();
-  await expect(page.getByRole("tab", { name: /Bugs/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /Bugs/v })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Bugs");
 });
 
@@ -65,10 +66,10 @@ test("the palette waits for the board instead of failing", async ({ board, page 
   await expect(palette).toBeHidden();
 
   release();
-  await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Features/v })).toBeVisible();
   await page.keyboard.press("Control+k");
   await expect(palette).toBeVisible();
-  await expect(palette.getByRole("button", { name: /New row/ })).toBeVisible();
+  await expect(palette.getByRole("button", { name: /New row/v })).toBeVisible();
 });
 
 test("the theme and overview buttons wait for the board instead of failing", async ({
@@ -83,14 +84,14 @@ test("the theme and overview buttons wait for the board instead of failing", asy
   await page.locator("#theme").click();
   await overview.click();
   await expect(root).not.toHaveAttribute("data-theme");
-  await expect(overview).not.toHaveClass(/\bon\b/);
+  await expect(overview).not.toHaveClass(/\bon\b/v);
 
   release();
-  await expect(page.getByRole("tab", { name: /Features/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /Features/v })).toBeVisible();
   await page.locator("#theme").click();
-  await expect(root).toHaveAttribute("data-theme", /^(light|dark)$/);
+  await expect(root).toHaveAttribute("data-theme", /^(?:dark|light)$/v);
   await overview.click();
-  await expect(overview).toHaveClass(/\bon\b/);
+  await expect(overview).toHaveClass(/\bon\b/v);
 });
 
 test("undo puts the previous value back on screen and on disk", async ({ board, page }) => {

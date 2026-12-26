@@ -2,12 +2,12 @@ import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, Server } from "node:http";
-import type * as http from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { Writable } from "node:stream";
 
-import { describe, expect, it, type MockInstance, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { MockInstance } from "vitest";
 
 import {
   currentBrowserPlatform,
@@ -66,17 +66,15 @@ const runCli = async (
   const error = collector();
   const opened: string[] = [];
 
-  const result = await runGameplanCli({
-    appHtml: APP_HTML,
-    argv,
-    cwd,
-    openBrowser: (url) => {
+  const recorded = {
+    openBrowser: (url: string): void => {
       opened.push(url);
     },
-    registryPath,
     stderr: error.stream,
     stdout: out.stream,
-  });
+  };
+  const appHtml = APP_HTML;
+  const result = await runGameplanCli({ ...recorded, appHtml, argv, cwd, registryPath });
 
   const { server } = result;
   if (server !== undefined) {
@@ -97,16 +95,14 @@ const MAX_START_ATTEMPTS = 5;
 const onFreePort = async <T>(
   start: (port: number) => Promise<T>,
   stderrOf: (outcome: T) => string,
+  attemptsLeft = MAX_START_ATTEMPTS,
 ): Promise<{ outcome: T; port: number }> => {
-  for (let attempt = 1; ; attempt += 1) {
-    const port = await freePort();
-    const outcome = await start(port);
-    const hasLostThePort =
-      stderrOf(outcome) === `gameplan: port ${String(port)} is already in use\n`;
-    if (!hasLostThePort || attempt >= MAX_START_ATTEMPTS) {
-      return { outcome, port };
-    }
-  }
+  const port = await freePort();
+  const outcome = await start(port);
+  const hasLostThePort = stderrOf(outcome) === `gameplan: port ${String(port)} is already in use\n`;
+  return hasLostThePort && attemptsLeft > 1
+    ? onFreePort(start, stderrOf, attemptsLeft - 1)
+    : { outcome, port };
 };
 
 const runCliOnFreePort = async (
@@ -128,10 +124,11 @@ const startInFreshDirectory = async (): Promise<{
 }> => {
   const cwd = await temporaryDirectory();
   const { port, ...run } = await runCliOnFreePort(cwd, "--no-open");
-  return { cwd, filePath: path.join(cwd, "gameplan.json"), port, run };
+  const filePath = path.join(cwd, "gameplan.json");
+  return { cwd, filePath, port, run };
 };
 
-const trackedServer = (): http.Server => {
+const trackedServer = (): Server => {
   const created = createServer();
   onTestFinished(() => {
     created.close();
@@ -139,30 +136,41 @@ const trackedServer = (): http.Server => {
   return created;
 };
 
+interface FailingLauncher {
+  launch: LaunchCommand;
+  tried: string[][];
+}
+
+const isCallback = (value: unknown): value is () => void => typeof value === "function";
+
 // A server whose listen() calls play out `outcomes` in turn, the last one repeating: an errno
 // code fails that call, "bound" succeeds without touching the network. EACCES and a run of taken
 // ports cannot be arranged on demand, and real ports would race other processes for them.
 const scriptedServer = (
   ...outcomes: readonly string[]
-): { listen: MockInstance; server: http.Server } => {
+): { listen: MockInstance; server: Server } => {
   const server = trackedServer();
   let call = 0;
-  const listen = vi.spyOn(server, "listen").mockImplementation((...listenArguments: unknown[]) => {
-    const outcome = outcomes[Math.min(call, outcomes.length - 1)] ?? "bound";
-    call += 1;
-    queueMicrotask(() => {
-      if (outcome === "bound") {
-        (listenArguments.at(-1) as () => void)();
-      } else {
-        server.emit("error", Object.assign(new Error(`listen ${outcome}`), { code: outcome }));
-      }
+  const listen = vi
+    .spyOn(server, "listen")
+    .mockImplementation((...listenArguments: readonly unknown[]) => {
+      const outcome = outcomes[Math.min(call, outcomes.length - 1)] ?? "bound";
+      call += 1;
+      queueMicrotask(() => {
+        if (outcome === "bound") {
+          const onListening = listenArguments.at(-1);
+          if (!isCallback(onListening)) throw new TypeError("listen() was given no callback");
+          onListening();
+        } else {
+          server.emit("error", Object.assign(new Error(`listen ${outcome}`), { code: outcome }));
+        }
+      });
+      return server;
     });
-    return server;
-  });
   return { listen, server };
 };
 
-const refusingServer = (code: string): { listen: MockInstance; server: http.Server } =>
+const refusingServer = (code: string): { listen: MockInstance; server: Server } =>
   scriptedServer(code);
 
 describe(parseArguments, () => {
@@ -319,13 +327,12 @@ describe("browser opener", () => {
   });
 
   // Each launch fails with the code queued for it; the list records what was tried.
-  const failingLauncher = (
-    codes: (string | undefined)[],
-  ): { launch: LaunchCommand; tried: string[][] } => {
+  const failingLauncher = (codes: readonly (string | undefined)[]): FailingLauncher => {
     const tried: string[][] = [];
+    const queued = codes.values();
     const launch: LaunchCommand = (command, commandArguments, onError) => {
       tried.push([command, ...commandArguments]);
-      const code = codes.shift();
+      const code = queued.next().value;
       if (code !== undefined) onError(Object.assign(new Error(code), { code }));
     };
     return { launch, tried };
@@ -729,7 +736,7 @@ describe(runGameplanCli, () => {
     const response = await fetch(`http://127.0.0.1:${String(run.port)}/api/data`);
 
     expect(run.result.exitCode).toBe(0);
-    expect(run.stderr()).toMatch(/^gameplan: could not update the project list: [^\n]+\n$/u);
+    expect(run.stderr()).toMatch(/^gameplan: could not update the project list: [^\n]+\n$/v);
     expect(response.status).toBe(200);
   });
 
@@ -778,14 +785,13 @@ const runEntry = async (
   const error = collector();
   const before = process.exitCode;
   try {
-    await runGameplanEntry({
+    const surroundings = {
       appHtml: APP_HTML,
-      argv,
-      cwd,
       registryPath: path.join(cwd, ".gameplan-test-registry", "projects.json"),
       stderr: error.stream,
       stdout: collector().stream,
-    });
+    };
+    await runGameplanEntry({ ...surroundings, argv, cwd });
     return { exitCode: process.exitCode, stderr: error.text() };
   } finally {
     process.exitCode = before;
@@ -822,6 +828,6 @@ describe(runGameplanEntry, () => {
     );
 
     expect(run.exitCode).toBe(1);
-    expect(run.stderr).toMatch(/^gameplan: EEXIST: [^\n]*\n$/u);
+    expect(run.stderr).toMatch(/^gameplan: EEXIST: [^\n]*\n$/v);
   });
 });
