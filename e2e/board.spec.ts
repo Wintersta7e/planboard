@@ -5,7 +5,7 @@ import type { Row } from "../src/types.js";
 import { expect, readJson, saved, seedRows, test } from "./fixtures.js";
 import type { Board } from "./fixtures.js";
 
-// Drops the card with this row id on a board column, the way the browser ends a drag: a drop
+// Drops the card with this row id at the end of a board column, the way the browser ends a drag: a drop
 // event whose payload names the row.
 const dropCard = async (page: Page, rowId: string, column: Locator): Promise<void> => {
   const dataTransfer = await page.evaluateHandle((id) => {
@@ -13,7 +13,7 @@ const dropCard = async (page: Page, rowId: string, column: Locator): Promise<voi
     transfer.setData("text/plain", id);
     return transfer;
   }, rowId);
-  await column.dispatchEvent("drop", { dataTransfer });
+  await column.dispatchEvent("drop", { clientY: Number.MAX_SAFE_INTEGER, dataTransfer });
 };
 
 // Seeds the Schedules sheet with these rows and opens it in the day view.

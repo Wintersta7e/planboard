@@ -1097,6 +1097,15 @@ td.rowactions {
   opacity: 0.45;
 }
 
+/* Where a dragged card would go. */
+.card.before {
+  box-shadow: 0 -6px 0 -3px var(--brand);
+}
+
+.card.last {
+  box-shadow: 0 6px 0 -3px var(--brand);
+}
+
 .card .title {
   font-weight: 600;
   font-size: 13px;
