@@ -2,7 +2,23 @@ import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import fc from "fast-check";
+import {
+  array,
+  boolean,
+  constant,
+  constantFrom,
+  assert as holds,
+  integer,
+  jsonValue,
+  oneof,
+  property,
+  record,
+  string,
+  subarray,
+  tuple,
+  uniqueArray,
+} from "fast-check";
+import type { Arbitrary } from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { collectRowFamilyIds, flattenTreeRows } from "../src/app/tree.js";
@@ -43,46 +59,45 @@ const isUsageFailure = (failure: unknown): boolean =>
 
 describe(parseArguments, () => {
   // Help switches are rare on purpose: either one short-circuits the whole parse.
-  const flag = fc.oneof(
-    { arbitrary: fc.constantFrom("--file", "--port", "--no-open", "--", "-p"), weight: 5 },
-    { arbitrary: fc.constantFrom("--help", "-h"), weight: 1 },
+  const flag = oneof(
+    { arbitrary: constantFrom("--file", "--port", "--no-open", "--", "-p"), weight: 5 },
+    { arbitrary: constantFrom("--help", "-h"), weight: 1 },
   );
-  const value = fc.oneof(
-    fc.string(),
-    fc.integer({ max: 70_000, min: -5 }).map(String),
-    fc.constantFrom("0x1f", "1e3", " 80 ", ""),
+  const value = oneof(
+    string(),
+    integer({ max: 70_000, min: -5 }).map(String),
+    constantFrom("0x1f", "1e3", " 80 ", ""),
   );
-  const argvText = fc
-    .array(
-      fc.oneof(
-        { arbitrary: fc.tuple(flag, value), weight: 3 },
-        { arbitrary: fc.tuple(flag), weight: 1 },
-        { arbitrary: fc.tuple(value), weight: 1 },
-      ),
-      { maxLength: 5 },
-    )
-    .map((parts) => parts.flat());
+  const argvText = array(
+    oneof(
+      { arbitrary: tuple(flag, value), weight: 3 },
+      { arbitrary: tuple(flag), weight: 1 },
+      { arbitrary: tuple(value), weight: 1 },
+    ),
+    { maxLength: 5 },
+  ).map((parts) => parts.flat());
 
-  it("rejects a command line only with a usage error", () => {
+  it("rejects a command line only with a usage error", async () => {
     expect.hasAssertions();
 
-    fc.assert(
-      fc.property(argvText, (argv) => {
+    await holds(
+      property(argvText, (argv) => {
         expect(isUsageFailure(parseFailure(argv))).toBe(true);
       }),
     );
   });
 
   // A value the parser must take as a value: not a flag, and not a help switch it scans for first.
-  const fileName = fc.string().filter((name) => !name.startsWith("--") && name !== "-h");
-  const option = fc.oneof(
+  const fileName = string().filter((name) => !name.startsWith("--") && name !== "-h");
+  const option = oneof(
     fileName.map((name) => ({ argv: ["--file", name] as const, fileName: name })),
-    fc
-      .integer({ max: 65_535, min: 1 })
-      .map((port) => ({ argv: ["--port", String(port)] as const, port })),
-    fc.constant({ argv: ["--no-open"] as const, noOpen: true }),
+    integer({ max: 65_535, min: 1 }).map((port) => ({
+      argv: ["--port", String(port)] as const,
+      port,
+    })),
+    constant({ argv: ["--no-open"] as const, noOpen: true }),
   );
-  type Option = typeof option extends fc.Arbitrary<infer T> ? T : never;
+  type Option = typeof option extends Arbitrary<infer T> ? T : never;
 
   // The parse the options describe, restated: defaults, then the last of each flag wins.
   type Parsed = ReturnType<typeof parseArguments>;
@@ -104,11 +119,11 @@ describe(parseArguments, () => {
     return parsed;
   };
 
-  it("reads back every valid flag it is given, the last one winning", () => {
+  it("reads back every valid flag it is given, the last one winning", async () => {
     expect.hasAssertions();
 
-    fc.assert(
-      fc.property(fc.array(option, { maxLength: 6 }), (options) => {
+    await holds(
+      property(array(option, { maxLength: 6 }), (options) => {
         expect(parseArguments(options.flatMap((entry) => entry.argv))).toStrictEqual(
           expectedParse(options),
         );
@@ -129,19 +144,19 @@ const textOf = (data: unknown, isCompact: boolean): string =>
   isCompact ? JSON.stringify(data) : JSON.stringify(data, undefined, 4);
 
 describe(writeBoardTextAtomic, () => {
-  const board = fc.record(
-    { name: fc.string(), sheets: fc.array(fc.jsonValue(), { maxLength: 4 }) },
+  const board = record(
+    { name: string(), sheets: array(jsonValue(), { maxLength: 4 }) },
     { requiredKeys: ["sheets"] },
   );
   // Close to a board but not one: the guard must tell these apart.
-  const nearBoard = fc.record({ sheets: fc.jsonValue() });
-  const anyValue = fc.oneof(board, nearBoard, fc.jsonValue());
+  const nearBoard = record({ sheets: jsonValue() });
+  const anyValue = oneof(board, nearBoard, jsonValue());
 
-  it("tells a board from anything else", () => {
+  it("tells a board from anything else", async () => {
     expect.hasAssertions();
 
-    fc.assert(
-      fc.property(anyValue, (data) => {
+    await holds(
+      property(anyValue, (data) => {
         expect(isBoardShaped(data)).toBe(isBoardLike(data));
       }),
     );
@@ -152,8 +167,8 @@ describe(writeBoardTextAtomic, () => {
 
     const filePath = path.join(await temporaryDirectory(), "planboard.json");
 
-    await fc.assert(
-      fc.asyncProperty(board, fc.boolean(), async (data, isCompact) => {
+    await holds(
+      property(board, boolean(), async (data, isCompact) => {
         const written = await writeBoardTextAtomic(filePath, textOf(data, isCompact));
         const read = await readBoardText(filePath);
 
@@ -177,8 +192,8 @@ describe(writeBoardTextAtomic, () => {
     await writeFile(filePath, kept);
     const notBoard = anyValue.filter((data) => !isBoardLike(data));
 
-    await fc.assert(
-      fc.asyncProperty(notBoard, fc.boolean(), async (data, isCompact) => {
+    await holds(
+      property(notBoard, boolean(), async (data, isCompact) => {
         await expect(writeBoardTextAtomic(filePath, textOf(data, isCompact))).rejects.toThrow(
           'board must be a JSON object with a "sheets" array',
         );
@@ -197,19 +212,17 @@ const rowOf = ({ collapsed, id, parentId }: Readonly<TreeRow>): TreeRow => ({
 });
 
 // Unique ids; a parent may be another row, the row itself, a missing row, or none. Cycles occur.
-const treeRows = fc
-  .uniqueArray(
-    fc.record(
-      {
-        collapsed: fc.boolean(),
-        id: fc.constantFrom(...ids),
-        parentId: fc.constantFrom(...ids, "missing"),
-      },
-      { requiredKeys: ["id"] },
-    ),
-    { maxLength: ids.length, selector: (row) => row.id },
-  )
-  .map((rows) => rows.map((row) => rowOf(row)));
+const treeRows = uniqueArray(
+  record(
+    {
+      collapsed: boolean(),
+      id: constantFrom(...ids),
+      parentId: constantFrom(...ids, "missing"),
+    },
+    { requiredKeys: ["id"] },
+  ),
+  { maxLength: ids.length, selector: (row) => row.id },
+).map((rows) => rows.map((row) => rowOf(row)));
 
 const unfolded = (rows: readonly Readonly<TreeRow>[]): TreeRow[] =>
   rows.map(({ id, parentId }) => rowOf({ id, ...(parentId !== undefined && { parentId }) }));
@@ -266,11 +279,11 @@ const showAll = (rows: readonly Readonly<TreeRow>[]): Visible => {
 };
 
 describe(flattenTreeRows, () => {
-  it("shows every row exactly once, at its depth, when nothing is filtered or folded", () => {
+  it("shows every row exactly once, at its depth, when nothing is filtered or folded", async () => {
     expect.hasAssertions();
 
-    fc.assert(
-      fc.property(treeRows.map(unfolded), (rows) => {
+    await holds(
+      property(treeRows.map(unfolded), (rows) => {
         const visible = showAll(rows);
         const depthOf = new Map(visible.map((entry) => [entry.row.id, entry.depth]));
         const outsideCycles = acyclicRows(rows);
@@ -285,11 +298,11 @@ describe(flattenTreeRows, () => {
     );
   });
 
-  it("hides exactly the rows under a folded ancestor", () => {
+  it("hides exactly the rows under a folded ancestor", async () => {
     expect.hasAssertions();
 
-    fc.assert(
-      fc.property(treeRows, (rows) => {
+    await holds(
+      property(treeRows, (rows) => {
         const shown = showAll(rows).map((entry) => entry.row.id);
         const distinct = new Set(shown);
         const outsideCycles = acyclicRows(rows);
@@ -302,12 +315,12 @@ describe(flattenTreeRows, () => {
     );
   });
 
-  it("filters to the matches and their ancestors, each once", () => {
+  it("filters to the matches and their ancestors, each once", async () => {
     expect.hasAssertions();
 
-    const rowsAndMatches = treeRows.chain((rows) => fc.tuple(fc.constant(rows), fc.subarray(rows)));
-    fc.assert(
-      fc.property(rowsAndMatches, ([rows, matches]) => {
+    const rowsAndMatches = treeRows.chain((rows) => tuple(constant(rows), subarray(rows)));
+    await holds(
+      property(rowsAndMatches, ([rows, matches]) => {
         const visible = flattenTreeRows({ filtering: true, matches, rows, sortRows });
         const expected = matches.flatMap((match) => [match.id, ...ancestry(match, rows).ids]);
         const matchedIds = new Set(matches.map((match) => match.id));
@@ -324,13 +337,13 @@ describe(flattenTreeRows, () => {
 });
 
 describe(collectRowFamilyIds, () => {
-  const rootIds = fc.uniqueArray(fc.constantFrom(...ids, "missing"), { maxLength: 3 });
+  const rootIds = uniqueArray(constantFrom(...ids, "missing"), { maxLength: 3 });
 
-  it("holds the roots and every row whose ancestry reaches one, nothing else", () => {
+  it("holds the roots and every row whose ancestry reaches one, nothing else", async () => {
     expect.hasAssertions();
 
-    fc.assert(
-      fc.property(treeRows, rootIds, (rows, roots) => {
+    await holds(
+      property(treeRows, rootIds, (rows, roots) => {
         const descendants = rows
           .filter((row) => ancestry(row, rows).ids.some((id) => roots.includes(id)))
           .map((row) => row.id);
@@ -345,15 +358,15 @@ describe(collectRowFamilyIds, () => {
 
 // Path pieces a hostile or careless client might send: traversal, both separators, NUL, Unicode,
 // an existing file, a directory nobody may enter, and the fixture directory itself.
-const pathText = (fixture: string): fc.Arbitrary<string> => {
-  const piece = fc.oneof(
-    { arbitrary: fc.constantFrom("..", ".", "/", "\\", "\0", "~", "sub", "unicodé ✓"), weight: 4 },
-    { arbitrary: fc.constantFrom("file.txt", "locked", "planboard.json"), weight: 2 },
-    { arbitrary: fc.constant(fixture), weight: 3 },
-    { arbitrary: fc.string({ maxLength: 4, unit: "grapheme" }), weight: 2 },
+const pathText = (fixture: string): Arbitrary<string> => {
+  const piece = oneof(
+    { arbitrary: constantFrom("..", ".", "/", "\\", "\0", "~", "sub", "unicodé ✓"), weight: 4 },
+    { arbitrary: constantFrom("file.txt", "locked", "planboard.json"), weight: 2 },
+    { arbitrary: constant(fixture), weight: 3 },
+    { arbitrary: string({ maxLength: 4, unit: "grapheme" }), weight: 2 },
   );
-  const pieces = fc.array(piece, { maxLength: 6 });
-  const entry = fc.constantFrom(
+  const pieces = array(piece, { maxLength: 6 });
+  const entry = constantFrom(
     ["file.txt"],
     ["file.txt", "inside"],
     ["locked"],
@@ -361,7 +374,7 @@ const pathText = (fixture: string): fc.Arbitrary<string> => {
     ["sub", "unicodé ✓"],
     ["missing"],
   );
-  return fc.oneof(
+  return oneof(
     entry.map((names) => [fixture, ...names].join(path.sep)),
     pieces.map((parts) => parts.join("")),
     pieces.map((parts) => parts.join(path.sep)),
@@ -402,8 +415,8 @@ describe(readBrowseTarget, () => {
     await mkdir(locked, { mode: 0o000 });
 
     try {
-      await fc.assert(
-        fc.asyncProperty(pathText(fixture), async (directory) => {
+      await holds(
+        property(pathText(fixture), async (directory) => {
           expect(isNamedFailure(await browseFailure(directory))).toBe(true);
         }),
       );
@@ -444,14 +457,14 @@ describe(readProjectDirectory, () => {
     // A directory nobody may enter: anything below it fails with EACCES.
     const locked = path.join(fixture, "locked");
     await mkdir(locked, { mode: 0o000 });
-    const body = fc.oneof(
+    const body = oneof(
       pathText(fixture).map((directory) => ({ dir: directory })),
-      fc.jsonValue(),
+      jsonValue(),
     );
 
     try {
-      await fc.assert(
-        fc.asyncProperty(body, async (value) => {
+      await holds(
+        property(body, async (value) => {
           expect(allowed).toContain(await projectOutcome(value));
         }),
       );
