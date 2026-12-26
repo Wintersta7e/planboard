@@ -1,5 +1,4 @@
 import type { GameplanFile } from "../types.js";
-import { uid } from "./ids.js";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -36,14 +35,21 @@ export const boardProblem = (data: unknown): string | undefined => {
 /**
 Gives every row whose id is missing, or already used in its sheet, one of its own. Rows are found,
 drawn and deleted by id, so two sharing one would show as one and be deleted together. The first
-holder keeps the id: its sub-rows name it.
+holder keeps the id: its sub-rows name it. The new id goes by the row's place, not by chance, so a
+page that reads the file again finds the row it had.
 */
 export const repairRowIds = (board: GameplanFile): void => {
   for (const { rows } of board.sheets) {
+    const taken = new Set<unknown>(rows.map((row) => row.id));
     const used = new Set<unknown>();
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       const id: unknown = row.id;
-      if ((id ?? "") === "" || used.has(id)) row.id = uid();
+      if ((id ?? "") === "" || used.has(id)) {
+        let place = index + 1;
+        while (taken.has(`row-${String(place)}`)) place += 1;
+        row.id = `row-${String(place)}`;
+        taken.add(row.id);
+      }
       used.add(row.id);
     }
   }

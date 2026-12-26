@@ -227,12 +227,12 @@ const readProjectSummary = async (filePath: string): Promise<ProjectSummary> => 
 };
 
 /**
-The project list is there and cannot be read. Answered by name on every route: an empty list would
-tell the user their projects are gone, and the system's message names a local path.
+The project list is there and cannot be read or written. Answered by name on every route: an empty
+list would tell the user their projects are gone, and the system's message names a local path.
 */
 class ProjectListError extends Error {
-  constructor(cause: unknown) {
-    super("could not read the project list", { cause });
+  constructor(verb: "read" | "update", cause: unknown) {
+    super(`could not ${verb} the project list`, { cause });
   }
 }
 
@@ -241,7 +241,15 @@ const readProjects = async (registryPath: string): Promise<ProjectEntry[]> => {
     const { projects } = await readProjectRegistry(registryPath);
     return projects;
   } catch (error) {
-    throw new ProjectListError(error);
+    throw new ProjectListError("read", error);
+  }
+};
+
+const updateProjects = async <T>(update: Promise<T>): Promise<T> => {
+  try {
+    return await update;
+  } catch (error) {
+    throw new ProjectListError("update", error);
   }
 };
 
@@ -643,11 +651,12 @@ const addProject: BodyRouteHandler = async ({ body, response, state }) => {
   try {
     const directory = await readProjectDirectory(parseJsonBody(body));
     const filePath = path.join(directory, "gameplan.json");
-    // Read first, so a list that cannot take the project leaves no new board behind either.
+    // Read first, so that a list which cannot be read leaves no new board behind. One that cannot be
+    // written does; adding the folder again then takes that board as it is.
     await readProjects(state.registryPath);
     const name = projectNameForDirectory(directory);
     const wasCreated = (await createBoardIfMissing(filePath, name)) === "created";
-    const project = await registerProject(filePath, state.registryPath);
+    const project = await updateProjects(registerProject(filePath, state.registryPath));
     send(
       response,
       200,
@@ -696,7 +705,8 @@ const removeProject: BodyRouteHandler = async (context) => {
   }
 
   // This forgets the bookmark. The board file is the user's plan and is never touched.
-  if ((await unregisterProject(id, state.registryPath)) === undefined) {
+  const removed = await updateProjects(unregisterProject(id, state.registryPath));
+  if (removed === undefined) {
     sendJsonError(response, 404, "unknown project");
     return;
   }

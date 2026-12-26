@@ -236,3 +236,43 @@ describe("reads the filesystem keeps refusing", () => {
     await expect(fs.readdir(projectDirectory)).resolves.toStrictEqual([]);
   });
 });
+
+// A list that can be read but not replaced: its folder is read-only, say.
+describe("a project list the filesystem refuses to replace", () => {
+  afterEach(() => {
+    vi.mocked(fs.rename).mockReset();
+  });
+
+  it("answers a named error for a project added or removed, and changes nothing listed", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const filePath = path.join(directory, "gameplan.json");
+    const registryPath = path.join(directory, "registry", "projects.json");
+    await fs.writeFile(filePath, '{"sheets":[]}', "utf8");
+    await registerProject(filePath, registryPath);
+    const other = await registerProject(path.join(directory, "Other", "g.json"), registryPath);
+    const before = await fs.readFile(registryPath, "utf8");
+    const projectDirectory = path.join(directory, "New");
+    await fs.mkdir(projectDirectory);
+    const server = createGameplanServer({ appHtml: "<!doctype html>", filePath, registryPath });
+    const { url } = await listenOnEphemeralPort(server);
+    const refused = Object.assign(new Error(`EROFS: system message, rename '${registryPath}'`), {
+      code: "EROFS",
+    });
+    vi.mocked(fs.rename).mockRejectedValue(refused);
+    const send = async (method: string, body: unknown): Promise<unknown[]> => {
+      const response = await fetch(`${url}/api/projects`, {
+        body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" },
+        method,
+      });
+      return [response.status, await response.json()];
+    };
+    const error = "could not update the project list";
+
+    await expect(send("POST", { dir: projectDirectory })).resolves.toStrictEqual([400, { error }]);
+    await expect(send("DELETE", { id: other.id })).resolves.toStrictEqual([500, { error }]);
+    await expect(fs.readFile(registryPath, "utf8")).resolves.toBe(before);
+  });
+});

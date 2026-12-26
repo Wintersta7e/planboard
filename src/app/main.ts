@@ -143,7 +143,7 @@ interface AppState {
   boardOf: string; // the project that board file belongs to -- see refresh
   projectId: string | undefined; // its entry in REG; another tab can have the server on another
   loads: number; // the latest board asked for -- see loadData
-  switches: number; // the latest project switched to -- see switchProject
+  switching: Promise<void>; // the latest project switch; the next one waits for it
   refreshing: boolean; // a look for a newer board is on its way
   isPressed: boolean; // a mouse button or finger is down -- see renderSoon
   isRedrawDue: boolean; // a redraw waits for its release
@@ -180,7 +180,7 @@ const state: AppState = {
   boardOf: "",
   projectId: undefined,
   loads: 0,
-  switches: 0,
+  switching: Promise.resolve(),
   refreshing: false,
   isPressed: false,
   isRedrawDue: false,
@@ -399,8 +399,8 @@ const settleRename = (rename: Rename): number => {
 
 // A name is saved while it is still being typed, and its links have to go along: a page closed
 // then would leave them on a name no row has. Whether the board may be saved as it is. It may not
-// while the text so far is empty or the name of another row, whose links could no longer be told
-// apart from these.
+// while the text so far is empty or a name that links already go by, another row's or none's: they
+// could no longer be told apart from these.
 const hasCarriedRename = (): boolean => {
   const { rename } = state;
   if (!rename) return true;
@@ -409,11 +409,27 @@ const hasCarriedRename = (): boolean => {
   const hasOwnLinks =
     backlinksFor(rename.sheet, rename.from).count > 0 && !isNamedElsewhere(rename, rename.from);
   if (isSettled || !hasOwnLinks) return true;
-  if (linkText(to) === "" || isNamedElsewhere(rename, to)) return false;
+  const isTaken = backlinksFor(rename.sheet, to).count > 0 || isNamedElsewhere(rename, to);
+  if (isTaken || linkText(to) === "") return false;
   settleRename(rename);
   rename.from = to;
   return true;
 };
+
+const noteLinksLeft = (count: number, name: Cell): void => {
+  if (count === 0) return;
+  const links = count === 1 ? "1 link still points" : `${String(count)} links still point`;
+  setStatus(`${links} at "${String(name)}" (another row has that name)`);
+};
+
+function finishRename(): void {
+  const { rename } = state;
+  if (!rename) return;
+  state.rename = undefined;
+  // A save that waited for the name to be finished is due now.
+  if (state.dirty && !state.stale) saveSoon();
+  noteLinksLeft(settleRename(rename), rename.from);
+}
 
 // Which views this sheet's shape can support.
 const caps = (): Caps => {
@@ -544,8 +560,12 @@ addEventListener("beforeunload", (event) => {
 
 // Makes this the board in memory. The open sheet stays open if the board still has it.
 function holdBoard(board: GameplanFile): void {
-  if (board.sheets.every((s) => s.id !== state.sheetId))
-    state.sheetId = present(board.sheets[0]).id;
+  state.rename = undefined; // its row was one of the board before
+  if (board.sheets.every((s) => s.id !== state.sheetId)) {
+    const { dash } = state;
+    openSheet(present(board.sheets[0]).id);
+    state.dash = dash;
+  }
   state.DB = board;
 }
 
@@ -926,12 +946,14 @@ function referenceCell(s: Sheet, r: Row, c: Column): HTMLDivElement {
   });
   picker.setAttribute("aria-label", c.name);
   picker.addEventListener("change", () => {
+    const from = r[c.id];
+    let left = 0;
     mutate(() => {
-      const from = r[c.id];
       r[c.id] = picker.value;
       // The link a sheet is named by: picking another one renames the row.
-      if (c === primaryText(s)) settleRename({ sheet: s, col: c, row: r, from });
+      if (c === primaryText(s)) left = settleRename({ sheet: s, col: c, row: r, from });
     });
+    noteLinksLeft(left, from);
   });
   wrap.append(chip);
   wrap.append(picker);
@@ -1028,17 +1050,14 @@ function textCell(s: Sheet, r: Row, c: Column, ci: number, pt: Column | undefine
     save();
   });
   input.addEventListener("change", () => {
-    const { rename } = state;
-    state.rename = undefined;
-    // A save that waited for the name to be finished is due now.
-    if (state.dirty && !state.stale) saveSoon();
-    const left = rename ? settleRename(rename) : 0;
-    if (rename && left) {
-      const links = left === 1 ? "1 link still points" : `${String(left)} links still point`;
-      setStatus(`${links} at "${String(rename.from)}" (another row has that name)`);
-    }
+    finishRename();
     // Committed: refresh anything derived from this text.
     renderSoon();
+  });
+  // A name typed and put back is no change to the browser, but the rename it began is over too.
+  // Leaving the window blurs the field as well, but does not leave it.
+  input.addEventListener("blur", () => {
+    if (document.activeElement !== input) finishRename();
   });
   // Listened to as an HTMLElement: on the input-or-textarea union, TS types the event as Event.
   const field: HTMLElement = input;
@@ -1911,7 +1930,8 @@ function projectSlot(p: ProjectEntry): HTMLDivElement {
   b.append(nm);
   b.append(element("div", "meta", projectMeta(p)));
   b.title = p.path;
-  if (!isActive) {
+  // Another tab can have moved the server on: the project shown here then has to be opened again.
+  if (!isActive || p.id !== state.REG.activeId) {
     b.addEventListener("click", () => {
       void switchProject(p.id);
     });
@@ -2182,24 +2202,21 @@ const drawnRow = (rowId: string): HTMLElement | undefined =>
 // the end of a row, the row alone.
 const fieldKey = (r: Row, c?: Column): string => JSON.stringify(c ? [r.id, c.id] : [r.id]);
 
-const controlsOf = (field: Element): HTMLElement[] => [
-  ...field.querySelectorAll<HTMLElement>("input, select, textarea, button"),
-];
+// Told apart by kind, not by place: a redraw can put a button in front of the others.
+const kindOf = (control: Element): string =>
+  control instanceof HTMLButtonElement ? control.className : control.tagName;
 
 interface TypingAt {
   key: string | undefined;
-  index: number; // which of the field's controls: a cell can hold buttons beside its input
+  kind: string; // which of the field's controls: a cell can hold buttons beside its input
   selection: [start: number | null, end: number | null] | undefined; // of a text field
 }
 
 function typingAt(): TypingAt | undefined {
   const active = document.activeElement;
   const field = active?.closest("[data-field]");
-  if (!(field instanceof HTMLElement)) return undefined;
-  const at = {
-    key: field.dataset["field"],
-    index: controlsOf(field).findIndex((control) => control === active),
-  };
+  if (!active || !(field instanceof HTMLElement)) return undefined;
+  const at = { key: field.dataset["field"], kind: kindOf(active) };
   const isTextField = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
   return {
     ...at,
@@ -2212,7 +2229,8 @@ function resumeTyping(at: TypingAt | undefined): void {
   const field = [...document.querySelectorAll("[data-field]")].find(
     (node) => node instanceof HTMLElement && node.dataset["field"] === at.key,
   );
-  const input = field ? controlsOf(field)[at.index] : undefined;
+  const controls = field?.querySelectorAll<HTMLElement>("input, select, textarea, button") ?? [];
+  const input = [...controls].find((control) => kindOf(control) === at.kind);
   if (!input) return;
   input.focus({ preventScroll: true });
   if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) return;
@@ -2325,7 +2343,18 @@ function render(): void {
    keys go nowhere. So the redraw waits for the key to be done, or for the press to be released. */
 function renderSoon(): void {
   if (state.isPressed) state.isRedrawDue = true;
-  else setTimeout(render, 0);
+  else
+    setTimeout(() => {
+      renderUnlessHeld();
+    }, 0);
+}
+
+// Moving on to a field that a redraw cannot put back as it was holds the redraw until that is left:
+// what is typed next would go in at another place in the number.
+function renderUnlessHeld(held = UNFINISHED): void {
+  const active = document.activeElement;
+  if (active?.matches(held)) active.addEventListener("blur", renderSoon, { once: true });
+  else render();
 }
 
 function release(): void {
@@ -2725,6 +2754,7 @@ async function loadProjects(): Promise<void> {
   try {
     const response = await fetch("/api/projects");
     if (response.ok) state.REG = fromJson("projects", await response.json());
+    state.projectId ??= state.REG.activeId;
   } catch {
     // The server is away: the list it gave last still stands.
   }
@@ -2827,14 +2857,15 @@ async function takeNewerBoard(): Promise<void> {
 // Without a board there is only its reason to show, until the file can be read again.
 async function retryLoad(): Promise<void> {
   const { loadError } = state;
+  await loadProjects();
+  // Another tab moved the server on: its board is not the one this page is waiting for.
+  if (state.REG.activeId !== state.projectId) return;
   try {
     await loadData();
   } catch {
     return; // the server is away
   }
-  if (state.loadError === loadError || document.querySelector("dialog[open]")) return;
-  await loadProjects();
-  render();
+  if (state.loadError !== loadError) render();
 }
 
 async function refresh(): Promise<void> {
@@ -2850,27 +2881,33 @@ async function refresh(): Promise<void> {
 }
 
 async function switchProject(id: string): Promise<void> {
+  // One at a time: the server ends on the last one it is asked for, and so must the page.
+  const previous = state.switching;
+  state.switching = (async () => {
+    await previous;
+    try {
+      await openProject(id);
+    } catch {
+      setStatus("could not open that project: the server does not answer");
+    }
+  })();
+  await state.switching;
+}
+
+async function openProject(id: string): Promise<void> {
   // Never carry an unsaved edit across a project switch, and never drop one unasked.
   await flush();
   if (state.dirty && !confirm("Your last change was not saved. Switch anyway and lose it?")) return;
-  state.switches += 1;
-  const latest = state.switches;
-  try {
-    const response = await fetch("/api/projects/active", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id }),
-    });
-    if (latest !== state.switches) return; // another project was picked meanwhile
-    if (!response.ok) {
-      const body = fromJson("failed", await replyJson(response));
-      await loadProjects();
-      render();
-      setStatus(`could not open that project: ${or(body.error, String(response.status))}`);
-      return;
-    }
-  } catch {
-    setStatus("could not open that project: the server does not answer");
+  const response = await fetch("/api/projects/active", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+  if (!response.ok) {
+    const body = fromJson("failed", await replyJson(response));
+    await loadProjects();
+    render();
+    setStatus(`could not open that project: ${or(body.error, String(response.status))}`);
     return;
   }
   // The other project starts clean: the unsaved edit and its failure stay behind.
@@ -2885,7 +2922,6 @@ async function switchProject(id: string): Promise<void> {
   state.view = "table";
   setStatus("");
   await Promise.all([loadData(), loadProjects()]);
-  if (latest !== state.switches) return;
   state.dash = false;
   render();
 }
@@ -3216,7 +3252,8 @@ async function toggleOverview(): Promise<void> {
 }
 // The system can switch themes by itself; colours drawn from a value are set per element.
 matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
-  if (state.DB) render();
+  // Drawing would commit a name that is still being typed.
+  if (state.DB) renderUnlessHeld("#main input, #main textarea");
 });
 $("#theme", HTMLElement).addEventListener("click", toggleTheme);
 $("#search", HTMLElement).addEventListener("click", openPalette);
@@ -3251,7 +3288,6 @@ addEventListener("keydown", (event) => {
 // ================= boot =================
 void (async () => {
   await Promise.all([loadData(), loadProjects()]);
-  state.projectId = state.REG.activeId;
   render();
   setInterval(() => void refresh(), REFRESH_MS);
   addEventListener("focus", () => void refresh());

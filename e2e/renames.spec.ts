@@ -8,6 +8,7 @@ import {
   number,
   readJson,
   saved,
+  settled,
   sheetOf,
   test,
   text,
@@ -27,6 +28,14 @@ const typeName = async (page: Page, name: string): Promise<void> => {
   await field(page, "m", "name").click();
   await page.keyboard.press("Control+a");
   await page.keyboard.type(name);
+};
+
+const typeAndTakeBack = async (page: Page, back: string): Promise<void> => {
+  await field(page, "m", "name").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("x");
+  await page.keyboard.press(back);
+  await saved(page);
 };
 
 test("a rename saved while the caret is still in the cell has its links with it", async ({
@@ -169,4 +178,102 @@ test("a column change that moves what links go by says so", async ({ board, page
   await page.locator("#colSave").click();
 
   await expect(page.locator("#status")).toHaveText("links to Levels now go by its column “Title”");
+});
+
+test("a name typed and put back leaves the next rename its own links", async ({ board, page }) => {
+  const oda = { id: "o", name: "Oda" };
+  const links = scenes({ id: "s", who: "Mira" }, { id: "t", who: "Oda" });
+  await writeSheets(board, { ...CAST, rows: [...CAST.rows, oda] }, links);
+  await page.goto(board.url);
+
+  await typeAndTakeBack(page, "Backspace");
+  await field(page, "o", "name").click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Odette");
+  await page.keyboard.press("Tab");
+
+  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Mira", "Odette"]);
+});
+
+test("a name put back before a refresh leaves the rename after it whole", async ({
+  board,
+  page,
+}) => {
+  const links = scenes({ id: "s", who: "Mira" });
+  await writeSheets(board, CAST, links);
+  await page.goto(board.url);
+  await typeAndTakeBack(page, "Control+z");
+  await page.locator("#sub h1").click();
+
+  await writeSheets(board, { ...CAST, rows: [...CAST.rows, { id: "z", name: "Zed" }] }, links);
+  await expect(field(page, "z", "name")).toBeVisible();
+  await typeName(page, "Milo");
+  await page.keyboard.press("Tab");
+
+  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Milo"]);
+});
+
+test("a rename that passes through a name other links hold leaves those links alone", async ({
+  board,
+  page,
+}) => {
+  await writeSheets(board, CAST, scenes({ id: "s", who: "Mira" }, { id: "t", who: "Act 1" }));
+  await page.clock.install();
+  await page.goto(board.url);
+
+  await typeName(page, "Act 1");
+  await page.clock.runFor(1000);
+  expect(await cellsOf(board, 1, "who")).toEqual(["Mira", "Act 1"]);
+  await page.keyboard.type("0");
+  await page.keyboard.press("Tab");
+  await page.clock.runFor(1000);
+  await saved(page);
+
+  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
+});
+
+test("the system changing its theme does not finish a name being typed", async ({
+  board,
+  page,
+}) => {
+  const act = { id: "a", name: "Act 1" };
+  const links = scenes({ id: "s", who: "Mira" }, { id: "t", who: "Act 1" });
+  await writeSheets(board, { ...CAST, rows: [...CAST.rows, act] }, links);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(board.url);
+
+  await typeName(page, "Act 1");
+  await page.emulateMedia({ colorScheme: "light" });
+  await settled(page);
+  await page.keyboard.type("0");
+  await page.keyboard.press("Tab");
+  await saved(page);
+
+  await expect.poll(() => cellsOf(board, 0, "name")).toEqual(["Act 10", "Act 1"]);
+  await expect.poll(() => cellsOf(board, 1, "who")).toEqual(["Act 10", "Act 1"]);
+});
+
+test("picking another link for a row says which links it leaves behind", async ({
+  board,
+  page,
+}) => {
+  await writeSheets(
+    board,
+    sheetOf(
+      "Pairs",
+      [link("Who", "cast")],
+      [
+        { id: "p", who: "Mira" },
+        { id: "q", who: "Mira" },
+      ],
+    ),
+    { ...CAST, rows: [...CAST.rows, { id: "o", name: "Oda" }] },
+    sheetOf("Notes", [text("Note"), link("Pair", "pairs")], [{ id: "n", pair: "Mira" }]),
+  );
+  await page.goto(board.url);
+
+  await field(page, "p", "who").focus();
+  await field(page, "p", "who").selectOption("Oda");
+
+  await expect(page.locator("#status")).toContainText('1 link still points at "Mira"');
 });

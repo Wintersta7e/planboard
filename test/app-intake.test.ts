@@ -5,6 +5,14 @@ import type { GameplanFile, Row } from "../src/types.js";
 
 const column = { id: "a", name: "A", type: "text" };
 
+const repairedIds = (): string[] => {
+  const board = JSON.parse(
+    '{"sheets":[{"rows":[{},{"id":"row-1"},{"id":"row-2"},{}]}]}',
+  ) as GameplanFile;
+  repairRowIds(board);
+  return board.sheets[0]?.rows.map((row) => row.id) ?? [];
+};
+
 describe(boardProblem, () => {
   it.each([
     [[], "it has no list of sheets"],
@@ -52,7 +60,14 @@ describe(repairRowIds, () => {
 
     expect(new Set(rows.map((row) => row.id)).size).toBe(rows.length);
     expect([rows[0]?.id, rows[1]?.parentId, rows[5]?.id]).toStrictEqual(["a", "a", 7]);
-    expect(rows[2]?.id).toMatch(/^[\da-z]{7}$/);
+    expect([rows[2]?.id, rows[4]?.id]).toStrictEqual(["row-3", "row-5"]);
     expect(board.sheets[1]?.rows).toStrictEqual([{ id: "a" }]);
+  });
+
+  it("gives a row the same id each time, and never one that a later row has", () => {
+    expect.hasAssertions();
+
+    expect(repairedIds()).toStrictEqual(["row-3", "row-1", "row-2", "row-4"]);
+    expect(repairedIds()).toStrictEqual(repairedIds());
   });
 });

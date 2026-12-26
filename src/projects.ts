@@ -88,10 +88,18 @@ export const projectIdForPath = (
 ): string => shortHash(projectKeyForPath(filePath, platform));
 
 /**
-Names a board by its path as opened, not by the file that path leads to: an editor that saves by
-replacing the file turns a symlinked board into a plain one, and it is still the same project.
+Names a board by its folder, however that is spelled, and its file name there. Not by the file that
+name leads to: an editor that saves by replacing the file turns a symlinked board into a plain one,
+and it is still the same project.
 */
-export const openedPathTag = (filePath: string): string => shortHash(path.resolve(filePath));
+export const openedPathTag = (
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): string => {
+  const { base, dir } = path.parse(path.resolve(filePath));
+  const name = platform === "win32" ? base.toLowerCase() : base;
+  return shortHash(path.join(projectKeyForPath(dir, platform), name));
+};
 
 // The file itself, whatever path leads to it. A Windows folder seen from WSL ignores case although
 // the platform does not, so its spellings differ in path and agree only here. Undefined when there

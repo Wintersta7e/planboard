@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+
 import type { Page } from "@playwright/test";
 
 import {
@@ -152,4 +154,61 @@ test("undo with shift, the key for redo, does not undo further", async ({ board,
 
   const { sheets } = await readJson(board);
   expect(sheets[0]?.rows[0]?.["ready"]).toBe(true);
+});
+
+test("a number typed right after leaving an edited cell replaces the one there", async ({
+  board,
+  page,
+}) => {
+  const items = [text("Name"), number("Cost")];
+  await writeSheets(board, sheetOf("Items", items, [{ cost: 12, id: "i", name: "Axe" }]));
+  await page.goto(board.url);
+
+  await field(page, "i", "name").click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("s");
+  await page.keyboard.press("Tab");
+  await settled(page);
+  await page.keyboard.type("5");
+  await saved(page);
+
+  const { sheets } = await readJson(board);
+  expect(sheets[0]?.rows).toEqual([{ cost: 5, id: "i", name: "Axes" }]);
+});
+
+test("the caret stays in a cell whose row gets its first sub-row", async ({ board, page }) => {
+  const rows = [{ id: "m", name: "Mira" }];
+  await writeSheets(board, sheetOf("Cast", [text("Name")], rows));
+  await page.goto(board.url);
+  await field(page, "m", "name").click();
+  await page.keyboard.press("End");
+
+  const kid = { id: "k", name: "Kid", parentId: "m" };
+  await writeSheets(board, sheetOf("Cast", [text("Name")], [...rows, kid]));
+  await expect(field(page, "k", "name")).toBeVisible();
+  await page.keyboard.type(" B");
+
+  await expect(field(page, "m", "name")).toHaveValue("Mira B");
+});
+
+test("the caret stays in a row the file gives no id", async ({ board, page }) => {
+  const write = (rows: object[]): Promise<void> =>
+    writeFile(
+      board.file,
+      JSON.stringify({
+        project: "test",
+        sheets: [{ columns: [text("Name")], id: "cast", name: "Cast", rows }],
+        version: 1,
+      }),
+    );
+  await write([{ name: "Mira" }]);
+  await page.goto(board.url);
+  await page.locator("#main tbody input").first().click();
+  await page.keyboard.press("End");
+
+  await write([{ name: "Mira" }, { id: "z", name: "Zed" }]);
+  await expect(field(page, "z", "name")).toBeVisible();
+  await page.keyboard.type(" B");
+
+  await expect(page.locator("#main tbody input").first()).toHaveValue("Mira B");
 });

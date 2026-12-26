@@ -1,13 +1,11 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Page } from "@playwright/test";
-
 import {
-  type Board,
   expect,
   field,
   number,
+  openTab,
   readJson,
   saved,
   seedRows,
@@ -22,17 +20,6 @@ import {
 const REFRESH_DELAY = 2100;
 const COMBAT = { f1: "Combat", id: "fe1" };
 const ARENA = { f1: "Arena", id: "fe2" };
-
-/**
-Opens the board in a tab whose clock only the test runs. A refused request is logged by the browser,
-so these tests use a tab of their own rather than the fixture's page.
-*/
-const openTab = async (page: Page, board: Board): Promise<Page> => {
-  const tab = await page.context().newPage();
-  await tab.clock.install();
-  await tab.goto(board.url);
-  return tab;
-};
 
 test("a file with half a board in it is refused, and one that turns up later is shown", async ({
   board,

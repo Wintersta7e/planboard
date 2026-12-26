@@ -248,3 +248,31 @@ test("a low or narrow window still shows a row, and a long project name fits the
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(1280);
 });
+
+test("a sheet that goes away takes its filter with it", async ({ board, page }) => {
+  const tasks = sheetOf("Tasks", COLUMNS, [{ id: "a", task: "Alpha" }]);
+  await writeSheets(board, tasks, sheetOf("Extra", COLUMNS, [{ id: "b", task: "zebra" }]));
+  await page.goto(board.url);
+  await page.getByRole("tab", { name: "Extra" }).click();
+  await page.locator("#filter input").fill("zebra");
+  await page.locator("#sub h1").click();
+
+  await writeSheets(board, tasks);
+
+  await expect(page.locator("#sub h1")).toHaveText("Tasks");
+  await expect(field(page, "a", "task")).toHaveValue("Alpha");
+});
+
+test("undoing a new sheet drops the filter set in it", async ({ board, page }) => {
+  await openTasks(page, board, [{ id: "a", task: "Alpha" }]);
+  await page.locator("#tabs .add").click();
+  await page.locator("#promptVal").fill("New");
+  await page.locator("#promptOk").click();
+  await page.locator("#filter input").fill("zebra");
+  await page.locator("#sub h1").click();
+
+  await page.keyboard.press("Control+z");
+
+  await expect(page.locator("#sub h1")).toHaveText("Tasks");
+  await expect(field(page, "a", "task")).toHaveValue("Alpha");
+});

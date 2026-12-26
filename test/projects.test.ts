@@ -528,4 +528,29 @@ describe(openedPathTag, () => {
     expect(openedPathTag(board)).toBe(before);
     expect(openedPathTag(real)).not.toBe(before);
   });
+
+  it("is the same for every spelling of the folder", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const folder = path.join(directory, "real");
+    const alias = path.join(directory, "alias");
+    await mkdir(folder);
+    await symlink(folder, alias);
+
+    expect(openedPathTag(path.join(alias, "gameplan.json"))).toBe(
+      openedPathTag(path.join(folder, "gameplan.json")),
+    );
+  });
+
+  it("ignores case on Windows only", async () => {
+    expect.hasAssertions();
+
+    const directory = await temporaryDirectory();
+    const lower = path.join(directory, "gameplan.json");
+    const upper = path.join(directory, "GAMEPLAN.json");
+
+    expect(openedPathTag(upper, "win32")).toBe(openedPathTag(lower, "win32"));
+    expect(openedPathTag(upper, "linux")).not.toBe(openedPathTag(lower, "linux"));
+  });
 });

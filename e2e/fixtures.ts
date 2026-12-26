@@ -212,6 +212,17 @@ export const writeSheets = async (board: Board, ...sheets: Sheet[]): Promise<voi
 };
 
 /**
+Opens the board in a tab whose clock only the test runs. A refused request is logged by the browser,
+so tests that provoke one use a tab of their own rather than the fixture's page.
+*/
+export const openTab = async (page: Page, board: Board): Promise<Page> => {
+  const tab = await page.context().newPage();
+  await tab.clock.install();
+  await tab.goto(board.url);
+  return tab;
+};
+
+/**
 The input, list or box of one table cell.
 */
 export const field = (page: Page, rowId: string, colId: string): Locator =>
