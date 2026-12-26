@@ -7,6 +7,7 @@ import { actionButton, element } from "./dom.js";
 import type { Lane } from "./drop.js";
 import { takeDrops } from "./drop.js";
 import { mutate } from "./history.js";
+import { render } from "./redraw.js";
 import { state } from "./state.js";
 
 function laneHead({ pt, sc, sheet }: BoardAt, { cards, label, value }: Lane): HTMLDivElement {
@@ -42,10 +43,23 @@ function laneHead({ pt, sc, sheet }: BoardAt, { cards, label, value }: Lane): HT
   return head;
 }
 
+// Says how many done cards are left out and shows them, or puts them away again.
+function doneToggle({ cards, shown }: Lane): HTMLButtonElement {
+  return actionButton({
+    cls: "alldone",
+    run: () => {
+      state.allDone = !state.allDone;
+      render();
+    },
+    text: state.allDone ? "show fewer" : `show ${String(cards.length - shown.length)} earlier`,
+  });
+}
+
 function boardLane(at: BoardAt, lane: Lane): HTMLDivElement {
   const { mark } = swatch(lane.value);
   const list = element("div", "bcards");
-  list.append(...lane.cards.map((row) => boardCard(row, at, mark)));
+  if (lane.isLong) list.append(doneToggle(lane));
+  list.append(...lane.shown.map((row) => boardCard(row, at, mark)));
   if (lane.cards.length === 0) list.append(element("div", "drop", "drop here"));
   const col = element("div", "bcol");
   col.append(laneHead(at, lane), list);

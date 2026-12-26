@@ -8,6 +8,10 @@ interface Lane {
   readonly value: string;
   readonly label: string;
   readonly cards: readonly Row[];
+  // Which of them are drawn; the others are earlier done ones
+  readonly shown: readonly Row[];
+  // Whether there is more than the few that are drawn unasked
+  readonly isLong: boolean;
 }
 
 // The card a dragged one is put in front of when it is let go at this height; none at the end.
@@ -48,12 +52,14 @@ function placeRow(sheet: Sheet, { below, cards, row }: Move): void {
   sheet.rows = rows;
 }
 
-function takeDrops(col: HTMLElement, { sc, sheet }: BoardAt, { cards, value }: Lane): void {
+function takeDrops(col: HTMLElement, { sc, sheet }: BoardAt, { cards, shown, value }: Lane): void {
+  // Above the cards drawn are those left out, so a card put there would be gone from sight.
+  const placeAt = (height: number): number => (shown.length < cards.length ? Infinity : height);
   col.addEventListener("dragover", (event) => {
     event.preventDefault();
     present(event.dataTransfer).dropEffect = "move";
     col.classList.add("over");
-    markPlace(col, event.clientY);
+    markPlace(col, placeAt(event.clientY));
   });
   col.addEventListener("dragleave", (event) => {
     // Going from one card to the next leaves the first, not the column.
@@ -68,7 +74,7 @@ function takeDrops(col: HTMLElement, { sc, sheet }: BoardAt, { cards, value }: L
     // An empty id falls through to the drag payload too; the payload is read only then.
     const id = (state.dragId ?? "") || present(event.dataTransfer).getData("text/plain");
     const row = sheet.rows.find((other) => other.id === id);
-    const belowId = cardBelow(col, event.clientY)?.dataset["rowId"];
+    const belowId = cardBelow(col, placeAt(event.clientY))?.dataset["rowId"];
     const below = cards.find((other) => other.id === belowId);
     state.dragId = undefined;
     if (!row) return;

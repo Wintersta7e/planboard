@@ -39,6 +39,8 @@ interface AppState {
   selAnchor: string | undefined;
   dash: boolean;
   dragId: string | undefined;
+  // The board shows every done card, not only the last few
+  allDone: boolean;
   // The row whose card is open beside the board
   openRow: string | undefined;
   colDraft: ColDraft | undefined;
@@ -88,6 +90,7 @@ interface AppState {
   pickRequest: number;
 }
 const state: AppState = {
+  allDone: false,
   asking: Promise.resolve(),
   board: undefined,
   boardOf: "",

@@ -1078,6 +1078,22 @@ td.rowactions {
   gap: 9px;
 }
 
+.alldone {
+  border: 1px dashed var(--line2);
+  border-radius: 9px;
+  padding: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.alldone:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--line);

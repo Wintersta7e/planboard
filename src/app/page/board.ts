@@ -1,24 +1,45 @@
+import { isDone } from "../states.js";
 import type { Column, Row } from "../../types.js";
 import { renderCard } from "./card-panel.js";
 import { blankView, element } from "./dom.js";
 import type { Lane } from "./drop.js";
 import { boardLane } from "./lane.js";
 import type { Caps } from "./model.js";
-import { isValue, visible } from "./model.js";
+import { isValue, needle, visible } from "./model.js";
+import { state } from "./state.js";
+
+// A long column of what is done hides what is not. The last ones are kept in sight; a filter looks
+// through all of them.
+const DONE_SHOWN = 5;
+const isLongDone = (value: string, cards: readonly Row[]): boolean =>
+  isDone(value) && cards.length > DONE_SHOWN && needle() === "";
+
+const laneOf = (value: string, label: string, cards: readonly Row[]): Lane => {
+  const isLong = isLongDone(value, cards);
+  return {
+    cards,
+    isLong,
+    label,
+    shown: isLong && !state.allDone ? cards.slice(-DONE_SHOWN) : cards,
+    value,
+  };
+};
 
 function boardLanes(rows: readonly Row[], sc: Column): Lane[] {
   // A file can list one twice
   const options = [...new Set(sc.options)];
   const isIn = (row: Row, option: string): boolean => isValue(row[sc.id], option);
-  const lanes = options.map((option) => ({
-    cards: rows.filter((row) => isIn(row, option)),
-    label: option,
-    value: option,
-  }));
+  const lanes = options.map((option) =>
+    laneOf(
+      option,
+      option,
+      rows.filter((row) => isIn(row, option)),
+    ),
+  );
   // Every row no option column holds -- no state, or one the options no longer list -- so that
   // no card silently drops off the board. A card dropped here loses its state.
   const others = rows.filter((row) => options.every((option) => !isIn(row, option)));
-  return others.length > 0 ? [...lanes, { cards: others, label: "—", value: "" }] : lanes;
+  return others.length > 0 ? [...lanes, laneOf("", "—", others)] : lanes;
 }
 
 const MAX_META = 3;

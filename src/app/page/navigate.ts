@@ -14,6 +14,7 @@ const openSheet = (id: string | undefined): void => {
   state.selAnchor = undefined;
   state.query = "";
   state.openRow = undefined;
+  state.allDone = false;
 };
 
 const jumpTo = (targetId: string | undefined, value: Cell): void => {
