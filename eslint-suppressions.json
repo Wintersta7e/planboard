@@ -1,10 +1,22 @@
 {
-  "src/app/main.ts": {
-    "max-lines": {
-      "count": 1
-    },
+  "src/app/page/columns.ts": {
     "no-alert": {
-      "count": 7
+      "count": 1
+    }
+  },
+  "src/app/page/projects.ts": {
+    "no-alert": {
+      "count": 3
+    }
+  },
+  "src/app/page/rows.ts": {
+    "no-alert": {
+      "count": 1
+    }
+  },
+  "src/app/page/sheets.ts": {
+    "no-alert": {
+      "count": 2
     }
   }
 }

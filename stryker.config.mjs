@@ -16,7 +16,7 @@ export default {
   incremental: true,
   incrementalFile: "reports/stryker-incremental.json",
   // The browser app is DOM code; the end-to-end suite covers it, not the unit suite.
-  mutate: ["src/**/*.ts", "!src/app/main.ts"],
+  mutate: ["src/**/*.ts", "!src/app/main.ts", "!src/app/page/**"],
   reporters: ["clear-text", "html", "progress"],
   testRunner: "vitest",
   // A ratchet: the first full run scored 80.71. Raise it as survivors are killed, never lower it.

@@ -209,8 +209,7 @@ describe("tooling configuration", () => {
     ESLINT_TIMEOUT_MS,
   );
 
-  // What the linter still lets through: the page is one file, and it asks with the browser's own
-  // dialogs. ESLint fails once an entry is no longer needed; this fails once one is added.
+  // What the linter still lets through: the page asks with the browser's own dialogs. ESLint fails once an entry is no longer needed; this fails once one is added.
   it("keeps every known finding at or below where the list started", () => {
     expect.hasAssertions();
 
@@ -221,8 +220,10 @@ describe("tooling configuration", () => {
       "a list of known findings",
     );
     const started = new Map([
-      ["src/app/main.ts max-lines", 1],
-      ["src/app/main.ts no-alert", 7],
+      ["src/app/page/columns.ts no-alert", 1],
+      ["src/app/page/projects.ts no-alert", 3],
+      ["src/app/page/rows.ts no-alert", 1],
+      ["src/app/page/sheets.ts no-alert", 2],
     ]);
     const grown = Object.entries(known).flatMap(([file, rules]) =>
       Object.entries(rules)
@@ -569,7 +570,7 @@ describe("mutation testing", () => {
     expect(config).toMatchObject({
       checkers: ["typescript"],
       incremental: true,
-      mutate: ["src/**/*.ts", "!src/app/main.ts"],
+      mutate: ["src/**/*.ts", "!src/app/main.ts", "!src/app/page/**"],
       testRunner: "vitest",
       vitest: { configFile: "vitest.mutation.config.ts" },
     });

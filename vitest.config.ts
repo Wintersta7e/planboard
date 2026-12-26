@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     coverage: {
       // The browser app is DOM code; the end-to-end suite covers it, not this one.
-      exclude: ["src/app/main.ts"],
+      exclude: ["src/app/main.ts", "src/app/page/**"],
       include: ["src/**/*.ts"],
       provider: "v8",
       reporter: ["text", "lcov"],

@@ -120,8 +120,8 @@ scripts call package entry files directly instead of relying on `node_modules/.b
 ## Development
 
 The browser source is separated by responsibility: `src/app.html` contains markup, `src/app.css`
-contains presentation, `src/app/main.ts` coordinates the UI, and the other modules in `src/app/`
-hold reusable typed model logic. The build bundles and inlines those assets into the single offline `dist/app.html`.
+contains presentation, `src/app/main.ts` starts the UI, `src/app/page/` holds one module per part of
+the page, and the other modules in `src/app/` hold typed model logic, most of it shared with the server. The build bundles and inlines those assets into the single offline `dist/app.html`.
 
 From this repository:
 

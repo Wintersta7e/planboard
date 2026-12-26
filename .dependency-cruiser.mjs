@@ -61,7 +61,7 @@ export default {
       from: { path: "^src/[^/]+[.]ts$" },
       name: "server-never-imports-the-app",
       severity: "error",
-      to: { path: "^src/app/main[.]ts$" },
+      to: { path: "^src/app/(?:main[.]ts$|page/)" },
     },
   ],
   options: {
