@@ -2087,11 +2087,16 @@ function projectCard(project: Readonly<ProjectOverview>, isActive: boolean): HTM
   if (isActive) nm.append(element("i"));
   nm.append(project.name);
   button.append(nm, element("div", "meta", projectMeta(project)));
-  if (!isActive) {
-    button.addEventListener("click", () => {
+  button.addEventListener("click", () => {
+    if (!isActive) {
       void switchProject(project.id);
-    });
-  }
+      return;
+    }
+    // Already loaded: there is only the overview to leave.
+    openSheet(state.sheetId);
+    openLanding();
+    render();
+  });
   return button;
 }
 

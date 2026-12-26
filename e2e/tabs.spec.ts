@@ -158,6 +158,23 @@ test("a project with a task list opens on its cards, from the overview and by it
   await expect(card).toBeVisible();
 });
 
+test("the project that is open opens from the overview too", async ({ board, page }) => {
+  const jobs = [{ id: "t", state: "doing", task: "Draw the map" }];
+  await writeSheets(
+    board,
+    CAST,
+    sheetOf("Tasks", [text("Task"), select("State", "doing", "done")], jobs),
+  );
+  await page.goto(`${board.url}/?projects`);
+  await own(page, board).click();
+  await expect(page.locator(".bcol .card")).toContainText("Draw the map");
+
+  await writeSheets(board, CAST);
+  await page.goto(`${board.url}/?projects`);
+  await own(page, board).click();
+  await expect(field(page, "m", "name")).toBeVisible();
+});
+
 test("an address whose project is not on the list says so and leads to the others", async ({
   board,
   page,

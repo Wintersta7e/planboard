@@ -1488,7 +1488,6 @@ td.rowactions {
 .pcard.on {
   background: color-mix(in srgb, var(--brand) 12%, var(--surface));
   border-color: var(--brand);
-  cursor: default;
 }
 
 .pcard .nm {
