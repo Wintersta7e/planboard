@@ -2,15 +2,53 @@ import { spawnSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
 import { temporaryDirectory } from "./helpers.js";
+import {
+  checked,
+  hasScripts,
+  isNumber,
+  isRecord,
+  isString,
+  listOf,
+  optional,
+  parseChecked,
+  recordOf,
+  shapeOf,
+} from "./shapes.js";
 
-const readRepositoryFile = (path: string): string =>
-  readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const readRepositoryFile = (file: string): string =>
+  readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+
+const readScripts = (): Record<string, string> =>
+  parseChecked(readRepositoryFile("package.json"), hasScripts, "a package with scripts").scripts;
+
+interface Project {
+  compilerOptions?: Record<string, unknown> | undefined;
+  exclude?: string[] | undefined;
+  include?: string[] | undefined;
+}
+
+const isProject = shapeOf<Project>({
+  compilerOptions: optional(isRecord),
+  exclude: optional(listOf(isString)),
+  include: optional(listOf(isString)),
+});
+
+const readProject = (file: string): Project =>
+  parseChecked(readRepositoryFile(file), isProject, "a compiler project");
+
+interface LockEntry {
+  version?: string | undefined;
+}
+
+const isLockEntry = shapeOf<LockEntry>({ version: optional(isString) });
+const isLock = shapeOf<{ packages: Record<string, LockEntry> }>({
+  packages: recordOf(isLockEntry),
+});
 
 const isPatched = (version: string): boolean => {
   const [major = 0, minor = 0, patch = 0] = version.split(".").map(Number);
@@ -24,28 +62,25 @@ const ESLINT_TIMEOUT_MS = 120_000;
 describe("tooling configuration", () => {
   it("pins every installed package to an exact version", () => {
     expect.hasAssertions();
-    expect(readRepositoryFile(".npmrc").split(/\r?\n/)).toContain("save-exact=true");
+    expect(readRepositoryFile(".npmrc").split(/\r?\n/v)).toContain("save-exact=true");
   });
 
-  // minimatch below 11.0.1 carries a moderate advisory, and the linters still cap it at 10.
+  // Minimatch below 11.0.1 carries a moderate advisory, and the linters still cap it at 10.
   it("forces every installed minimatch past its advisory", () => {
     expect.hasAssertions();
 
-    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
-      overrides?: Record<string, string>;
-    };
+    const manifest = parseChecked(readRepositoryFile("package.json"), isRecord, "a package");
+    const overrides = checked(manifest["overrides"], isRecord, "overrides");
 
-    expect(manifest.overrides?.["minimatch"]).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(overrides["minimatch"]).toMatch(/^\d+\.\d+\.\d+$/v);
 
-    const lock = JSON.parse(readRepositoryFile("package-lock.json")) as {
-      packages: Record<string, { version?: string }>;
-    };
+    const lock = parseChecked(readRepositoryFile("package-lock.json"), isLock, "a lock file");
     const versions = Object.entries(lock.packages)
       .filter(
         ([key]) => key === "node_modules/minimatch" || key.endsWith("/node_modules/minimatch"),
       )
       .map(([key, entry]) => `${key}@${entry.version ?? "?"}`);
-    console.info(`minimatch lock entries: ${String(versions.length)}`);
+    process.stdout.write(`minimatch lock entries: ${String(versions.length)}\n`);
 
     expect(versions.length).toBeGreaterThan(0);
 
@@ -55,9 +90,7 @@ describe("tooling configuration", () => {
   it("turns on the stricter compiler flags for every project", () => {
     expect.hasAssertions();
 
-    const base = JSON.parse(readRepositoryFile("tsconfig.base.json")) as {
-      compilerOptions: Record<string, unknown>;
-    };
+    const base = readProject("tsconfig.base.json");
 
     expect(base.compilerOptions).toMatchObject({
       allowUnreachableCode: false,
@@ -77,9 +110,7 @@ describe("tooling configuration", () => {
   ])("silences no compiler deprecation in %s", (file) => {
     expect.hasAssertions();
 
-    const project = JSON.parse(readRepositoryFile(file)) as {
-      compilerOptions?: Record<string, unknown>;
-    };
+    const project = readProject(file);
     const options = project.compilerOptions ?? {};
 
     expect(options).not.toHaveProperty("ignoreDeprecations");
@@ -91,47 +122,39 @@ describe("tooling configuration", () => {
   it("keeps DOM types out of the root project and gives them to e2e", () => {
     expect.hasAssertions();
 
-    interface Project {
-      compilerOptions: { lib?: string[] };
-      include: string[];
-    }
-    const root = JSON.parse(readRepositoryFile("tsconfig.json")) as Project;
+    const root = readProject("tsconfig.json");
 
-    expect(root.compilerOptions.lib).toStrictEqual(["ES2024"]);
+    expect(root.compilerOptions?.["lib"]).toStrictEqual(["ES2024"]);
     expect(
-      root.include.filter((entry) => entry.includes("e2e") || entry.includes("playwright")),
+      root.include?.filter((entry) => entry.includes("e2e") || entry.includes("playwright")),
     ).toStrictEqual([]);
 
-    const e2e = JSON.parse(readRepositoryFile("e2e/tsconfig.json")) as Project;
+    const e2e = readProject("e2e/tsconfig.json");
 
-    expect(e2e.compilerOptions.lib).toStrictEqual(["ES2024", "DOM", "DOM.Iterable"]);
+    expect(e2e.compilerOptions?.["lib"]).toStrictEqual(["ES2024", "DOM", "DOM.Iterable"]);
 
-    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
-      scripts: Record<string, string>;
-    };
+    const scripts = readScripts();
 
-    expect(manifest.scripts["typecheck"]).toContain("-p e2e/tsconfig.json");
-    expect(manifest.scripts["e2e"]).toContain("-c e2e/playwright.config.ts");
+    expect(scripts["typecheck"]).toContain("-p e2e/tsconfig.json");
+    expect(scripts["e2e"]).toContain("-c e2e/playwright.config.ts");
   });
 
   // The browser app has its own DOM-only project; the root program must not type it without DOM.
   it("type-checks the browser app as its own project", () => {
     expect.hasAssertions();
 
-    const root = JSON.parse(readRepositoryFile("tsconfig.json")) as { exclude?: string[] };
+    const root = readProject("tsconfig.json");
 
     expect(root.exclude).toStrictEqual(["src/app/**"]);
 
-    // esbuild bundles the browser app; tsc emitting it as well left dead modules in dist/app/.
-    const build = JSON.parse(readRepositoryFile("tsconfig.build.json")) as { exclude?: string[] };
+    // Esbuild bundles the browser app; tsc emitting it as well left dead modules in dist/app/.
+    const build = readProject("tsconfig.build.json");
 
     expect(build.exclude).toContain("src/app/**");
 
-    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
-      scripts: Record<string, string>;
-    };
+    const scripts = readScripts();
 
-    expect(manifest.scripts["typecheck"]).toContain("-p src/app/tsconfig.json");
+    expect(scripts["typecheck"]).toContain("-p src/app/tsconfig.json");
   });
 
   // A suppression comment that no longer suppresses anything must fail the lint, not linger.
@@ -140,12 +163,11 @@ describe("tooling configuration", () => {
     async () => {
       expect.hasAssertions();
 
-      const eslint = new ESLint({ cwd: fileURLToPath(new URL("..", import.meta.url)) });
-      const config = (await eslint.calculateConfigForFile("src/cli.ts")) as {
-        linterOptions?: Record<string, unknown>;
-      };
+      const eslint = new ESLint({ cwd: path.resolve(import.meta.dirname, "..") });
+      const found: unknown = await eslint.calculateConfigForFile("src/cli.ts");
+      const config = checked(found, isRecord, "a lint configuration");
 
-      expect(config.linterOptions).toMatchObject({
+      expect(config["linterOptions"]).toMatchObject({
         reportUnusedDisableDirectives: 2,
         reportUnusedInlineConfigs: 2,
       });
@@ -161,17 +183,17 @@ describe("tooling configuration", () => {
     async () => {
       expect.hasAssertions();
 
-      const root = fileURLToPath(new URL("..", import.meta.url));
+      const root = path.resolve(import.meta.dirname, "..");
       const eslint = new ESLint({ cwd: root });
       const candidates = globSync("**/*.{js,mjs,ts}", {
         cwd: root,
         exclude: (name) =>
           name === ".git" || name === "node_modules" || name.endsWith("/node_modules"),
       });
-      const checked = await Promise.all(
+      const scanned = await Promise.all(
         candidates.map(async (file) => ({ file, ignored: await eslint.isPathIgnored(file) })),
       );
-      const files = checked.filter((entry) => !entry.ignored).map((entry) => entry.file);
+      const files = scanned.filter((entry) => !entry.ignored).map((entry) => entry.file);
       const directive = ["eslint", "disable"].join("-");
       const hits = files.flatMap((file) =>
         readRepositoryFile(file)
@@ -186,17 +208,41 @@ describe("tooling configuration", () => {
     },
     ESLINT_TIMEOUT_MS,
   );
+
+  // What the linter still lets through: the page is one file, and it asks with the browser's own
+  // dialogs. ESLint fails once an entry is no longer needed; this fails once one is added.
+  it("keeps every known finding at or below where the list started", () => {
+    expect.hasAssertions();
+
+    const hasCount = shapeOf<{ count: number }>({ count: isNumber });
+    const known = parseChecked(
+      readRepositoryFile("eslint-suppressions.json"),
+      recordOf(recordOf(hasCount)),
+      "a list of known findings",
+    );
+    const started = new Map([
+      ["src/app/main.ts max-lines", 1],
+      ["src/app/main.ts no-alert", 7],
+    ]);
+    const grown = Object.entries(known).flatMap(([file, rules]) =>
+      Object.entries(rules)
+        .filter(([rule, { count }]) => count > (started.get(`${file} ${rule}`) ?? 0))
+        .map(([rule]) => `${file} ${rule}`),
+    );
+
+    expect(grown).toStrictEqual([]);
+  });
 });
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const ROOT = path.resolve(import.meta.dirname, "..");
 
 // Runs one of the repo's own tools the way its npm script does, from `cwd`.
 const runTool = (
   script: string,
-  arguments_: readonly string[],
+  toolArguments: readonly string[],
   cwd = ROOT,
 ): { output: string; status: number | null; stdout: string } => {
-  const result = spawnSync(process.execPath, [path.join(ROOT, script), ...arguments_], {
+  const result = spawnSync(process.execPath, [path.join(ROOT, script), ...toolArguments], {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
@@ -214,16 +260,70 @@ const JSCPD = "node_modules/jscpd/run-jscpd.js";
 const CRUISED = ["src", "e2e", "test", "scripts", "bin"];
 const STYLELINT = "node_modules/stylelint/bin/stylelint.mjs";
 
+// JSON holds no undefined, so any entry of a parsed list passes.
+const isPresent = (value: unknown): value is unknown => value !== undefined;
+
+const hasEntries = shapeOf<{ entry: string[] }>({ entry: listOf(isString) });
+const hasIssues = shapeOf<{ issues: unknown[] }>({ issues: listOf(isPresent) });
+
+interface Violation {
+  from: string;
+  rule: { name: string };
+  to: string;
+}
+
+interface CruiseSummary {
+  error: number;
+  totalCruised: number;
+  violations: Violation[];
+}
+
+const isViolation = shapeOf<Violation>({
+  from: isString,
+  rule: shapeOf<{ name: string }>({ name: isString }),
+  to: isString,
+});
+
+const isCruise = shapeOf<{ summary: CruiseSummary }>({
+  summary: shapeOf<CruiseSummary>({
+    error: isNumber,
+    totalCruised: isNumber,
+    violations: listOf(isViolation),
+  }),
+});
+
+interface CopyTotal {
+  percentage: number;
+  sources: number;
+}
+
+const hasCopyTotal = shapeOf<{ total: CopyTotal }>({
+  total: shapeOf<CopyTotal>({ percentage: isNumber, sources: isNumber }),
+});
+const isCopyReport = shapeOf<{ statistics: { total: CopyTotal } }>({ statistics: hasCopyTotal });
+const isCopyLimit = shapeOf<{ threshold: number }>({ threshold: isNumber });
+
+const areStyleResults = listOf(
+  shapeOf<{ source: string; warnings: unknown[] }>({
+    source: isString,
+    warnings: listOf(isPresent),
+  }),
+);
+
 describe("hygiene gates", () => {
   // Both passes: the whole repo, where tests are entries, then only what ships.
   it.each([[[]], [["--strict"]]])(
     "finds no dead file, export or dependency (knip %j)",
-    (mode: string[]) => {
+    (mode: readonly string[]) => {
       expect.hasAssertions();
 
-      const config = JSON.parse(readRepositoryFile("knip.json")) as { entry: string[] };
+      const config = parseChecked(
+        readRepositoryFile("knip.json"),
+        hasEntries,
+        "a knip configuration",
+      );
       const { output, status, stdout } = runTool(KNIP, [...mode, "--reporter", "json"]);
-      const report = JSON.parse(stdout) as { issues: unknown[] };
+      const report = parseChecked(stdout, hasIssues, "a knip report");
 
       expect(config.entry.length).toBeGreaterThan(0);
       expect({ issues: report.issues, output, status }).toMatchObject({ issues: [], status: 0 });
@@ -235,9 +335,7 @@ describe("hygiene gates", () => {
     expect.hasAssertions();
 
     const { output, status, stdout } = runTool(DEPCRUISE, [...CRUISED, "--output-type", "json"]);
-    const { summary } = JSON.parse(stdout) as {
-      summary: { error: number; totalCruised: number };
-    };
+    const { summary } = parseChecked(stdout, isCruise, "a dependency report");
 
     expect(summary.totalCruised).toBeGreaterThan(0);
     expect({ errors: summary.error, output, status }).toMatchObject({ errors: 0, status: 0 });
@@ -257,9 +355,7 @@ describe("hygiene gates", () => {
 
     const cruise = ["--config", path.join(ROOT, ".dependency-cruiser.mjs"), "src"];
     const { stdout } = runTool(DEPCRUISE, [...cruise, "--output-type", "json"], directory);
-    const { summary } = JSON.parse(stdout) as {
-      summary: { violations: { from: string; rule: { name: string }; to: string }[] };
-    };
+    const { summary } = parseChecked(stdout, isCruise, "a dependency report");
 
     expect(
       summary.violations.map((violation) => [violation.rule.name, violation.from, violation.to]),
@@ -277,19 +373,13 @@ describe("hygiene gates", () => {
 
     const directory = await temporaryDirectory();
     const { output, status } = runTool(JSCPD, ["--reporters", "json", "--output", directory]);
-    const report = JSON.parse(
-      await readFile(path.join(directory, "jscpd-report.json"), "utf8"),
-    ) as {
-      statistics: { total: { percentage: number; sources: number } };
-    };
-    const config = JSON.parse(readRepositoryFile(".jscpd.json")) as {
-      minTokens: number;
-      threshold: number;
-    };
+    const reportText = await readFile(path.join(directory, "jscpd-report.json"), "utf8");
+    const { statistics } = parseChecked(reportText, isCopyReport, "a report of copied code");
+    const config = parseChecked(readRepositoryFile(".jscpd.json"), isCopyLimit, "a copy limit");
 
     expect(config).toMatchObject({ minTokens: 50, threshold: 1 });
-    expect(report.statistics.total.sources).toBeGreaterThan(0);
-    expect(report.statistics.total.percentage).toBeLessThanOrEqual(config.threshold);
+    expect(statistics.total.sources).toBeGreaterThan(0);
+    expect(statistics.total.percentage).toBeLessThanOrEqual(config.threshold);
     expect({ output, status }).toMatchObject({ status: 0 });
   }, 120_000);
 
@@ -298,11 +388,9 @@ describe("hygiene gates", () => {
   it("lints the stylesheet with no finding", async () => {
     expect.hasAssertions();
 
-    const config = (await import(path.join(ROOT, "stylelint.config.mjs"))) as {
-      default: Record<string, unknown>;
-    };
+    const loaded: unknown = await import(path.join(ROOT, "stylelint.config.mjs"));
 
-    expect(config.default).toMatchObject({
+    expect(checked(loaded, isRecord, "a module")["default"]).toMatchObject({
       extends: ["stylelint-config-standard"],
       reportDescriptionlessDisables: true,
       reportInvalidScopeDisables: true,
@@ -318,10 +406,7 @@ describe("hygiene gates", () => {
       report,
       "src/app.css",
     ]);
-    const results = JSON.parse(await readFile(report, "utf8")) as {
-      source: string;
-      warnings: unknown[];
-    }[];
+    const results = parseChecked(await readFile(report, "utf8"), areStyleResults, "lint results");
 
     expect(results.map((result) => path.relative(ROOT, result.source))).toStrictEqual([
       path.join("src", "app.css"),
@@ -350,9 +435,7 @@ const CHECK_STEPS = [
 
 // Runs the real check script with a stand-in npm that records each step and fails the named one.
 const runCheck = async (failing: string): Promise<{ ran: string[]; status: number | null }> => {
-  const manifest = JSON.parse(readRepositoryFile("package.json")) as {
-    scripts: Record<string, string>;
-  };
+  const scripts = readScripts();
   const directory = await temporaryDirectory();
   const log = path.join(directory, "steps.log");
   await writeFile(
@@ -362,7 +445,7 @@ const runCheck = async (failing: string): Promise<{ ran: string[]; status: numbe
   );
   await writeFile(log, "");
   // The shell npm itself runs scripts with; the stand-in is found through PATH, as npm would be.
-  const { status } = spawnSync("/bin/sh", ["-c", manifest.scripts["check"] ?? "exit 9"], {
+  const { status } = spawnSync("/bin/sh", ["-c", scripts["check"] ?? "exit 9"], {
     env: {
       ...process.env,
       FAILING_STEP: failing,
@@ -378,13 +461,9 @@ describe("the one check command", () => {
   it("chains every gate in order", () => {
     expect.hasAssertions();
 
-    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
-      scripts: Record<string, string>;
-    };
+    const scripts = readScripts();
 
-    expect(manifest.scripts["check"]).toBe(
-      CHECK_STEPS.map((step) => `npm run ${step}`).join(" && "),
-    );
+    expect(scripts["check"]).toBe(CHECK_STEPS.map((step) => `npm run ${step}`).join(" && "));
   });
 
   it.each(CHECK_STEPS)("stops with a non-zero exit at a failing %s", async (failing) => {
@@ -418,26 +497,37 @@ describe("the one check command", () => {
     expect.hasAssertions();
 
     const { default: config } = await import("../vitest.config.js");
-    const thresholds = config.test?.coverage?.thresholds as Record<string, CoverageFloors> &
-      CoverageFloors;
+    const thresholds = checked(config.test?.coverage?.thresholds, isRecord, "thresholds");
+    const floorsOf = (value: unknown): CoverageFloors =>
+      checked(value, isCoverageFloors, "coverage floors");
+    const everywhere = floorsOf(thresholds);
 
     for (const metric of COVERAGE_METRICS) {
-      expect(thresholds[metric]).toBeGreaterThanOrEqual(COVERAGE_FLOORS_AT_START.global[metric]);
+      expect(everywhere[metric]).toBeGreaterThanOrEqual(COVERAGE_FLOORS_AT_START.global[metric]);
 
       for (const file of ["src/http.ts", "src/store.ts"] as const) {
-        expect(thresholds[file]?.[metric]).toBeGreaterThanOrEqual(
+        expect(floorsOf(thresholds[file])[metric]).toBeGreaterThanOrEqual(
           COVERAGE_FLOORS_AT_START[file][metric],
         );
       }
     }
 
-    expect(thresholds["src/app/tree.ts"]?.branches).toBeGreaterThanOrEqual(thresholds.branches);
+    const treeFloors = floorsOf(thresholds["src/app/tree.ts"]);
+
+    expect(treeFloors.branches).toBeGreaterThanOrEqual(everywhere.branches);
   });
 });
 
 const COVERAGE_METRICS = ["branches", "functions", "lines", "statements"] as const;
 
 type CoverageFloors = Record<(typeof COVERAGE_METRICS)[number], number>;
+
+const isCoverageFloors = shapeOf<CoverageFloors>({
+  branches: isNumber,
+  functions: isNumber,
+  lines: isNumber,
+  statements: isNumber,
+});
 
 const COVERAGE_FLOORS_AT_START = {
   global: { branches: 94, functions: 94, lines: 98, statements: 98 },
@@ -451,33 +541,30 @@ const ignoredBy = (file: string): string[] => readRepositoryFile(file).split("\n
 
 const TOOLING_SUITES = ["test/boundaries.test.ts", "test/build.test.ts", "test/tooling.test.ts"];
 
+interface MutationConfig {
+  incrementalFile: string;
+  thresholds: Record<string, unknown>;
+}
+
+// The other settings are compared as they are.
+const hasMutationConfig = shapeOf<{ default: MutationConfig }>({
+  default: shapeOf<MutationConfig>({ incrementalFile: isString, thresholds: isRecord }),
+});
+
 describe("mutation testing", () => {
   it("runs Stryker from the mutation script", () => {
     expect.hasAssertions();
 
-    const manifest = JSON.parse(readRepositoryFile("package.json")) as {
-      scripts: Record<string, string>;
-    };
+    const scripts = readScripts();
 
-    expect(manifest.scripts["mutation"]).toBe(
-      "node node_modules/@stryker-mutator/core/bin/stryker.js run",
-    );
+    expect(scripts["mutation"]).toBe("node node_modules/@stryker-mutator/core/bin/stryker.js run");
   });
 
   it("mutates every unit-tested source under a score floor", async () => {
     expect.hasAssertions();
 
-    const { default: config } = (await import(path.join(ROOT, "stryker.config.mjs"))) as {
-      default: {
-        checkers: string[];
-        incremental: boolean;
-        incrementalFile: string;
-        mutate: string[];
-        testRunner: string;
-        thresholds: { break: unknown };
-        vitest: { configFile: string };
-      };
-    };
+    const loaded: unknown = await import(path.join(ROOT, "stryker.config.mjs"));
+    const { default: config } = checked(loaded, hasMutationConfig, "a mutation configuration");
 
     expect(config).toMatchObject({
       checkers: ["typescript"],
@@ -487,8 +574,8 @@ describe("mutation testing", () => {
       vitest: { configFile: "vitest.mutation.config.ts" },
     });
     expect(config.incrementalFile.startsWith("reports/")).toBe(true);
-    expect(config.thresholds.break).toBeTypeOf("number");
-    expect(config.thresholds.break).toBeGreaterThanOrEqual(1);
+    expect(config.thresholds["break"]).toBeTypeOf("number");
+    expect(config.thresholds["break"]).toBeGreaterThanOrEqual(1);
   });
 
   it("leaves the tooling suites out of the mutation run only", async () => {
@@ -532,12 +619,12 @@ const jobBlock = (workflow: string, job: string): string => {
   const lines = workflow.split("\n");
   const start = lines.indexOf(`  ${job}:`);
   if (start === -1) return "";
-  const end = lines.findIndex((line, index) => index > start && /^ {0,2}\S/.test(line));
+  const end = lines.findIndex((line, index) => index > start && /^ {0,2}\S/v.test(line));
   return lines.slice(start, end === -1 ? lines.length : end).join("\n");
 };
 
 // The pieces a pattern cuts the text into, less one: how many times it occurs.
-const countOf = (text: string, pattern: RegExp): number => text.split(pattern).length - 1;
+const countOf = (text: string, pattern: Readonly<RegExp>): number => text.split(pattern).length - 1;
 
 describe("the CI workflow", () => {
   // A tag can be moved to other code after review; a commit SHA cannot.
@@ -548,14 +635,14 @@ describe("the CI workflow", () => {
     const uses = workflows.flatMap((file) =>
       readRepositoryFile(file)
         .split("\n")
-        .filter((line) => /^\s*(?:- )?uses:/.test(line)),
+        .filter((line) => /^\s*(?:- )?uses:/v.test(line)),
     );
 
     expect(workflows).toContain(CI_WORKFLOW);
     expect(uses.length).toBeGreaterThan(0);
 
     for (const line of uses) {
-      expect(line).toMatch(/uses: [\w./-]+@[\da-f]{40} # v\d+\.\d+\.\d+$/);
+      expect(line).toMatch(/uses: [\w\-.\/]+@[\da-f]{40} # v\d+\.\d+\.\d+$/v);
     }
   });
 
@@ -564,8 +651,8 @@ describe("the CI workflow", () => {
 
     const workflow = readRepositoryFile(CI_WORKFLOW);
 
-    expect(workflow).toMatch(/^permissions: \{\}$/m);
-    expect(workflow).toMatch(/^concurrency:\n(?: {2}.*\n)*? {2}cancel-in-progress: true$/m);
+    expect(workflow).toMatch(/^permissions: \{\}$/mv);
+    expect(workflow).toMatch(/^concurrency:\n(?: {2}.*\n)*? {2}cancel-in-progress: true$/mv);
     expect(workflow).toContain("npm ci");
     expect(workflow).not.toContain("npm install");
   });
@@ -579,13 +666,13 @@ describe("the CI workflow", () => {
       const block = jobBlock(workflow, job);
 
       // A failure prints the block, whose first line names the job.
-      expect(block).toMatch(/^ {4}timeout-minutes: \d+$/m);
-      expect(block).toMatch(/^ {4}permissions:/m);
+      expect(block).toMatch(/^ {4}timeout-minutes: \d+$/mv);
+      expect(block).toMatch(/^ {4}permissions:/mv);
     }
 
-    expect(countOf(workflow, /uses: actions\/checkout@/g)).toBeGreaterThan(0);
-    expect(countOf(workflow, /persist-credentials: false/g)).toBe(
-      countOf(workflow, /uses: actions\/checkout@/g),
+    expect(countOf(workflow, /uses: actions\/checkout@/gv)).toBeGreaterThan(0);
+    expect(countOf(workflow, /persist-credentials: false/gv)).toBe(
+      countOf(workflow, /uses: actions\/checkout@/gv),
     );
   });
 
@@ -596,11 +683,11 @@ describe("the CI workflow", () => {
     const verify = jobBlock(workflow, "verify");
     const security = jobBlock(workflow, "security");
 
-    expect(verify).toMatch(/npx playwright install --with-deps chromium\n[\s\S]*npm run check/);
+    expect(verify).toMatch(/npx playwright install --with-deps chromium\n[\s\S]*npm run check/v);
     expect(jobBlock(workflow, "mutation")).toContain("npm run mutation");
     expect(security).toContain("npm run audit");
-    expect(security).toMatch(/osv-scanner scan/);
-    expect(security).toMatch(/gitleaks (?:detect|git)/);
+    expect(security).toMatch(/osv-scanner scan/v);
+    expect(security).toMatch(/gitleaks (?:detect|git)/v);
   });
 
   // The aggregate is the one required check: it must run even when a job it needs failed, and it
@@ -609,15 +696,15 @@ describe("the CI workflow", () => {
     expect.hasAssertions();
 
     const block = jobBlock(readRepositoryFile(CI_WORKFLOW), "ci-ok");
-    const needs = /^ {4}needs: \[(?<jobs>[^\]]*)\]$/m.exec(block)?.groups?.["jobs"] ?? "";
+    const needs = /^ {4}needs: \[(?<jobs>[^\]]*)\]$/mv.exec(block)?.groups?.["jobs"] ?? "";
 
     expect(needs.split(",").map((job) => job.trim())).toStrictEqual(
       CI_JOBS.filter((job) => job !== "ci-ok"),
     );
-    expect(block).toMatch(/^ {4}if: always\(\)$/m);
+    expect(block).toMatch(/^ {4}if: always\(\)$/mv);
     expect(block).toContain("needs.*.result");
-    expect(block).toMatch(/"success"/);
-    expect(block).toMatch(/exit 1/);
+    expect(block).toMatch(/"success"/v);
+    expect(block).toMatch(/exit 1/v);
   });
 
   it("lints the workflows with actionlint and zizmor at exact, verified versions", () => {
@@ -625,11 +712,11 @@ describe("the CI workflow", () => {
 
     const block = jobBlock(readRepositoryFile(CI_WORKFLOW), "workflows");
 
-    expect(block).toMatch(/ACTIONLINT_VERSION: \d+\.\d+\.\d+$/m);
-    expect(block).toMatch(/ZIZMOR_VERSION: \d+\.\d+\.\d+$/m);
-    expect(countOf(block, /sha256sum --check --strict/g)).toBe(2);
-    expect(block).toMatch(/^ {8}run: actionlint$/m);
-    expect(block).toMatch(/^ {8}run: zizmor \.github\/$/m);
+    expect(block).toMatch(/ACTIONLINT_VERSION: \d+\.\d+\.\d+$/mv);
+    expect(block).toMatch(/ZIZMOR_VERSION: \d+\.\d+\.\d+$/mv);
+    expect(countOf(block, /sha256sum --check --strict/gv)).toBe(2);
+    expect(block).toMatch(/^ {8}run: actionlint$/mv);
+    expect(block).toMatch(/^ {8}run: zizmor \.github\/$/mv);
   });
 
   it("has Dependabot update npm and the actions, grouped and after a cooldown", () => {
@@ -637,9 +724,9 @@ describe("the CI workflow", () => {
 
     const config = readRepositoryFile(".github/dependabot.yml");
 
-    expect(config).toMatch(/package-ecosystem: npm$/m);
-    expect(config).toMatch(/package-ecosystem: github-actions$/m);
-    expect(countOf(config, /^ {4}groups:$/gm)).toBe(2);
-    expect(countOf(config, /^ {4}cooldown:\n {6}default-days: 7$/gm)).toBe(2);
+    expect(config).toMatch(/package-ecosystem: npm$/mv);
+    expect(config).toMatch(/package-ecosystem: github-actions$/mv);
+    expect(countOf(config, /^ {4}groups:$/gmv)).toBe(2);
+    expect(countOf(config, /^ {4}cooldown:\n {6}default-days: 7$/gmv)).toBe(2);
   });
 });

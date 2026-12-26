@@ -24,10 +24,25 @@
   --danger: #d0344a;
   --warn: #e0a24a;
   --block: #e0788a;
+  --white: #fff;
+  --black: #000;
   --cellpad: 8px 11px;
   --cellfs: 12.5px;
   --mono: "JetBrains Mono", ui-monospace, sfmono-regular, menlo, consolas, monospace;
   --sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* how long things take to move; nothing moves for someone who asked for that */
+  --fade: 0.12s;
+  --pop: 0.16s;
+  --slide: 0.3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fade: 0s;
+    --pop: 0s;
+    --slide: 0s;
+  }
 }
 
 @media (prefers-color-scheme: light) {
@@ -96,7 +111,9 @@ body {
 
 /* These views grow with their content instead of scrolling inside the window. The body has to
    grow with them: the header sticks only as far as the body reaches. */
-body:has(#dash, #day, #cast) {
+body:has(#dash),
+body:has(#day),
+body:has(#cast) {
   height: auto;
   min-height: 100%;
 }
@@ -144,13 +161,6 @@ textarea {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  * {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 :focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
@@ -180,7 +190,11 @@ header {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  background: linear-gradient(140deg, var(--brand), color-mix(in srgb, var(--brand) 55%, #000));
+  background: linear-gradient(
+    140deg,
+    var(--brand),
+    color-mix(in srgb, var(--brand) 55%, var(--black))
+  );
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent),
     0 4px 10px color-mix(in srgb, var(--brand) 30%, transparent);
@@ -191,7 +205,7 @@ header {
   font-weight: 600;
   font-size: 13px;
   font-style: normal;
-  color: #fff;
+  color: var(--white);
 }
 
 .brandmark b {
@@ -239,7 +253,7 @@ header {
 
 .ghost.on {
   background: var(--brand);
-  color: #fff;
+  color: var(--white);
   border-color: transparent;
   font-weight: 600;
 }
@@ -404,8 +418,12 @@ header {
   display: block;
   height: 100%;
   border-radius: 99px;
-  background: linear-gradient(90deg, var(--brand), color-mix(in srgb, var(--brand) 60%, #fff));
-  transition: width 0.3s;
+  background: linear-gradient(
+    90deg,
+    var(--brand),
+    color-mix(in srgb, var(--brand) 60%, var(--white))
+  );
+  transition: width var(--slide);
 }
 
 #filter {
@@ -500,7 +518,7 @@ main {
 
 .primary {
   background: var(--brand);
-  color: #fff;
+  color: var(--white);
   border: 0;
   border-radius: 7px;
   padding: 8px 16px;
@@ -561,7 +579,7 @@ main {
 
 .danger:hover {
   background: var(--danger);
-  color: #fff;
+  color: var(--white);
 }
 
 .quiet {
@@ -669,7 +687,7 @@ td.grip {
 
 tr.picked td.grip {
   background: var(--brand);
-  color: #fff;
+  color: var(--white);
   font-weight: 600;
 }
 
@@ -923,7 +941,7 @@ input[type="checkbox"] {
 }
 
 .rowdel:hover {
-  color: #fff;
+  color: var(--white);
   background: var(--danger);
 }
 
@@ -1307,7 +1325,7 @@ td.rowactions {
   display: block;
   height: 100%;
   border-radius: 99px;
-  transition: width 0.3s;
+  transition: width var(--slide);
 }
 
 .aspect .val {
@@ -1511,12 +1529,12 @@ td.rowactions {
   font-size: 11px;
   line-height: 1;
   opacity: 0;
-  transition: opacity 0.12s;
+  transition: opacity var(--fade);
 }
 
 .pdel:hover {
   background: var(--danger);
-  color: #fff;
+  color: var(--white);
 }
 
 .pdel:focus-visible,
@@ -1701,7 +1719,7 @@ dialog {
   color: var(--text);
   padding: 20px;
   box-shadow: 0 24px 60px rgb(0 0 0 / 50%);
-  animation: pop 0.16s cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation: pop var(--pop) cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 dialog::backdrop {
@@ -1777,7 +1795,7 @@ dialog .actions .danger {
 dialog .actions .ok {
   background: var(--brand);
   border: 0;
-  color: #fff;
+  color: var(--white);
   border-radius: 7px;
   padding: 8px 17px;
   cursor: pointer;
@@ -2182,7 +2200,7 @@ dialog .actions .cancel {
 
 #views button.on {
   background: var(--brand);
-  color: #fff;
+  color: var(--white);
   font-weight: 600;
 }
 

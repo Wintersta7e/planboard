@@ -1,4 +1,6 @@
-/** @type {import("dependency-cruiser").IConfiguration} */
+/**
+@type {import("dependency-cruiser").IConfiguration}
+*/
 export default {
   forbidden: [
     {
@@ -11,7 +13,7 @@ export default {
     {
       comment: "A module nothing imports and that imports nothing is dead or misplaced.",
       // Tool configs are read by their tool, never imported.
-      from: { orphan: true, pathNot: [String.raw`(^|/)[^/]+[.]config[.](?:js|mjs|ts)$`] },
+      from: { orphan: true, pathNot: ["(^|/)[^/]+[.]config[.](?:js|mjs|ts)$"] },
       name: "no-orphans",
       severity: "error",
       to: {},
@@ -23,7 +25,7 @@ export default {
       severity: "error",
       // The launcher's one import is the compiled server, which exists only after a build; the
       // check runs before the build and must give the same answer either way.
-      to: { couldNotResolve: true, pathNot: [String.raw`^[.][.]/dist/cli[.]js$`] },
+      to: { couldNotResolve: true, pathNot: ["^[.][.]/dist/cli[.]js$"] },
     },
     {
       comment: "A package not listed in package.json works here by accident and nowhere else.",
@@ -44,22 +46,22 @@ export default {
       from: { path: "^src/app/" },
       name: "app-stays-in-the-browser",
       severity: "error",
-      to: { pathNot: ["^src/app/", String.raw`^src/types[.]ts$`] },
+      to: { pathNot: ["^src/app/", "^src/types[.]ts$"] },
     },
     {
       comment:
         "The modules both worlds load use neither DOM nor Node, so they import only each other.",
-      from: { path: String.raw`^src/app/(?:ids|tree)[.]ts$` },
+      from: { path: "^src/app/(?:ids|intake|tree)[.]ts$" },
       name: "shared-modules-stay-pure",
       severity: "error",
-      to: { pathNot: [String.raw`^src/app/(?:ids|tree)[.]ts$`, String.raw`^src/types[.]ts$`] },
+      to: { pathNot: ["^src/app/(?:ids|intake|tree)[.]ts$", "^src/types[.]ts$"] },
     },
     {
       comment: "The server ships the browser app as a built page, never as a module.",
-      from: { path: String.raw`^src/[^/]+[.]ts$` },
+      from: { path: "^src/[^/]+[.]ts$" },
       name: "server-never-imports-the-app",
       severity: "error",
-      to: { path: String.raw`^src/app/main[.]ts$` },
+      to: { path: "^src/app/main[.]ts$" },
     },
   ],
   options: {

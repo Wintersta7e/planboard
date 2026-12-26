@@ -1,0 +1,10 @@
+{
+  "src/app/main.ts": {
+    "max-lines": {
+      "count": 1
+    },
+    "no-alert": {
+      "count": 7
+    }
+  }
+}
